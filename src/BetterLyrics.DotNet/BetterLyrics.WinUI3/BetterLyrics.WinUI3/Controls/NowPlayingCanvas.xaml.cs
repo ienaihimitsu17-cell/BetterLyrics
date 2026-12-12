@@ -1353,6 +1353,10 @@ public sealed partial class NowPlayingCanvas : BaseUserControl,
         _monitorProvider.DisplayStatusChanged -= PowerManager_DisplayStatusChanged;
         _monitorProvider.DisplayStatusChanged += PowerManager_DisplayStatusChanged;
 
+        // A canvas created mid-song (e.g. after switching window modes) starts from the live
+        // position instead of zero, so lyrics stay in step with the music.
+        ApplySongPosition(_gsmtcService.EstimatedPosition);
+
         if (_gsmtcService is IBuiltInGsmtcService)
         {
             // 内置播放器专用服务的消息走独立通道，不再接收默认通道（当前 GSMTC 会话）的同类消息

@@ -25,6 +25,8 @@ permissions:
 
 jobs:
   package:
+    # Needs the upstream signing secret; forks use build-personal.yml instead.
+    if: github.repository == 'jayfunc/BetterLyrics'
     runs-on: windows-latest
 
     env:

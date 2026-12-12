@@ -1,0 +1,148 @@
+name: Personal build
+
+on:
+  push:
+    branches: ["dev"]
+    paths:
+      - "src/**"
+      - "tools/packaging/**"
+      - ".github/workflows/build-dev.yml"
+      - "Directory.Build.props"
+      - "Directory.Build.targets"
+      - "Directory.Packages.props"
+      - "global.json"
+      - "nuget.config"
+      - "NuGet.config"
+  workflow_dispatch:
+
+concurrency:
+  group: personal-build-${{ github.ref }}
+  # Keep every commit's artifact; queue instead of cancelling older builds.
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+
+    env:
+      PFX_PATH: ${{ github.workspace }}\BetterLyrics.pfx
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.x"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Add CommunityToolkit Labs source
+        run: dotnet nuget add source "https://pkgs.dev.azure.com/dotnet/CommunityToolkit/_packaging/CommunityToolkit-Labs/nuget/v3/index.json" -n CommunityToolkit-Labs
+
+      - name: Resolve dev version
+        id: version
+        shell: pwsh
+        run: |
+          # Use the latest release tag as the shared version base. Release and store
+          # packages use <major>.<minor>.<build>.0; dev builds only advance the revision.
+          $tags = @(git tag --list "v*" --sort=-v:refname)
+          if ($tags.Count -gt 0) {
+            $source = $tags[0]
+            $parts = $source.TrimStart("v").Split(".")
+          }
+          else {
+            [xml]$manifest = Get-Content "src/BetterLyrics.DotNet/BetterLyrics.WinUI3/BetterLyrics.WinUI3 (Package)/Package.appxmanifest" -Raw
+            $source = [string]$manifest.Package.Identity.Version
+            $parts = $source.Split(".")
+          }
+
+          if ($parts.Length -lt 3) { throw "Unexpected version base '$source'." }
+
+          $base = @()
+          for ($i = 0; $i -lt 3; $i++) {
+            $number = 0
+            if (-not [int]::TryParse($parts[$i], [ref]$number) -or $number -lt 0 -or $number -gt 65535) {
+              throw "Invalid version part '$($parts[$i])' in '$source'."
+            }
+            $base += $number
+          }
+
+          $run = [int]$env:GITHUB_RUN_NUMBER
+          if ($run -lt 1 -or $run -gt 65535) {
+            throw "GitHub run number is outside the MSIX version range."
+          }
+
+          $baseText = $base -join "."
+          "version=$baseText.$run" >> $env:GITHUB_OUTPUT
+          Write-Host "Version base: $baseText (source: $source); dev revision: $run"
+
+      - name: Create self-signed signing certificate
+        shell: pwsh
+        run: |
+          # A fork has no access to the upstream signing secret, so each build signs with a
+          # fresh self-signed certificate whose subject matches the manifest publisher.
+          $manifestPath = "src/BetterLyrics.DotNet/BetterLyrics.WinUI3/BetterLyrics.WinUI3 (Package)/Package.appxmanifest"
+          [xml]$manifest = Get-Content $manifestPath -Raw
+          $publisher = [string]$manifest.Package.Identity.Publisher
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher `
+            -KeyUsage DigitalSignature -FriendlyName "BetterLyrics personal build" `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $password = [guid]::NewGuid().ToString("N")
+          Write-Host "::add-mask::$password"
+          $secure = ConvertTo-SecureString -String $password -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath $env:PFX_PATH -Password $secure | Out-Null
+          "PFX_PASSWORD=$password" >> $env:GITHUB_ENV
+
+      - name: Build dev package
+        shell: pwsh
+        env:
+          DISCORD_APP_ID: ""
+          LASTFM_API_KEY: ""
+          LASTFM_SHARED_SECRET: ""
+        run: |
+          ./tools/packaging/build-package.ps1 `
+            -Channel Dev `
+            -Version "${{ steps.version.outputs.version }}" `
+            -Platform x64 `
+            -BundlePlatforms x64 `
+            -PfxPath "$env:PFX_PATH" `
+            -PfxPassword "$env:PFX_PASSWORD" `
+            -DiscordAppId "$env:DISCORD_APP_ID" `
+            -LastFmApiKey "$env:LASTFM_API_KEY" `
+            -LastFmSharedSecret "$env:LASTFM_SHARED_SECRET" `
+            -OutputDirectory artifacts
+
+      - name: Remove signing certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath $env:PFX_PATH -Force -ErrorAction SilentlyContinue
+
+      - name: Upload dev package
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterLyrics-Personal-${{ steps.version.outputs.version }}-${{ github.sha }}
+          path: artifacts/**
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Summary
+        shell: pwsh
+        run: |
+          $lines = @(
+            "### BetterLyrics personal build ${{ steps.version.outputs.version }}",
+            "",
+            "- Commit: ${{ github.sha }}",
+            "- Configuration: Release, x64",
+            "- Display name: BetterLyrics (Dev); installs side by side with the release build.",
+            "- Download the artifact, trust the included certificate, then run Add-AppDevPackage.ps1."
+          )
+          $lines -join "`n" >> $env:GITHUB_STEP_SUMMARY

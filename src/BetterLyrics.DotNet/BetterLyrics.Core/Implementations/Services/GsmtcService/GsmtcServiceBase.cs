@@ -79,6 +79,26 @@ public abstract partial class GsmtcServiceBase : ObservableObject, IGsmtcService
     [ObservableProperty]
     public partial TimeSpan CurrentPosition { get; private set; } = TimeSpan.Zero;
 
+    // Anchor and age of the last reported position. Some players (e.g. browsers) report the
+    // position rarely, so a lyrics view created later (for example after switching window modes)
+    // uses this estimate instead of starting from zero.
+    private readonly System.Diagnostics.Stopwatch _positionAge = System.Diagnostics.Stopwatch.StartNew();
+    private TimeSpan _positionAnchor = TimeSpan.Zero;
+
+    public TimeSpan EstimatedPosition
+    {
+        get
+        {
+            var position = _positionAnchor + (CurrentIsPlaying ? _positionAge.Elapsed : TimeSpan.Zero);
+            var durationMs = CurrentSongInfo.DurationMs;
+            if (durationMs > 0 && position.TotalMilliseconds > durationMs)
+            {
+                position = TimeSpan.FromMilliseconds(durationMs);
+            }
+            return position;
+        }
+    }
+
     [ObservableProperty]
     public partial SongInfo CurrentSongInfo { get; private set; } = SongInfoExtensions.Placeholder;
 
@@ -281,8 +301,12 @@ public abstract partial class GsmtcServiceBase : ObservableObject, IGsmtcService
     partial void OnIsScrobbledChanged(bool value) =>
         SendMessage(new SongScrobbledMessage(value));
 
-    partial void OnCurrentSongInfoChanged(SongInfo value) =>
+    partial void OnCurrentSongInfoChanged(SongInfo value)
+    {
+        _positionAnchor = TimeSpan.Zero;
+        _positionAge.Restart();
         SendMessage(new CurrentSongInfoChangedMessage(value));
+    }
 
     public async Task PlayAsync()
     {
@@ -883,12 +907,22 @@ public abstract partial class GsmtcServiceBase : ObservableObject, IGsmtcService
 
     partial void OnCurrentIsPlayingChanged(bool value)
     {
+        if (!value)
+        {
+            // Was playing until now: keep the time that passed since the last report.
+            _positionAnchor += _positionAge.Elapsed;
+        }
+        _positionAge.Restart();
+
         OnCurrentIsPlayingChangedCore(value);
         SendMessage(new CurrentIsPlayingChangedMessage(value));
     }
 
     partial void OnCurrentPositionChanged(TimeSpan value)
     {
+        _positionAnchor = value;
+        _positionAge.Restart();
+
         OnCurrentPositionChangedCore(value);
         SendMessage(new CurrentPositionChangedMessage(value));
     }

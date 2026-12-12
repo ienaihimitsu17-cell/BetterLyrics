@@ -31,6 +31,11 @@ public interface IGsmtcService : INotifyPropertyChanged
     SongInfo? CurrentRawSongInfo { get; }
 
     TimeSpan CurrentPosition { get; }
+
+    /// <summary>
+    /// Last reported position plus the time that has passed since, while playing.
+    /// </summary>
+    TimeSpan EstimatedPosition { get; }
     LyricsData? CurrentLyricsData { get; }
 
     byte[]? AlbumArtBytes { get; }
