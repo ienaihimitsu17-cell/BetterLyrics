@@ -19,19 +19,46 @@ public partial class SystemTrayViewModel : ObservableRecipient, ISingletonViewMo
     private readonly IWindowManagerProvider _windowManagerProvider;
     private readonly ISettingsService _settingsService;
     private readonly ISystemUIProvider _systemUiProvider;
+    private readonly IDesktopModeService _desktopModeService;
+    private readonly IGsmtcService _gsmtcService;
+    private readonly IAppUIThreadProvider _appUiThreadProvider;
 
     public INavigationService NavigationService { get; }
     public IAppLifecycleService AppLifecycleService { get; }
 
     [ObservableProperty] public partial string TrayIconPath { get; set; } = GetDefaultTrayIconPath();
 
+    // Desktop modes shown at the top of the tray menu
+    [ObservableProperty] public partial string NowPlayingText { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool IsModeAActive { get; set; }
+    [ObservableProperty] public partial bool IsModeBActive { get; set; }
+    [ObservableProperty] public partial bool IsModeCActive { get; set; }
+    [ObservableProperty] public partial bool IsModeDActive { get; set; }
+    [ObservableProperty] public partial bool AreWindowsLocked { get; set; }
+
     public SystemTrayViewModel(
         INavigationService navigationService,
         IAppLifecycleService appLifecycleService,
         IWindowManagerProvider windowManagerProvider,
         ISettingsService settingsService,
-        ISystemUIProvider systemUiProvider)
+        ISystemUIProvider systemUiProvider,
+        IDesktopModeService desktopModeService,
+        IGsmtcService gsmtcService,
+        IAppUIThreadProvider appUiThreadProvider)
     {
+        _desktopModeService = desktopModeService;
+        _gsmtcService = gsmtcService;
+        _appUiThreadProvider = appUiThreadProvider;
+        _desktopModeService.StateChanged += (_, _) => _appUiThreadProvider.Execute(RefreshDesktopModeState);
+        if (_gsmtcService is System.ComponentModel.INotifyPropertyChanged observableGsmtc)
+        {
+            observableGsmtc.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(IGsmtcService.CurrentSongInfo))
+                    _appUiThreadProvider.Execute(RefreshNowPlayingText);
+            };
+        }
+
         _windowManagerProvider = windowManagerProvider;
         _settingsService = settingsService;
         _systemUiProvider = systemUiProvider;
@@ -89,6 +116,38 @@ public partial class SystemTrayViewModel : ObservableRecipient, ISingletonViewMo
             TrayIconPath = $"ms-appx:///Assets/Logo{(isDark ? "White" : "Black")}{suffix}.ico";
         }
     }
+
+    public void RefreshDesktopModeState()
+    {
+        var active = _desktopModeService.ActiveMode?.Code;
+        IsModeAActive = active == "A";
+        IsModeBActive = active == "B";
+        IsModeCActive = active == "C";
+        IsModeDActive = active == "D";
+        AreWindowsLocked = _desktopModeService.AreWindowsLocked;
+        // Re-raise so menu check marks reset even when a click toggled them without a state change.
+        foreach (var name in new[] { nameof(IsModeAActive), nameof(IsModeBActive), nameof(IsModeCActive), nameof(IsModeDActive), nameof(AreWindowsLocked) })
+            OnPropertyChanged(name);
+        RefreshNowPlayingText();
+    }
+
+    private void RefreshNowPlayingText()
+    {
+        var song = _gsmtcService.CurrentSongInfo;
+        var title = song?.Title;
+        NowPlayingText = string.IsNullOrWhiteSpace(title) || title == "N/A"
+            ? "재생 중인 곡 없음"
+            : string.IsNullOrWhiteSpace(song!.Artist) || song.Artist == "N/A" ? title : $"{title} · {song.Artist}";
+    }
+
+    [RelayCommand]
+    private void ApplyDesktopMode(string code) => _desktopModeService.ApplyMode(code);
+
+    [RelayCommand]
+    private void SaveDesktopMode(string code) => _desktopModeService.SaveOpenWindowsAsMode(code);
+
+    [RelayCommand]
+    private void ToggleWindowsLocked() => _desktopModeService.SetWindowsLocked(!_desktopModeService.AreWindowsLocked);
 
     [RelayCommand]
     private void TrayIconClicked()

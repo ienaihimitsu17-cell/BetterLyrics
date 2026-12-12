@@ -50,6 +50,13 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty]
     public partial FullyObservableCollection<LyricsWindowStatus> WindowBoundsRecords { get; set; } = [];
 
+    /// <summary>Desktop modes (A/B/C/D): sets of lyrics windows switched together from the tray.</summary>
+    [ObservableProperty]
+    public partial FullyObservableCollection<DesktopMode> DesktopModes { get; set; } = [];
+
+    [ObservableProperty]
+    public partial Guid ActiveDesktopModeId { get; set; }
+
     [ObservableProperty]
     public partial FullyObservableCollection<SongsTabInfo> StarredPlaylists { get; set; } = [];
 

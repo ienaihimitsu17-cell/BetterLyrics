@@ -36,5 +36,12 @@ public sealed partial class SystemTray : UserControl
     private void TrayIcon_Loaded(object sender, RoutedEventArgs e)
     {
         ViewModel.UpdateSystemTrayIcon();
+        ViewModel.RefreshDesktopModeState();
+    }
+
+    private void TrayMenu_Opening(object sender, object e)
+    {
+        // Lock state and the current song can change outside the menu; refresh before showing.
+        ViewModel.RefreshDesktopModeState();
     }
 }

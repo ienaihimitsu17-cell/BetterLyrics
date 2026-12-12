@@ -152,7 +152,8 @@ public sealed partial class NowPlayingBar : BaseUserControl
             IsCompactMode = ActualWidth < 180 || windowHeight <= 72;
             ShowTime = IsCompactMode || ActualWidth > 350;
             ShowMoreButton = IsCompactMode || ActualWidth > 350;
-            ShowVolumeButton = IsCompactMode || ActualWidth > 350;
+            // Keep the volume control reachable even in narrow widgets.
+            ShowVolumeButton = IsCompactMode || ActualWidth > 200;
             ShowProgressBar = true; // when auto-adaptive, always show
         }
         else
@@ -161,7 +162,7 @@ public sealed partial class NowPlayingBar : BaseUserControl
             ShowTime = LyricsWindowStatus.NowPlayingBarShowTimeArea;
             ShowProgressBar = LyricsWindowStatus.NowPlayingBarShowProgressBar;
             ShowMoreButton = LyricsWindowStatus.NowPlayingBarShowMoreButton;
-            ShowVolumeButton = LyricsWindowStatus.NowPlayingBarShowMoreButton;
+            ShowVolumeButton = true;
         }
     }
 
@@ -188,6 +189,21 @@ public sealed partial class NowPlayingBar : BaseUserControl
         GSMTCService = Ioc.Default.GetRequiredService<IGsmtcService>();
 
         _simulationTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+        PointerWheelChanged += NowPlayingBar_PointerWheelChanged;
+    }
+
+    // Mouse wheel over the playing bar changes the player's volume (Pear's own audio session).
+    private void NowPlayingBar_PointerWheelChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (ViewModel.Volume < 0) ViewModel.UpdateVolume();
+        if (ViewModel.Volume < 0) return;
+
+        var delta = e.GetCurrentPoint(this).Properties.MouseWheelDelta;
+        if (delta == 0) return;
+
+        ViewModel.Volume = Math.Clamp(ViewModel.Volume + (delta > 0 ? 5 : -5), 0, 100);
+        ViewModel.ApplyVolume();
+        e.Handled = true;
     }
 
     protected override void BindGeneratedControls()

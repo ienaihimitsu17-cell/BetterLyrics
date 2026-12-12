@@ -18,12 +18,13 @@
         ContextMenuMode="SecondWindow"
         DoubleClickCommand="{x:Bind ViewModel.TrayIconDoubleClickedCommand}"
         IconSource="{x:Bind ViewModel.TrayIconPath, Mode=OneWay, Converter={StaticResource PathToImageConverter}}"
-        LeftClickCommand="{x:Bind ViewModel.TrayIconClickedCommand}"
         Loaded="TrayIcon_Loaded"
+        MenuActivation="LeftOrRightClick"
         MiddleClickCommand="{x:Bind ViewModel.TrayIconMiddleClickedCommand}"
         ToolTipText="{x:Bind constants:App.AppName}">
         <tb:TaskbarIcon.ContextFlyout>
             <MenuFlyout
+                Opening="TrayMenu_Opening"
                 AreOpenCloseAnimationsEnabled="True"
                 LightDismissOverlayMode="On"
                 ShowMode="TransientWithDismissOnPointerMoveAway">
@@ -32,6 +33,65 @@
                         <Setter Property="MinWidth" Value="600" />
                     </Style>
                 </MenuFlyout.MenuFlyoutPresenterStyle>
+
+                <MenuFlyoutItem
+                    IsEnabled="False"
+                    Text="{x:Bind ViewModel.NowPlayingText, Mode=OneWay}"
+                    Icon="{ui:FontIcon FontFamily={StaticResource SegoeFluentIcons},
+                                       Glyph=&#xE8D6;}" />
+
+                <MenuFlyoutSeparator />
+
+                <ToggleMenuFlyoutItem
+                    Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
+                    CommandParameter="A"
+                    IsChecked="{x:Bind ViewModel.IsModeAActive, Mode=OneWay}"
+                    Text="A   감상형" />
+                <ToggleMenuFlyoutItem
+                    Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
+                    CommandParameter="B"
+                    IsChecked="{x:Bind ViewModel.IsModeBActive, Mode=OneWay}"
+                    Text="B   작업형" />
+                <ToggleMenuFlyoutItem
+                    Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
+                    CommandParameter="C"
+                    IsChecked="{x:Bind ViewModel.IsModeCActive, Mode=OneWay}"
+                    Text="C   게임형" />
+                <ToggleMenuFlyoutItem
+                    Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
+                    CommandParameter="D"
+                    IsChecked="{x:Bind ViewModel.IsModeDActive, Mode=OneWay}"
+                    Text="D   숨김 (가사 창 모두 닫기)" />
+
+                <MenuFlyoutSubItem
+                    Text="지금 열린 가사 창을 모드로 저장"
+                    Icon="{ui:FontIcon FontFamily={StaticResource SegoeFluentIcons},
+                                       Glyph=&#xE74E;}">
+                    <MenuFlyoutItem
+                        Command="{x:Bind ViewModel.SaveDesktopModeCommand}"
+                        CommandParameter="A"
+                        Text="A   감상형" />
+                    <MenuFlyoutItem
+                        Command="{x:Bind ViewModel.SaveDesktopModeCommand}"
+                        CommandParameter="B"
+                        Text="B   작업형" />
+                    <MenuFlyoutItem
+                        Command="{x:Bind ViewModel.SaveDesktopModeCommand}"
+                        CommandParameter="C"
+                        Text="C   게임형" />
+                    <MenuFlyoutItem
+                        Command="{x:Bind ViewModel.SaveDesktopModeCommand}"
+                        CommandParameter="D"
+                        Text="D   숨김" />
+                </MenuFlyoutSubItem>
+                <ToggleMenuFlyoutItem
+                    Command="{x:Bind ViewModel.ToggleWindowsLockedCommand}"
+                    IsChecked="{x:Bind ViewModel.AreWindowsLocked, Mode=OneWay}"
+                    Text="가사 창 잠금"
+                    Icon="{ui:FontIcon FontFamily={StaticResource SegoeFluentIcons},
+                                       Glyph=&#xE72E;}" />
+
+                <MenuFlyoutSeparator />
 
                 <MenuFlyoutItem
                     x:Uid="SystemTraySwitch"
