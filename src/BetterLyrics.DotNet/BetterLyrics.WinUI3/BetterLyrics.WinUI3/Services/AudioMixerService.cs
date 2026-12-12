@@ -3,6 +3,7 @@ using BetterLyrics.Core.Interfaces.Services;
 using Microsoft.Extensions.Logging;
 using NAudio.CoreAudioApi;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using Vanara.PInvoke;
@@ -47,6 +48,37 @@ public partial class AudioMixerService : IAudioMixerService, IDisposable
         _deviceEnumerator?.Dispose();
         _deviceEnumerator = null;
         GC.SuppressFinalize(this);
+    }
+
+    // Unpackaged apps (e.g. Electron players such as Pear) report an explicit AUMID to SMTC that
+    // GetApplicationUserModelId cannot read back, so also try process names derived from that id.
+    private static readonly Dictionary<string, string[]> KnownProcessAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["com.github.th-ch.youtube-music"] = ["YouTube Music", "Pear Desktop", "youtube-music"],
+    };
+
+    private static IEnumerable<string> GetCandidateProcessNames(string processNameOrAumid)
+    {
+        if (processNameOrAumid.Contains('!')) yield break;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var name = processNameOrAumid;
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        if (seen.Add(name)) yield return name;
+
+        if (KnownProcessAliases.TryGetValue(processNameOrAumid, out var aliases))
+            foreach (var alias in aliases)
+                if (seen.Add(alias)) yield return alias;
+
+        var lastDot = name.LastIndexOf('.');
+        if (lastDot >= 0 && lastDot < name.Length - 1)
+        {
+            var tail = name[(lastDot + 1)..];
+            if (seen.Add(tail)) yield return tail;
+            var spaced = tail.Replace('-', ' ').Replace('_', ' ');
+            if (seen.Add(spaced)) yield return spaced;
+        }
     }
 
     private string? GetProcessAumid(uint pid)
@@ -100,12 +132,8 @@ public partial class AudioMixerService : IAudioMixerService, IDisposable
             return;
         }
 
-        if (!processNameOrAumid.Contains("!"))
+        foreach (var procName in GetCandidateProcessNames(processNameOrAumid))
         {
-            var procName = processNameOrAumid;
-            if (procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                procName = procName.Substring(0, procName.Length - 4);
-
             var processes = Process.GetProcessesByName(procName);
             if (processes.Length > 0)
             {
@@ -175,12 +203,8 @@ public partial class AudioMixerService : IAudioMixerService, IDisposable
             if (vol != -1) return vol;
         }
 
-        if (!processNameOrAumid.Contains("!"))
+        foreach (var procName in GetCandidateProcessNames(processNameOrAumid))
         {
-            var procName = processNameOrAumid;
-            if (procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                procName = procName.Substring(0, procName.Length - 4);
-
             var processes = Process.GetProcessesByName(procName);
 
             if (processes.Length > 0)
