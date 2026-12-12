@@ -84,11 +84,21 @@ jobs:
           "version=$baseText.$run" >> $env:GITHUB_OUTPUT
           Write-Host "Version base: $baseText (source: $source); dev revision: $run"
 
-      - name: Create self-signed signing certificate
+      - name: Prepare signing certificate
         shell: pwsh
+        env:
+          PERSONAL_PFX_BASE64: ${{ secrets.PERSONAL_PFX_BASE64 }}
+          PERSONAL_PFX_PASSWORD: ${{ secrets.PERSONAL_PFX_PASSWORD }}
         run: |
-          # A fork has no access to the upstream signing secret, so each build signs with a
-          # fresh self-signed certificate whose subject matches the manifest publisher.
+          if ($env:PERSONAL_PFX_BASE64 -and $env:PERSONAL_PFX_PASSWORD) {
+            # Fixed certificate kept in repository secrets, so the PC only has to trust it once.
+            [System.IO.File]::WriteAllBytes($env:PFX_PATH, [Convert]::FromBase64String($env:PERSONAL_PFX_BASE64))
+            "PFX_PASSWORD=$env:PERSONAL_PFX_PASSWORD" >> $env:GITHUB_ENV
+            Write-Host "Signing with the fixed personal certificate."
+            return
+          }
+          # No secret yet: sign with a fresh self-signed certificate whose subject matches the manifest publisher.
+          Write-Host "::warning::PERSONAL_PFX_BASE64 is not set; using a one-off certificate."
           $manifestPath = "src/BetterLyrics.DotNet/BetterLyrics.WinUI3/BetterLyrics.WinUI3 (Package)/Package.appxmanifest"
           [xml]$manifest = Get-Content $manifestPath -Raw
           $publisher = [string]$manifest.Package.Identity.Publisher
