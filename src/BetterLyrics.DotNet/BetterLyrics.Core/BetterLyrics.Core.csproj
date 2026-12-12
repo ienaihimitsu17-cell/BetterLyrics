@@ -46,4 +46,25 @@
         <ProjectReference Include="..\BetterLyrics.Sdk\BetterLyrics.Sdk.csproj" />
     </ItemGroup>
 
+
+    <!-- Local builds (Visual Studio) have no Discord.cs / LastFM.cs, which are git-ignored and normally
+         written by tools/packaging/build-package.ps1. Generate placeholders in obj/ so the project builds. -->
+    <PropertyGroup>
+        <_BlDiscordPlaceholder>namespace BetterLyrics.Core.Constants { public class Discord { public const string AppID = "Your Discord app ID here"%3B } }</_BlDiscordPlaceholder>
+        <_BlLastFmPlaceholder>namespace BetterLyrics.Core.Constants { public static class LastFM { public const string ApiKey = "Your api key here"%3B public const string SharedSecret = "Your shared secret here"%3B public const string UnAuthUrl = "https://www.last.fm/settings/applications"%3B public const string SessionKeyCredentialKey = "LastFMSessionKey"%3B } }</_BlLastFmPlaceholder>
+    </PropertyGroup>
+    <Target Name="BlDiscordPlaceholder" BeforeTargets="CoreCompile" Condition="!Exists('$(MSBuildProjectDirectory)\Constants\Discord.cs')">
+        <WriteLinesToFile File="$(IntermediateOutputPath)Discord.placeholder.cs" Lines="$(_BlDiscordPlaceholder)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <Compile Include="$(IntermediateOutputPath)Discord.placeholder.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)Discord.placeholder.cs" />
+        </ItemGroup>
+    </Target>
+    <Target Name="BlLastFmPlaceholder" BeforeTargets="CoreCompile" Condition="!Exists('$(MSBuildProjectDirectory)\Constants\LastFM.cs')">
+        <WriteLinesToFile File="$(IntermediateOutputPath)LastFM.placeholder.cs" Lines="$(_BlLastFmPlaceholder)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <Compile Include="$(IntermediateOutputPath)LastFM.placeholder.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)LastFM.placeholder.cs" />
+        </ItemGroup>
+    </Target>
 </Project>
