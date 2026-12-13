@@ -1140,7 +1140,7 @@ public sealed partial class MusicPanel : UserControl
     }
 
     /// <summary>The current lyric line split into the part already sung and the rest.</summary>
-    private (string Sung, string Rest) LyricParts(double ms)
+    private (string Sung, string Remaining) LyricParts(double ms)
     {
         var lines = _gsmtc.CurrentLyricsData?.LyricsLines;
         if (lines == null || lines.Count == 0) return (string.Empty, string.Empty);
