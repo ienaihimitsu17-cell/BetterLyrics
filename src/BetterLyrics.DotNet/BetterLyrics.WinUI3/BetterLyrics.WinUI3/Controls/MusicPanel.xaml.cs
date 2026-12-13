@@ -104,6 +104,50 @@ public sealed partial class MusicPanel : UserControl
     /// <summary>The drag ended (released or capture lost).</summary>
     public event EventHandler? DragEnded;
 
+    /// <summary>The draggable top area or the buttons in it moved (re-read <see cref="GetDragRegions"/>).</summary>
+    public event EventHandler? DragRegionsChanged;
+
+    private void NotifyDragRegionsLater(int ms)
+    {
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(ms);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => NotifyDragRegions();
+        timer.Start();
+    }
+
+    private void NotifyDragRegions() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+        () => DragRegionsChanged?.Invoke(this, EventArgs.Empty));
+
+    /// <summary>
+    /// The top of the panel (64px, shrinking as the page scrolls) is where the window can be grabbed,
+    /// except for the buttons on it. Rects are in DIPs relative to <paramref name="root"/>.
+    /// </summary>
+    public (List<Rect> Caption, List<Rect> Passthrough) GetDragRegions(UIElement root)
+    {
+        var caption = new List<Rect>();
+        var passthrough = new List<Rect>();
+        if (Overlay.Visibility == Visibility.Visible || Frame.ActualWidth <= 0) return (caption, passthrough);
+        var height = GrabHeight - Scroller.VerticalOffset;
+        if (height <= 4) return (caption, passthrough);
+
+        var origin = Frame.TransformToVisual(root).TransformPoint(new Point(0, 0));
+        caption.Add(new Rect(origin.X, origin.Y, Frame.ActualWidth, height));
+        if (Body.Children.Count > 0) CollectClickables(Body.Children[0], root, passthrough);
+        return (caption, passthrough);
+    }
+
+    private static void CollectClickables(DependencyObject element, UIElement root, List<Rect> into)
+    {
+        if (element is FrameworkElement fe && IsClickable(fe) && fe.ActualWidth > 0)
+        {
+            into.Add(fe.TransformToVisual(root).TransformBounds(new Rect(0, 0, fe.ActualWidth, fe.ActualHeight)));
+            return;
+        }
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            CollectClickables(VisualTreeHelper.GetChild(element, i), root, into);
+    }
+
     public MusicPanel()
     {
         InitializeComponent();
@@ -116,6 +160,9 @@ public sealed partial class MusicPanel : UserControl
         Frame.PointerMoved += Frame_PointerMoved;
         Frame.PointerReleased += Frame_PointerReleased;
         Frame.PointerCaptureLost += (_, _) => EndDrag();
+        Scroller.ViewChanged += (_, _) => NotifyDragRegions();
+        Frame.SizeChanged += (_, _) => NotifyDragRegions();
+        Body.LayoutUpdated += (_, _) => { if (_regionsDirty) { _regionsDirty = false; NotifyDragRegions(); } };
 
         // Ctrl K inside the panel window too.
         var search = new KeyboardAccelerator { Key = Windows.System.VirtualKey.K, Modifiers = Windows.System.VirtualKeyModifiers.Control };
@@ -155,6 +202,12 @@ public sealed partial class MusicPanel : UserControl
         Render(0, animate: false);
         Enter(Frame, 0, 14, 0.98, 360);
         LogFonts();
+        // After the opening motion settles, the top bar is where it will stay.
+        var settle = DispatcherQueue.CreateTimer();
+        settle.Interval = TimeSpan.FromMilliseconds(420);
+        settle.IsRepeating = false;
+        settle.Tick += (_, _) => NotifyDragRegions();
+        settle.Start();
     }
 
     private static void LogFonts()
@@ -232,9 +285,12 @@ public sealed partial class MusicPanel : UserControl
     /// Rebuilds the current screen. direction: 1 = deeper (slides in from the right), -1 = back,
     /// ±2 = another tab (short slide that way), 0 = refresh (soft fade).
     /// </summary>
+    private bool _regionsDirty;
+
     private void Render(int direction = 0, bool animate = true)
     {
         var generation = ++_generation;
+        _regionsDirty = true;
         Body.Children.Clear();
         Backdrop.Children.Clear();
         _artHosts.Clear();
@@ -263,6 +319,7 @@ public sealed partial class MusicPanel : UserControl
                 _ => (0.0, 8.0, 260),
             };
             Enter(Body, dx, dy, 1, ms);
+            NotifyDragRegionsLater(ms + 40);
         }
 
         switch (nav.Screen)
@@ -1463,6 +1520,7 @@ public sealed partial class MusicPanel : UserControl
         Overlay.Visibility = Visibility.Visible;
         Enter(scrim, 0, 0, 1, 200);
         Enter(palette, 0, -10, 0.97, 300);
+        NotifyDragRegions();
 
         _searchQuery = string.Empty;
         _searchPage = null;
@@ -1499,6 +1557,7 @@ public sealed partial class MusicPanel : UserControl
         {
             Overlay.Visibility = Visibility.Collapsed;
             Overlay.Children.Clear();
+            NotifyDragRegions();
             return;
         }
         var shown = Overlay.Children.ToList();
@@ -1508,6 +1567,7 @@ public sealed partial class MusicPanel : UserControl
             if (_searchBox != null) return; // reopened meanwhile
             Overlay.Visibility = Visibility.Collapsed;
             Overlay.Children.Clear();
+            NotifyDragRegions();
         });
     }
 

@@ -1,24 +1,33 @@
 using BetterLyrics.WinUI3.Extensions;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Vanara.PInvoke;
 using Windows.Graphics;
 using WinRT.Interop;
+using WinUIEx.Messaging;
 
 namespace BetterLyrics.WinUI3.Views;
 
 /// <summary>
 /// The music panel always lives in this one window. Normally it sits on (or next to) a lyrics window
-/// and moves with it; dragging its top moves this window directly under the cursor, so there is no
-/// hand-over from one window to another. Dropped on a lyrics window it eases into place there,
-/// dropped anywhere else it stays where it is.
+/// and moves with it. Its top is a real caption area, so Windows itself moves the window at the
+/// display's refresh rate; near its docked spot it snaps in like a magnet (small radius), dropped on
+/// a lyrics window it stays where it was put and follows that window, anywhere else it floats.
 /// </summary>
 public sealed partial class MusicPanelWindow : BaseWindow
 {
     // Mockup panel 440 × 780, plus transparent room around it for the shadow.
     private const int PanelWidth = 440, PanelHeight = 780, ShadowMargin = 24, Gap = 8;
+
+    /// <summary>How close (DIPs) to its docked spot the panel must come to snap back there.</summary>
+    private const int MagnetRadius = 36;
+
+    private const uint WM_MOVING = 0x0216, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
 
     private static MusicPanelWindow? _instance;
 
@@ -36,8 +45,11 @@ public sealed partial class MusicPanelWindow : BaseWindow
 
     private NowPlayingWindow? _owner;
     private bool _docked, _shownOnce, _visible;
-    private PointInt32 _dockOffset, _dragOrigin;
+    private PointInt32 _dockOffset;
     private DispatcherQueueTimer? _snapTimer;
+    private readonly WindowMessageMonitor _monitor;
+    private RectInt32? _magnetHome;
+    private bool _magnetEngaged;
 
     private MusicPanelWindow()
     {
@@ -47,14 +59,24 @@ public sealed partial class MusicPanelWindow : BaseWindow
         _windowManagerProvider.SetIsBorderless(this, true);
         AppWindow.IsShownInSwitchers = false;
 
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            // A caption area must never maximize or resize this window.
+            presenter.IsMaximizable = false;
+            presenter.IsMinimizable = false;
+            presenter.IsResizable = false;
+        }
+
         PanelHost.CloseRequested += (_, _) => HideNow(detach: false);
-        PanelHost.DragStarted += (_, _) => OnDragStarted();
-        PanelHost.Dragged += (_, delta) => AppWindow.Move(new PointInt32(_dragOrigin.X + delta.X, _dragOrigin.Y + delta.Y));
-        PanelHost.DragEnded += (_, _) => OnDragEnded();
+        PanelHost.DragRegionsChanged += (_, _) => UpdateDragRegions();
         PanelHost.Loaded += (_, _) => { if (_visible) PanelHost.Open(); };
+
+        _monitor = new WindowMessageMonitor(this);
+        _monitor.WindowMessageReceived += OnWindowMessage;
 
         Closed += (_, _) =>
         {
+            _monitor.Dispose();
             SetOwner(null);
             if (ReferenceEquals(_instance, this)) _instance = null;
         };
@@ -214,20 +236,76 @@ public sealed partial class MusicPanelWindow : BaseWindow
         return new RectInt32(x, y, w, h);
     }
 
-    // ---- Dragging ------------------------------------------------------------------------------
+    // ---- Dragging: Windows moves the window from the caption area ------------------------------
 
-    private void OnDragStarted()
+    /// <summary>Marks the panel's top as the window caption (minus its buttons), in physical pixels.</summary>
+    private void UpdateDragRegions()
     {
-        StopSnap();
-        _docked = false;
-        _dragOrigin = AppWindow.Position;
+        if (Content is not UIElement root || root.XamlRoot == null) return;
+        var scale = root.XamlRoot.RasterizationScale;
+        var (caption, passthrough) = PanelHost.GetDragRegions(root);
+        RectInt32 Px(Windows.Foundation.Rect r) => new(
+            (int)Math.Round(r.X * scale), (int)Math.Round(r.Y * scale),
+            (int)Math.Round(r.Width * scale), (int)Math.Round(r.Height * scale));
+        var source = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+        source.SetRegionRects(NonClientRegionKind.Caption, caption.Select(Px).ToArray());
+        source.SetRegionRects(NonClientRegionKind.Passthrough, passthrough.Select(Px).ToArray());
     }
 
-    private void OnDragEnded()
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
     {
+        public int Left, Top, Right, Bottom;
+    }
+
+    private void OnWindowMessage(object? sender, WindowMessageEventArgs e)
+    {
+        switch (e.Message.MessageId)
+        {
+            case WM_ENTERSIZEMOVE:
+                StopSnap();
+                _docked = false;
+                _magnetEngaged = false;
+                _magnetHome = _owner != null && _visible ? DockedRect(_owner, null) : null;
+                break;
+
+            case WM_MOVING when _magnetHome is { } home && e.Message.LParam != IntPtr.Zero:
+            {
+                // Like a magnet: within a small radius of the docked spot, the window sits exactly there.
+                var proposed = Marshal.PtrToStructure<NativeRect>(e.Message.LParam);
+                var radius = MagnetRadius * ScaleOf(Handle);
+                var dx = proposed.Left - home.X;
+                var dy = proposed.Top - home.Y;
+                _magnetEngaged = dx * dx + dy * dy <= radius * radius;
+                if (_magnetEngaged)
+                {
+                    var w = proposed.Right - proposed.Left;
+                    var h = proposed.Bottom - proposed.Top;
+                    Marshal.StructureToPtr(new NativeRect { Left = home.X, Top = home.Y, Right = home.X + w, Bottom = home.Y + h }, e.Message.LParam, false);
+                    e.Result = 1;
+                    e.Handled = true;
+                }
+                break;
+            }
+
+            case WM_EXITSIZEMOVE:
+                DispatcherQueue.TryEnqueue(OnMoveEnded);
+                break;
+        }
+    }
+
+    private void OnMoveEnded()
+    {
+        if (_magnetEngaged && _owner != null)
+        {
+            _docked = true;
+            RememberOffset();
+            return;
+        }
+
         if (!User32.GetCursorPos(out var cursor)) return;
 
-        // Dropped on a lyrics window: dock there (big window → where it was dropped, small → next to it).
+        // Dropped on a lyrics window: stays where it was put (inside a big one) and moves with it.
         foreach (var window in _windowManagerProvider.GetWindows<NowPlayingWindow>())
         {
             var hwnd = WindowNative.GetWindowHandle(window);
@@ -236,12 +314,27 @@ public sealed partial class MusicPanelWindow : BaseWindow
 
             SetOwner(window);
             _docked = true;
-            var target = DockedRect(window, AppWindow.Position.X);
-            AnimateTo(target, RememberOffset);
+            var s = ScaleOf(hwnd);
+            var r = new RectInt32(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+            if (IsBig(window, r, s))
+            {
+                // Keep the visible panel inside the lyrics window (the shadow margin may overhang).
+                var m = (int)Math.Round(ShadowMargin * s);
+                var size = AppWindow.Size;
+                var p = AppWindow.Position;
+                var x = Math.Clamp(p.X, r.X - m, Math.Max(r.X - m, r.X + r.Width - size.Width + m));
+                var y = Math.Clamp(p.Y, r.Y - m, Math.Max(r.Y - m, r.Y + r.Height - size.Height + m));
+                if (x != p.X || y != p.Y)
+                {
+                    AnimateTo(new RectInt32(x, y, size.Width, size.Height), RememberOffset);
+                    return;
+                }
+            }
+            RememberOffset();
             return;
         }
 
-        // Anywhere else: stays as a free floating window.
+        // Anywhere else: a free floating window.
         SetOwner(null);
         _docked = false;
     }

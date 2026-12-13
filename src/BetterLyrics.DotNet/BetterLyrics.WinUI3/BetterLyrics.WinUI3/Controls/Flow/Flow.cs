@@ -300,6 +300,8 @@ internal static class Flow
     // ---- Interaction --------------------------------------------------------------------------
     private static readonly ConditionalWeakTable<UIElement, object> Clickables = new();
 
+    public static bool IsClickable(UIElement element) => Clickables.TryGetValue(element, out _);
+
     /// <summary>True when the element (or one of its parents up to <paramref name="stop"/>) is a button.</summary>
     public static bool IsInsideClickable(DependencyObject? element, DependencyObject stop)
     {
