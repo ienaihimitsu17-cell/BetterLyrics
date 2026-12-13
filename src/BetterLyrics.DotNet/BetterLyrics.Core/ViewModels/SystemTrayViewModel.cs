@@ -49,15 +49,6 @@ public partial class SystemTrayViewModel : ObservableRecipient, ISingletonViewMo
         _desktopModeService = desktopModeService;
         _gsmtcService = gsmtcService;
         _appUiThreadProvider = appUiThreadProvider;
-        _desktopModeService.StateChanged += (_, _) => _appUiThreadProvider.Execute(RefreshDesktopModeState);
-        if (_gsmtcService is System.ComponentModel.INotifyPropertyChanged observableGsmtc)
-        {
-            observableGsmtc.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(IGsmtcService.CurrentSongInfo))
-                    _appUiThreadProvider.Execute(RefreshNowPlayingText);
-            };
-        }
 
         _windowManagerProvider = windowManagerProvider;
         _settingsService = settingsService;
@@ -117,8 +108,42 @@ public partial class SystemTrayViewModel : ObservableRecipient, ISingletonViewMo
         }
     }
 
+    private bool _desktopModeEventsHooked;
+
+    // Hooked on first refresh (from the tray icon's Loaded event) instead of the constructor:
+    // the view model is created before the UI dispatcher exists, and song changes arriving that
+    // early would make the UI-thread helper throw "DispatcherQueue is not initialized".
+    private void HookDesktopModeEvents()
+    {
+        if (_desktopModeEventsHooked) return;
+        _desktopModeEventsHooked = true;
+
+        _desktopModeService.StateChanged += (_, _) => RunOnUiThread(RefreshDesktopModeState);
+        if (_gsmtcService is System.ComponentModel.INotifyPropertyChanged observableGsmtc)
+        {
+            observableGsmtc.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(IGsmtcService.CurrentSongInfo))
+                    RunOnUiThread(RefreshNowPlayingText);
+            };
+        }
+    }
+
+    private void RunOnUiThread(Action action)
+    {
+        try
+        {
+            _appUiThreadProvider.Execute(action);
+        }
+        catch (InvalidOperationException)
+        {
+            // UI not ready yet; the next refresh picks up the current state.
+        }
+    }
+
     public void RefreshDesktopModeState()
     {
+        HookDesktopModeEvents();
         var active = _desktopModeService.ActiveMode?.Code;
         IsModeAActive = active == "A";
         IsModeBActive = active == "B";
