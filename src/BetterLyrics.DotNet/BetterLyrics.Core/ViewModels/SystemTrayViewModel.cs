@@ -35,6 +35,10 @@ public partial class SystemTrayViewModel : ObservableRecipient, ISingletonViewMo
     [ObservableProperty] public partial bool IsModeCActive { get; set; }
     [ObservableProperty] public partial bool IsModeDActive { get; set; }
     [ObservableProperty] public partial bool AreWindowsLocked { get; set; }
+    [ObservableProperty] public partial string ModeAText { get; set; } = "A";
+    [ObservableProperty] public partial string ModeBText { get; set; } = "B";
+    [ObservableProperty] public partial string ModeCText { get; set; } = "C";
+    [ObservableProperty] public partial string ModeDText { get; set; } = "D";
 
     public SystemTrayViewModel(
         INavigationService navigationService,
@@ -150,6 +154,10 @@ public partial class SystemTrayViewModel : ObservableRecipient, ISingletonViewMo
         IsModeCActive = active == "C";
         IsModeDActive = active == "D";
         AreWindowsLocked = _desktopModeService.AreWindowsLocked;
+        ModeAText = _desktopModeService.GetMenuText("A");
+        ModeBText = _desktopModeService.GetMenuText("B");
+        ModeCText = _desktopModeService.GetMenuText("C");
+        ModeDText = _desktopModeService.GetMenuText("D");
         // Re-raise so menu check marks reset even when a click toggled them without a state change.
         foreach (var name in new[] { nameof(IsModeAActive), nameof(IsModeBActive), nameof(IsModeCActive), nameof(IsModeDActive), nameof(AreWindowsLocked) })
             OnPropertyChanged(name);

@@ -46,22 +46,22 @@
                     Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
                     CommandParameter="A"
                     IsChecked="{x:Bind ViewModel.IsModeAActive, Mode=OneWay}"
-                    Text="A   감상형" />
+                    Text="{x:Bind ViewModel.ModeAText, Mode=OneWay}" />
                 <ToggleMenuFlyoutItem
                     Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
                     CommandParameter="B"
                     IsChecked="{x:Bind ViewModel.IsModeBActive, Mode=OneWay}"
-                    Text="B   작업형" />
+                    Text="{x:Bind ViewModel.ModeBText, Mode=OneWay}" />
                 <ToggleMenuFlyoutItem
                     Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
                     CommandParameter="C"
                     IsChecked="{x:Bind ViewModel.IsModeCActive, Mode=OneWay}"
-                    Text="C   게임형" />
+                    Text="{x:Bind ViewModel.ModeCText, Mode=OneWay}" />
                 <ToggleMenuFlyoutItem
                     Command="{x:Bind ViewModel.ApplyDesktopModeCommand}"
                     CommandParameter="D"
                     IsChecked="{x:Bind ViewModel.IsModeDActive, Mode=OneWay}"
-                    Text="D   숨김 (가사 창 모두 닫기)" />
+                    Text="{x:Bind ViewModel.ModeDText, Mode=OneWay}" />
 
                 <MenuFlyoutSubItem
                     Text="지금 열린 가사 창을 모드로 저장"

@@ -68,6 +68,17 @@ public class DesktopModeService : IDesktopModeService
         }
     }
 
+    public static bool IsHideMode(DesktopMode mode) => string.Equals(mode.Code, "D", StringComparison.OrdinalIgnoreCase);
+
+    public string GetMenuText(string code)
+    {
+        var mode = FindMode(code);
+        if (mode == null) return code;
+        var label = $"{mode.Code}   {mode.Name}";
+        if (IsHideMode(mode)) return label + " (가사 창 모두 닫기)";
+        return mode.WindowIds.Count == 0 ? label + " · 비어 있음 (먼저 저장)" : $"{label} · 창 {mode.WindowIds.Count}개";
+    }
+
     private DesktopMode? FindMode(string code) =>
         AppSettings.DesktopModes.FirstOrDefault(m => string.Equals(m.Code, code, StringComparison.OrdinalIgnoreCase));
 
@@ -78,6 +89,14 @@ public class DesktopModeService : IDesktopModeService
     {
         var mode = FindMode(code);
         if (mode == null) return;
+
+        // A mode nobody has saved yet would just close every lyrics window; leave things as they are.
+        if (mode.WindowIds.Count == 0 && !IsHideMode(mode))
+        {
+            _logger.LogInformation("Desktop mode {Code} has no saved windows; nothing to apply", code);
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
 
         var wanted = AppSettings.WindowBoundsRecords
             .Where(r => mode.WindowIds.Contains(r.Id))

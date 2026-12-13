@@ -19,4 +19,7 @@ public interface IDesktopModeService
     void SaveOpenWindowsAsMode(string code);
 
     void SetWindowsLocked(bool locked);
+
+    /// <summary>Menu label for a mode, e.g. "B   작업형 · 창 2개" or "A   감상형 · 비어 있음".</summary>
+    string GetMenuText(string code);
 }
