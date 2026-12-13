@@ -18,12 +18,6 @@
 
         <local:NowPlayingPage x:Name="NowPlayingPage" />
 
-        <!--  In-app YouTube Music panel (search, up next, home, liked, playlists) via Pear  -->
-        <uc:MusicPanel
-            x:Name="MusicPanelView"
-            Margin="8"
-            Visibility="Collapsed" />
-
         <!--  Top command  -->
         <Grid
             x:Name="TopCommandGrid"

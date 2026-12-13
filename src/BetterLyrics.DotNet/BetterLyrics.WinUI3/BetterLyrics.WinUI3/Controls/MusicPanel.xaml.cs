@@ -88,24 +88,21 @@ public sealed partial class MusicPanel : UserControl
     private bool _rendering;
     private static bool _fontsLogged;
 
-    // Dragging by the top
+    // Dragging by the top (the host window moves; the panel itself never jumps between windows)
     private bool _dragPressed, _dragActive;
     private POINT _dragStart;
     private uint _dragPointer;
 
-    /// <summary>Where the pointer grabbed the panel, for tearing it out into its own window.</summary>
-    public sealed record TearOffInfo(int CursorX, int CursorY, int OffsetX, int OffsetY);
-
     public event EventHandler? CloseRequested;
 
-    /// <summary>The top was dragged outside the host window: show the panel in its own window.</summary>
-    public event EventHandler<TearOffInfo>? TearOffRequested;
+    /// <summary>The top was grabbed and moved past the drag threshold.</summary>
+    public event EventHandler? DragStarted;
 
-    /// <summary>Floating only: the top was dragged, so move the window.</summary>
-    public event EventHandler? MoveWindowRequested;
+    /// <summary>Cursor movement since the drag started, in physical screen pixels.</summary>
+    public event EventHandler<Windows.Graphics.PointInt32>? Dragged;
 
-    /// <summary>True when the panel lives in its own window.</summary>
-    public bool IsFloating { get; set; }
+    /// <summary>The drag ended (released or capture lost).</summary>
+    public event EventHandler? DragEnded;
 
     public MusicPanel()
     {
@@ -118,8 +115,17 @@ public sealed partial class MusicPanel : UserControl
         Frame.AddHandler(PointerPressedEvent, new PointerEventHandler(Frame_PointerPressed), true);
         Frame.PointerMoved += Frame_PointerMoved;
         Frame.PointerReleased += Frame_PointerReleased;
-        Frame.PointerCaptureLost += (_, _) => EndDrag(cancelled: true);
+        Frame.PointerCaptureLost += (_, _) => EndDrag();
+
+        // Ctrl K inside the panel window too.
+        var search = new KeyboardAccelerator { Key = Windows.System.VirtualKey.K, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        search.Invoked += (_, e) => { e.Handled = true; ShowSearch(); };
+        KeyboardAccelerators.Add(search);
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
     }
+
+    /// <summary>Closes with the exit animation, then raises <see cref="CloseRequested"/>.</summary>
+    public void RequestClose() => Close();
 
     /// <summary>Carries screens, caches and the current page over from another panel (tear-off / dock back).</summary>
     public void CopyStateFrom(MusicPanel other)
@@ -1806,7 +1812,7 @@ public sealed partial class MusicPanel : UserControl
         }
     }
 
-    // ---- Drag by the top: move along the window, or pull it out into its own window -------------
+    // ---- Drag by the top: the host window follows the cursor -----------------------------------
 
     private const double GrabHeight = 64;
 
@@ -1829,82 +1835,31 @@ public sealed partial class MusicPanel : UserControl
     {
         if (!_dragPressed || e.Pointer.PointerId != _dragPointer) return;
         User32.GetCursorPos(out var now);
-        var dx = (now.X - _dragStart.X) / DpiScale;
-        var dy = (now.Y - _dragStart.Y) / DpiScale;
+        var dx = now.X - _dragStart.X;
+        var dy = now.Y - _dragStart.Y;
         if (!_dragActive)
         {
-            if (Math.Abs(dx) < 4 && Math.Abs(dy) < 4) return;
+            var threshold = 4 * DpiScale;
+            if (Math.Abs(dx) < threshold && Math.Abs(dy) < threshold) return;
             _dragActive = true;
-            if (IsFloating)
-            {
-                _dragPressed = false;
-                Frame.ReleasePointerCaptures();
-                MoveWindowRequested?.Invoke(this, EventArgs.Empty);
-                return;
-            }
+            DragStarted?.Invoke(this, EventArgs.Empty);
         }
-
-        var drag = Transform(Frame);
-        drag.TranslateX = dx;
-        drag.TranslateY = dy;
-
-        // Out of the window: tear off.
-        if (HostRect() is { } rect && (now.X < rect.left - 2 || now.X > rect.right + 2 || now.Y < rect.top - 2 || now.Y > rect.bottom + 2))
-        {
-            var origin = Frame.TransformToVisual(null).TransformPoint(new Point(0, 0));
-            var hwnd = HostHandle();
-            var topLeft = new POINT { X = (int)Math.Round((origin.X - dx) * DpiScale), Y = (int)Math.Round((origin.Y - dy) * DpiScale) };
-            if (hwnd != IntPtr.Zero) User32.ClientToScreen(hwnd, ref topLeft);
-            var info = new TearOffInfo(now.X, now.Y, _dragStart.X - topLeft.X, _dragStart.Y - topLeft.Y);
-            _dragPressed = false;
-            _dragActive = false;
-            Frame.ReleasePointerCaptures();
-            drag.TranslateX = 0;
-            drag.TranslateY = 0;
-            TearOffRequested?.Invoke(this, info);
-        }
+        Dragged?.Invoke(this, new Windows.Graphics.PointInt32(dx, dy));
     }
 
     private void Frame_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
         if (!_dragPressed) return;
-        EndDrag(cancelled: false);
+        EndDrag();
         Frame.ReleasePointerCaptures();
     }
 
-    private void EndDrag(bool cancelled)
+    private void EndDrag()
     {
         if (!_dragPressed && !_dragActive) return;
         var wasActive = _dragActive;
         _dragPressed = false;
         _dragActive = false;
-        if (!wasActive) return;
-
-        var t = Transform(Frame);
-        var dx = t.TranslateX;
-        var dy = t.TranslateY;
-
-        // Keep the horizontal move: shift the panel within its window (drawer layout), then let the rest ease back.
-        if (!cancelled && HorizontalAlignment == HorizontalAlignment.Left && Parent is FrameworkElement parent)
-        {
-            var left = Math.Clamp(Margin.Left + dx, 8, Math.Max(8, parent.ActualWidth - ActualWidth - 8));
-            var applied = left - Margin.Left;
-            Margin = new Thickness(left, Margin.Top, Margin.Right, Margin.Bottom);
-            t.TranslateX = dx - applied;
-        }
-        MoveTo(Frame, 0, 0, 420);
-    }
-
-    private IntPtr HostHandle()
-    {
-        if (XamlRoot?.ContentIslandEnvironment is not { } env) return IntPtr.Zero;
-        return Microsoft.UI.Win32Interop.GetWindowFromWindowId(env.AppWindowId);
-    }
-
-    private RECT? HostRect()
-    {
-        var hwnd = HostHandle();
-        if (hwnd == IntPtr.Zero || !User32.GetWindowRect(hwnd, out var rect)) return null;
-        return rect;
+        if (wasActive) DragEnded?.Invoke(this, EventArgs.Empty);
     }
 }

@@ -1,4 +1,5 @@
 using BetterLyrics.Core.Enums;
+
 using BetterLyrics.Core.Extensions;
 using BetterLyrics.Core.Interfaces.Providers;
 using BetterLyrics.Core.Models.Domain;
@@ -125,9 +126,20 @@ public class DesktopModeService : IDesktopModeService
         // A mode nobody has saved yet gets the layout from the approved mode mockups.
         if (mode.WindowIds.Count == 0 && !IsHideMode(mode))
         {
-            mode.WindowIds = CreateDefaultLayout(mode.Code);
+            try
+            {
+                mode.WindowIds = CreateDefaultLayout(mode.Code);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Creating the default windows of desktop mode {Code} failed", code);
+                Toast($"모드 {mode.Code} {mode.Name}: 기본 창을 만들지 못했어요 — {ex.Message}", MessageSeverity.Error);
+                StateChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
             if (mode.WindowIds.Count == 0)
             {
+                Toast($"모드 {mode.Code} {mode.Name}: 모니터 정보를 읽지 못해 기본 창을 만들지 못했어요.", MessageSeverity.Warning);
                 StateChanged?.Invoke(this, EventArgs.Empty);
                 return;
             }
@@ -167,8 +179,62 @@ public class DesktopModeService : IDesktopModeService
 
         AppSettings.ActiveDesktopModeId = mode.Id;
         _settingsService.TryWriteImmediately();
-        _logger.LogInformation("Desktop mode {Code} applied with {Count} window(s)", code, wanted.Count);
+
+        // Say what happened, so a mode that changes nothing visible is not a mystery.
+        var openWindows = OpenWindows();
+        var open = openWindows.Select(w => w.LyricsWindowStatus).ToList();
+        var opened = wanted.Where(open.Contains).Select(w => w.Name).ToList();
+        var hidden = openWindows.Where(w => wanted.Contains(w.LyricsWindowStatus) && !_windowManagerProvider.IsWindowVisible(w))
+            .Select(w => $"{w.LyricsWindowStatus.Name}({w.LyricsWindowStatus.HideReasons})").ToList();
+        if (hidden.Count > 0) _logger.LogWarning("Desktop mode {Code}: opened but hidden [{Hidden}]", code, string.Join(", ", hidden));
+        var skipped = AppSettings.WindowBoundsRecords.Where(r => mode.WindowIds.Contains(r.Id) && !wanted.Contains(r)).Select(r => r.Name).ToList();
+        _logger.LogInformation("Desktop mode {Code} applied: opened [{Opened}], skipped (monitor off) [{Skipped}]",
+            code, string.Join(", ", opened), string.Join(", ", skipped));
+        if (IsHideMode(mode))
+            Toast($"모드 {mode.Code} {mode.Name}: 가사 창을 모두 닫았어요.", MessageSeverity.Informational);
+        else if (opened.Count > 0)
+            Toast($"모드 {mode.Code} {mode.Name}: {string.Join(", ", opened)}"
+                + (skipped.Count > 0 ? $" (꺼진 모니터라 못 연 창: {string.Join(", ", skipped)})" : string.Empty)
+                + (hidden.Count > 0 ? $" · 숨겨진 창: {string.Join(", ", hidden)}" : string.Empty),
+                MessageSeverity.Success);
+        else
+            Toast($"모드 {mode.Code} {mode.Name}: 열린 창이 없어요." + (skipped.Count > 0 ? $" 모니터가 꺼져 있어요: {string.Join(", ", skipped)}" : " 설정 → 모드에서 '기본 배치로'를 눌러 보세요."),
+                MessageSeverity.Warning);
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void Toast(string message, MessageSeverity severity)
+    {
+        try
+        {
+            Ioc.Default.GetService<IGlobalToastProvider>()?.Show(string.Empty, message, severity, TimeSpan.FromSeconds(4));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Desktop mode toast failed");
+        }
+    }
+
+    /// <summary>Throws away the saved windows of a mode and applies its default layout from the mockups.</summary>
+    public void ResetModeToDefault(string code)
+    {
+        var mode = FindMode(code);
+        if (mode == null || IsHideMode(mode)) return;
+
+        // Remove windows this service created for the mode earlier ("A · …") that no other mode uses.
+        var prefix = $"{mode.Code} · ";
+        var usedElsewhere = AppSettings.DesktopModes.Where(m => m != mode).SelectMany(m => m.WindowIds).ToHashSet();
+        foreach (var record in AppSettings.WindowBoundsRecords
+                     .Where(r => mode.WindowIds.Contains(r.Id) && r.Name.StartsWith(prefix, StringComparison.Ordinal) && !usedElsewhere.Contains(r.Id))
+                     .ToList())
+        {
+            foreach (var window in OpenWindows().Where(w => w.LyricsWindowStatus == record).ToList())
+                _windowManagerProvider.CloseWindow(window);
+            AppSettings.WindowBoundsRecords.Remove(record);
+        }
+
+        mode.WindowIds = [];
+        ApplyMode(code);
     }
 
     public void SaveOpenWindowsAsMode(string code)

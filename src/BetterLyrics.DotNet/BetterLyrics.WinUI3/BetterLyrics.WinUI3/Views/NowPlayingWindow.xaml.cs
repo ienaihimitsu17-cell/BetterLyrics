@@ -803,20 +803,12 @@ public sealed partial class NowPlayingWindow : BaseWindow,
     }
 
     // ---- Music panel -------------------------------------------------------------------
-    // Wide windows (e.g. mode A) get a drawer on the left; small widgets grow downward instead.
-    private const int MusicDrawerWidth = 440; // mockup panel: 440 × 780
-    private const int MusicExpandHeight = 780;
-    private SizeInt32? _sizeBeforeMusicExpand;
-    private bool _musicPanelHooked;
+    // The panel is its own window (MusicPanelWindow) that docks to this one; see that class.
 
-    private void MusicPanelButton_Click(object sender, RoutedEventArgs e) => ToggleMusicPanel();
+    private void MusicPanelButton_Click(object sender, RoutedEventArgs e) => MusicPanelWindow.Instance.Toggle(this);
 
-    /// <summary>Ctrl K: open the music panel (if needed) with its search palette.</summary>
-    private void OpenMusicSearch()
-    {
-        if (MusicPanelView.Visibility != Visibility.Visible) ToggleMusicPanel();
-        MusicPanelView.OpenSearch();
-    }
+    /// <summary>Ctrl K: open the music panel with its search palette.</summary>
+    private void OpenMusicSearch() => MusicPanelWindow.Instance.ShowFor(this, search: true);
 
     private void HookMusicSearchShortcut()
     {
@@ -828,87 +820,15 @@ public sealed partial class NowPlayingWindow : BaseWindow,
         accelerator.Invoked += (_, e) => { e.Handled = true; OpenMusicSearch(); };
         RootGrid.KeyboardAccelerators.Add(accelerator);
         RootGrid.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
-    }
 
-    private void ToggleMusicPanel()
-    {
-        if (!_musicPanelHooked)
-        {
-            _musicPanelHooked = true;
-            MusicPanelView.CloseRequested += (_, _) => CloseMusicPanel();
-            MusicPanelView.TearOffRequested += (_, info) => TearOffMusicPanel(info);
-        }
+        // Build the panel window in the background a few seconds after start, so the first open is instant.
+        var warm = DispatcherQueue.CreateTimer();
+        warm.Interval = TimeSpan.FromSeconds(3);
+        warm.IsRepeating = false;
+        warm.Tick += (_, _) => MusicPanelWindow.Warm();
+        warm.Start();
 
-        if (MusicPanelView.Visibility == Visibility.Visible) { CloseMusicPanel(); return; }
-
-        var canGrow = !LyricsWindowStatus.IsWallpaper && !LyricsWindowStatus.IsPinToTaskbar
-            && !LyricsWindowStatus.IsWorkArea && !LyricsWindowStatus.IsFullscreen && !LyricsWindowStatus.IsMaximized;
-
-        if (RootGrid.ActualWidth >= 700 || !canGrow)
-        {
-            MusicPanelView.HorizontalAlignment = HorizontalAlignment.Left;
-            MusicPanelView.VerticalAlignment = VerticalAlignment.Stretch;
-            MusicPanelView.Width = Math.Min(MusicDrawerWidth, Math.Max(280, RootGrid.ActualWidth - 16));
-            MusicPanelView.Height = double.NaN;
-            MusicPanelView.Margin = new Thickness(8, 40, 8, 8);
-        }
-        else
-        {
-            var size = AppWindow.Size;
-            var workArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
-            var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
-            var extra = (int)Math.Round(MusicExpandHeight * scale);
-            var newHeight = Math.Min(size.Height + extra, workArea.Height);
-            // The panel is designed 440px wide; widen narrow widgets while it is open.
-            var newWidth = Math.Max(size.Width, (int)Math.Round((MusicDrawerWidth + 16) * scale));
-            _sizeBeforeMusicExpand = size;
-
-            // Keep the window on screen when it grows below the bottom edge.
-            var position = AppWindow.Position;
-            var overflow = position.Y + newHeight - (workArea.Y + workArea.Height);
-            var overflowX = position.X + newWidth - (workArea.X + workArea.Width);
-            if (overflow > 0 || overflowX > 0)
-                AppWindow.Move(new PointInt32(overflowX > 0 ? Math.Max(workArea.X, position.X - overflowX) : position.X,
-                    overflow > 0 ? Math.Max(workArea.Y, position.Y - overflow) : position.Y));
-            AppWindow.Resize(new SizeInt32(newWidth, newHeight));
-
-            MusicPanelView.HorizontalAlignment = HorizontalAlignment.Stretch;
-            MusicPanelView.VerticalAlignment = VerticalAlignment.Bottom;
-            MusicPanelView.Width = double.NaN;
-            MusicPanelView.Height = Math.Min(MusicExpandHeight, Math.Max(240, (newHeight - size.Height) / scale - 8));
-            MusicPanelView.Margin = new Thickness(8, 8, 8, 8);
-        }
-
-        MusicPanelView.Visibility = Visibility.Visible;
-        MusicPanelView.Open();
-    }
-
-    /// <summary>The panel was dragged out of this window: continue in its own window, still following the mouse.</summary>
-    private void TearOffMusicPanel(BetterLyrics.WinUI3.Controls.MusicPanel.TearOffInfo info)
-    {
-        var floating = new MusicPanelWindow(MusicPanelView);
-        CloseMusicPanel();
-        floating.PlacePanelAt(info.CursorX - info.OffsetX, info.CursorY - info.OffsetY);
-        floating.Activate();
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, floating.BeginDragMove);
-    }
-
-    /// <summary>A floating panel was dropped onto this window.</summary>
-    public void DockMusicPanel(BetterLyrics.WinUI3.Controls.MusicPanel from)
-    {
-        MusicPanelView.CopyStateFrom(from);
-        if (MusicPanelView.Visibility != Visibility.Visible) ToggleMusicPanel();
-        else MusicPanelView.Open();
-    }
-
-    private void CloseMusicPanel()
-    {
-        MusicPanelView.Visibility = Visibility.Collapsed;
-        if (_sizeBeforeMusicExpand is { } original)
-        {
-            _sizeBeforeMusicExpand = null;
-            AppWindow.Resize(original);
-        }
+        Closed += (_, _) => MusicPanelWindow.ReleaseOwner(this);
     }
 
     // Quick desktop-mode picker on the lyrics window's top bar.

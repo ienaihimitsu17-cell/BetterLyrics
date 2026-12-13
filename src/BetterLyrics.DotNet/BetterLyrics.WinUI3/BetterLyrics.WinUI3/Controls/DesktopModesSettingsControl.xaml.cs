@@ -104,6 +104,11 @@ public sealed partial class DesktopModesSettingsControl : UserControl
             var clear = new Button { Content = "비우기", IsEnabled = windowNames.Count > 0 };
             clear.Click += (_, _) => _desktopModeService.ClearMode(code);
             buttons.Children.Add(clear);
+
+            var reset = new Button { Content = "기본 배치로" };
+            ToolTipService.SetToolTip(reset, "저장한 창을 버리고 목업의 기본 배치를 바로 적용해요");
+            reset.Click += (_, _) => _desktopModeService.ResetModeToDefault(code);
+            buttons.Children.Add(reset);
         }
 
         var grid = new Grid { ColumnSpacing = 16 };

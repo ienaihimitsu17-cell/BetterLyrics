@@ -29,4 +29,7 @@ public interface IDesktopModeService
     void ClearMode(string code);
 
     void RenameMode(string code, string name);
+
+    /// <summary>Discards a mode's saved windows and applies its default layout.</summary>
+    void ResetModeToDefault(string code);
 }
