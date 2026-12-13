@@ -316,17 +316,17 @@ internal static class Flow
     {
         // Motion uses RenderTransform storyboards, never the Scale/Translation properties: those clash with
         // the composition shadows (ElementCompositionPreview) some elements carry.
+        // (OpacityTransition is avoided too: it also blocks the composition shadows.)
         Clickables.AddOrUpdate(element, true);
-        element.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
         double pressed() => element.ActualWidth > 200 ? 0.985 : 0.94;
 
         element.Tapped += (_, e) => { e.Handled = true; onClick(); };
-        element.PointerEntered += (_, _) => element.Opacity = 0.86;
-        element.PointerExited += (_, _) => { element.Opacity = 1; ScaleTo(element, 1); };
+        element.PointerEntered += (_, _) => FadeTo(element, 0.86);
+        element.PointerExited += (_, _) => { FadeTo(element, 1); ScaleTo(element, 1); };
         element.PointerPressed += (_, _) => ScaleTo(element, pressed());
         element.PointerReleased += (_, _) => ScaleTo(element, 1);
-        element.PointerCanceled += (_, _) => { element.Opacity = 1; ScaleTo(element, 1); };
-        element.PointerCaptureLost += (_, _) => { element.Opacity = 1; ScaleTo(element, 1); };
+        element.PointerCanceled += (_, _) => { FadeTo(element, 1); ScaleTo(element, 1); };
+        element.PointerCaptureLost += (_, _) => { FadeTo(element, 1); ScaleTo(element, 1); };
         if (element is Panel { Background: null } panel) panel.Background = B(0x00000000);
         if (element is Border { Background: null } border) border.Background = B(0x00000000);
         if (tooltip != null) ToolTipService.SetToolTip(element, tooltip);
@@ -343,6 +343,19 @@ internal static class Flow
         element.RenderTransform = t;
         element.RenderTransformOrigin = new Point(0.5, 0.5);
         return t;
+    }
+
+    /// <summary>Eases an element's opacity (hover feedback).</summary>
+    public static void FadeTo(UIElement element, double opacity, int ms = 160)
+    {
+        if (Math.Abs(element.Opacity - opacity) < 0.001) return;
+        var a = new DoubleAnimation { To = opacity, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = Ease, FillBehavior = FillBehavior.Stop };
+        Storyboard.SetTarget(a, element);
+        Storyboard.SetTargetProperty(a, "Opacity");
+        var sb = new Storyboard();
+        sb.Children.Add(a);
+        sb.Completed += (_, _) => element.Opacity = opacity;
+        sb.Begin();
     }
 
     /// <summary>Eases an element's scale (press feedback).</summary>
