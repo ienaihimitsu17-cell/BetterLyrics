@@ -1,312 +1,1583 @@
 using BetterLyrics.Core.Interfaces.Services;
 using BetterLyrics.Core.Models.Music;
+using BetterLyrics.WinUI3.Controls.Flow;
 using CommunityToolkit.Mvvm.DependencyInjection;
-using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
-using System.Threading;
+using System.Net.Http;
 using System.Threading.Tasks;
-using Windows.System;
-using Windows.UI;
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using static BetterLyrics.WinUI3.Controls.Flow.Flow;
 
 namespace BetterLyrics.WinUI3.Controls;
 
 /// <summary>
-/// In-app YouTube Music browser backed by Pear's API server: search, up next (queue),
-/// home feed, liked songs and library playlists. Songs play in Pear.
+/// In-app YouTube Music, laid out exactly like the approved "흐름 v2" mockup:
+/// 지금 (+ 다음 곡 전체) · 둘러보기 (+ 기분) · 내 음악 (+ 재생목록 상세), and a search palette (Ctrl K).
+/// Everything plays in Pear (hidden) through its API server.
 /// </summary>
 public sealed partial class MusicPanel : UserControl
 {
-    private enum Tab { Search, Queue, Home, Liked, Playlists }
+    private enum Screen { Now, Queue, Browse, Mood, Library, Detail, More }
+    private enum Tab { Now, Browse, Library }
 
-    private static readonly (Tab Tab, string Label)[] Tabs =
+    private sealed record Nav(Screen Screen, string BackLabel, string? BrowseId = null, string? Params = null, string? Title = null, int Index = 0);
+
+    private const string ShuffleParams = "wAEB8gECKAE%3D";
+    private static readonly HttpClient Http = new();
+    private static readonly (string Label, string BrowseId)[] LibraryChips =
     [
-        (Tab.Search, "검색"), (Tab.Queue, "다음 곡"), (Tab.Home, "홈"), (Tab.Liked, "좋아요"), (Tab.Playlists, "재생목록"),
+        ("재생목록", "FEmusic_liked_playlists"), ("앨범", "FEmusic_liked_albums"),
+        ("아티스트", "FEmusic_library_corpus_track_artists"), ("최근", "FEmusic_history"),
     ];
 
     private readonly IPearApiService _pear = Ioc.Default.GetRequiredService<IPearApiService>();
-    private readonly Stack<(string Title, string BrowseId)> _opened = new();
-    private readonly Dictionary<Tab, Button> _tabButtons = [];
-    private Tab _tab = Tab.Queue;
-    private CancellationTokenSource? _loadCts;
-    private List<MusicShelf>? _lastSearch;
+    private readonly IGsmtcService _gsmtc = Ioc.Default.GetRequiredService<IGsmtcService>();
+    private readonly ISettingsService _settings = Ioc.Default.GetRequiredService<ISettingsService>();
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private readonly List<Nav> _stack = [];
+    private Tab _tab = Tab.Now;
+    private int _generation;
+
+    // Data
+    private MusicPage? _home;
+    private List<MusicItem>? _queue;
+    private bool? _autoPlaying;
+    private List<QueueChip>? _queueChips;
+    private MusicPage? _liked;
+    private readonly Dictionary<int, MusicPage?> _library = [];
+    private int _libraryChip;
+    private List<Pill>? _pills;
+    private string? _pillsFor;
+    private string? _likeState;
+
+    // Now playing
+    private string? _songKey;
+    private byte[]? _artBytes;
+    private ImageSource? _art;
+    private bool _lastPlaying;
+
+    // Live parts of the 지금 screen and the mini player
+    private Border? _progressFill;
+    private Grid? _progressTrack;
+    private TextBlock? _elapsed, _total;
+    private Run? _sung, _rest;
+    private Grid? _nowPlayIcon, _miniPlayIcon;
+
+    private sealed record Pill(string Label, string? Thumb, bool UseArt, Func<Task> Run);
 
     public event EventHandler? CloseRequested;
 
     public MusicPanel()
     {
         InitializeComponent();
-        foreach (var (tab, label) in Tabs)
-        {
-            var button = new Button
-            {
-                Content = label,
-                Padding = new Thickness(12, 4, 12, 4),
-                CornerRadius = new CornerRadius(14),
-                BorderThickness = new Thickness(0),
-                FontSize = 12,
-            };
-            button.Click += (_, _) => SelectTab(tab);
-            _tabButtons[tab] = button;
-            TabsPanel.Children.Add(button);
-        }
-        UpdateTabStyles();
+        PanelBackground(Layers);
+        BottomFade.Background = Flow.Flow.BottomFade();
+        DropShadow(Frame, 30, 60, 0x8C000000, 30);
+        _timer.Tick += (_, _) => Tick();
+        Unloaded += (_, _) => _timer.Stop();
     }
 
     /// <summary>Called when the panel is shown.</summary>
     public void Open()
     {
-        SelectTab(_tab);
-        SearchBox.Focus(FocusState.Programmatic);
+        if (_stack.Count == 0) _stack.Add(new Nav(Screen.Now, string.Empty));
+        _timer.Start();
+        _songKey = SongKey();
+        _ = RefreshArtAsync();
+        Render();
     }
 
-    private void SelectTab(Tab tab)
+    /// <summary>Ctrl K: opens the search palette over the current screen.</summary>
+    public void OpenSearch()
+    {
+        if (_stack.Count == 0) Open();
+        ShowSearch();
+    }
+
+    private void Close()
+    {
+        CloseSearch();
+        _timer.Stop();
+        CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ---- Navigation ----------------------------------------------------------------------------
+
+    private Nav Current => _stack[^1];
+
+    private void Go(Nav nav)
+    {
+        _stack.Add(nav);
+        Render();
+    }
+
+    private void GoBack()
+    {
+        if (_stack.Count > 1) _stack.RemoveAt(_stack.Count - 1);
+        Render();
+    }
+
+    private void SwitchTab(Tab tab)
     {
         _tab = tab;
-        _opened.Clear();
-        UpdateTabStyles();
-        _ = LoadAsync();
+        _stack.Clear();
+        _stack.Add(new Nav(tab switch { Tab.Browse => Screen.Browse, Tab.Library => Screen.Library, _ => Screen.Now }, string.Empty));
+        Render();
     }
 
-    private void UpdateTabStyles()
+    private string TabName => _tab switch { Tab.Browse => "둘러보기", Tab.Library => "내 음악", _ => "지금" };
+
+    private void Render()
     {
-        foreach (var (tab, button) in _tabButtons)
-        {
-            var active = tab == _tab;
-            button.Background = new SolidColorBrush(active ? Colors.White : Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
-            button.Foreground = new SolidColorBrush(active ? Color.FromArgb(0xFF, 0x1A, 0x10, 0x20) : Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF));
-            button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
-        }
-    }
+        var generation = ++_generation;
+        Body.Children.Clear();
+        BottomArea.Children.Clear();
+        Backdrop.Children.Clear();
+        _progressFill = null; _progressTrack = null; _elapsed = null; _total = null; _sung = null; _rest = null;
+        _nowPlayIcon = null; _miniPlayIcon = null;
+        Scroller.ChangeView(null, 0, null, true);
 
-    private async Task LoadAsync()
-    {
-        _loadCts?.Cancel();
-        var cts = _loadCts = new CancellationTokenSource();
-        BackButton.Visibility = _opened.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ContentPanel.Children.Clear();
+        var nav = Current;
+        var showMini = nav.Screen != Screen.Now;
+        var showMenu = nav.Screen != Screen.Queue;
+        if (showMini) BottomArea.Children.Add(MiniPlayer());
+        if (showMenu) BottomArea.Children.Add(NavPill());
+        Body.Padding = new Thickness(20, 20, 20, (showMini ? 62 : 0) + (showMenu ? 44 : 0) + 40);
 
-        if (_opened.Count > 0)
+        switch (nav.Screen)
         {
-            var (title, browseId) = _opened.Peek();
-            SetStatus($"{title} 불러오는 중…");
-            ShowShelves(await _pear.BrowseAsync(browseId, cts.Token), cts, browseOnly: true, header: title);
-            return;
-        }
-
-        switch (_tab)
-        {
-            case Tab.Search:
-                if (_lastSearch == null) { SetStatus("위 검색창에 곡이나 아티스트를 입력하고 Enter를 누르세요."); return; }
-                ShowShelves(_lastSearch, cts, browseOnly: false, header: null);
-                break;
-            case Tab.Queue:
-                SetStatus("다음 곡 불러오는 중…");
-                var queue = await _pear.GetQueueAsync(cts.Token);
-                if (cts.IsCancellationRequested) return;
-                if (queue == null) { SetStatus(NotReachable); return; }
-                if (queue.Count == 0) { SetStatus("대기열이 비어 있어요. 검색해서 곡을 틀어 보세요."); return; }
-                SetStatus("유튜브 뮤직이 이어 붙인 추천 흐름이에요. 누르면 그 곡으로 넘어가요.");
-                foreach (var item in queue) ContentPanel.Children.Add(BuildRow(item, isQueue: true));
-                break;
-            case Tab.Home:
-                SetStatus("홈 추천 불러오는 중…");
-                ShowShelves(await _pear.BrowseAsync("FEmusic_home", cts.Token), cts, browseOnly: true, header: null);
-                break;
-            case Tab.Liked:
-                SetStatus("좋아요 표시한 곡 불러오는 중…");
-                ShowShelves(await _pear.BrowseAsync("VLLM", cts.Token), cts, browseOnly: true, header: null);
-                break;
-            case Tab.Playlists:
-                SetStatus("재생목록 불러오는 중…");
-                ShowShelves(await _pear.BrowseAsync("FEmusic_liked_playlists", cts.Token), cts, browseOnly: true, header: null);
-                break;
+            case Screen.Now: _ = BuildNowAsync(generation); break;
+            case Screen.Queue: _ = BuildQueueAsync(generation); break;
+            case Screen.Browse: _ = BuildBrowseAsync(generation); break;
+            case Screen.Mood: _ = BuildMoodAsync(generation, nav); break;
+            case Screen.Library: _ = BuildLibraryAsync(generation); break;
+            case Screen.Detail: _ = BuildDetailAsync(generation, nav); break;
+            case Screen.More: _ = BuildMoreAsync(generation, nav); break;
         }
     }
 
-    private const string NotReachable = "Pear에 연결할 수 없어요. Pear가 켜져 있고 API 서버가 켜졌는지 확인하세요.";
+    private bool Stale(int generation) => generation != _generation;
 
-    private void ShowShelves(List<MusicShelf>? shelves, CancellationTokenSource cts, bool browseOnly, string? header)
+    private void Loading(string text = "불러오는 중…") => Body.Children.Add(Muted(text));
+
+    private void Unreachable() => Body.Children.Add(Muted("Pear에 연결할 수 없어요. Pear가 켜져 있고 API 서버가 켜졌는지 확인하세요."));
+
+    // ---- Shared bars ---------------------------------------------------------------------------
+
+    /// <summary>Title on the left, search + close on the right.</summary>
+    private Grid TopBar(UIElement title)
     {
-        if (cts.IsCancellationRequested) return;
-        if (shelves == null)
-        {
-            SetStatus(browseOnly ? "불러오지 못했어요. 홈·좋아요·재생목록은 개인용 Pear 빌드가 필요해요. " + NotReachable : NotReachable);
-            return;
-        }
-        if (shelves.Count == 0) { SetStatus("결과가 없어요."); return; }
-
-        SetStatus(header ?? string.Empty);
-        foreach (var shelf in shelves)
-        {
-            if (!string.IsNullOrWhiteSpace(shelf.Title))
-            {
-                ContentPanel.Children.Add(new TextBlock
-                {
-                    Text = shelf.Title,
-                    FontSize = 12,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF)),
-                    Margin = new Thickness(6, 10, 0, 4),
-                });
-            }
-            foreach (var item in shelf.Items) ContentPanel.Children.Add(BuildRow(item, isQueue: false));
-        }
-    }
-
-    private void SetStatus(string text) => StatusText.Text = text;
-
-    private UIElement BuildRow(MusicItem item, bool isQueue)
-    {
-        var thumb = new Border
-        {
-            Width = 44,
-            Height = 44,
-            CornerRadius = new CornerRadius(item.Kind == MusicItemKind.Artist ? 22 : 6),
-            Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
-        };
-        if (Uri.TryCreate(item.ThumbnailUrl, UriKind.Absolute, out var uri))
-            thumb.Background = new ImageBrush { ImageSource = new BitmapImage(uri) { DecodePixelWidth = 88 }, Stretch = Stretch.UniformToFill };
-
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-        texts.Children.Add(new TextBlock
-        {
-            Text = item.Title,
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.White),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        if (!string.IsNullOrWhiteSpace(item.Subtitle))
-        {
-            texts.Children.Add(new TextBlock
-            {
-                Text = item.Subtitle,
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF)),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-        }
-
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        if (isQueue)
-        {
-            if (item.IsCurrent)
-                actions.Children.Add(new TextBlock { Text = "재생 중", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)), VerticalAlignment = VerticalAlignment.Center });
-        }
-        else
-        {
-            if (item.CanPlay) actions.Children.Add(IconButton("", item.Kind == MusicItemKind.Song ? "지금 재생" : "전체 재생", () => _ = PlayAsync(item)));
-            if (item.Kind == MusicItemKind.Song && item.VideoId != null)
-                actions.Children.Add(IconButton("", "다음에 재생", () => _ = QueueNextAsync(item)));
-        }
-
-        var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(6), CornerRadius = new CornerRadius(10) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(thumb);
-        Grid.SetColumn(texts, 1);
-        grid.Children.Add(texts);
-        Grid.SetColumn(actions, 2);
-        grid.Children.Add(actions);
-
-        var idle = new SolidColorBrush(item.IsCurrent ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Colors.Transparent);
-        grid.Background = idle;
-        grid.PointerEntered += (_, _) => grid.Background = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-        grid.PointerExited += (_, _) => grid.Background = idle;
-
-        // Row click: queue entry → jump to it; album/playlist/artist → open it; song → play it.
-        grid.Tapped += (_, e) =>
-        {
-            if (e.OriginalSource is FrameworkElement fe && IsInsideButton(fe)) return;
-            if (isQueue) _ = JumpToAsync(item);
-            else if (item.CanOpen && item.BrowseId != null) { _opened.Push((item.Title, item.BrowseId)); _ = LoadAsync(); }
-            else if (item.CanPlay) _ = PlayAsync(item);
-        };
+        ((FrameworkElement)title).VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(title);
+        var right = Row(8, SearchTrigger(ShowSearch), CloseButton(Close));
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
         return grid;
     }
 
-    private static bool IsInsideButton(FrameworkElement element)
+    /// <summary>"‹ back" on the left, close on the right.</summary>
+    private Grid BackBar(string label, uint color = T2)
     {
-        DependencyObject? current = element;
-        while (current != null)
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var back = Back(label, color, GoBack);
+        back.HorizontalAlignment = HorizontalAlignment.Left;
+        grid.Children.Add(back);
+        var close = CloseButton(Close);
+        Grid.SetColumn(close, 1);
+        grid.Children.Add(close);
+        return grid;
+    }
+
+    private Border NavPill()
+    {
+        var grid = new Grid { ColumnSpacing = 4 };
+        (string Label, string Icon, Tab Tab)[] items = [("지금", "music", Tab.Now), ("둘러보기", "home", Tab.Browse), ("내 음악", "lib", Tab.Library)];
+        for (var i = 0; i < items.Length; i++)
         {
-            if (current is Button) return true;
-            current = VisualTreeHelper.GetParent(current);
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var (label, icon, tab) = items[i];
+            var on = tab == _tab;
+            var cell = new Border
+            {
+                Height = 36,
+                CornerRadius = new CornerRadius(999),
+                Background = B(on ? 0xFFFFFFFF : 0x00000000),
+                Child = Centered(Row(6, Icon(icon, on ? Dark : T2, 14), Text(label, 12, 800, on ? Dark : T2))),
+            };
+            Grid.SetColumn(cell, i);
+            grid.Children.Add(Click(cell, () => SwitchTab(tab)));
         }
-        return false;
-    }
-
-    private static Button IconButton(string glyph, string tooltip, Action onClick)
-    {
-        var button = new Button
+        var pill = new Border
         {
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(8),
-            Content = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = new SolidColorBrush(Colors.White) },
+            Padding = new Thickness(4),
+            CornerRadius = new CornerRadius(999),
+            Background = B(0xC70C0710),
+            BorderBrush = B(Line12),
+            BorderThickness = new Thickness(1),
+            Child = grid,
         };
-        ToolTipService.SetToolTip(button, tooltip);
-        button.Click += (_, _) => onClick();
-        return button;
+        DropShadow(pill, 10, 30, 0x73000000, 999);
+        return pill;
     }
 
-    private async Task PlayAsync(MusicItem item)
+    private Border MiniPlayer()
     {
-        SetStatus($"재생: {item.Title}");
-        if (!await _pear.PlayItemAsync(item)) SetStatus("재생하지 못했어요. " + NotReachable);
+        var song = _gsmtc.CurrentSongInfo;
+        _miniPlayIcon = new Grid { Children = { Icon(_gsmtc.CurrentIsPlaying ? "pause" : "play", W, 15, 2.4) } };
+        var controls = Row(14,
+            Click(new Grid { Children = { Icon("prev", W, 14) } }, () => _ = _gsmtc.PreviousAsync(), "이전 곡"),
+            Click(_miniPlayIcon, TogglePlay, "재생/일시정지"),
+            Click(new Grid { Children = { Icon("next", W, 14) } }, () => _ = _gsmtc.NextAsync(), "다음 곡"));
+        var texts = Click(Column(2, Text(song?.Title ?? string.Empty, 12, 800), Text(song?.Artist ?? string.Empty, 11, 500, T2)), () => SwitchTab(Tab.Now));
+        texts.VerticalAlignment = VerticalAlignment.Center;
+        var glass = Glass(16);
+        glass.Height = 52;
+        glass.Padding = new Thickness(10, 0, 10, 0);
+        glass.Child = Bar(12, Cover(null, 36, 8, 0, _art), texts, controls);
+        _lastPlaying = _gsmtc.CurrentIsPlaying;
+        return glass;
     }
 
-    private async Task QueueNextAsync(MusicItem item)
+    // ---- 지금 ------------------------------------------------------------------------------------
+
+    private async Task BuildNowAsync(int generation)
     {
-        if (item.VideoId == null) return;
-        SetStatus(await _pear.AddToQueueAsync(item.VideoId, playNext: true) ? $"다음 곡으로 넣었어요: {item.Title}" : NotReachable);
+        var song = _gsmtc.CurrentSongInfo;
+
+        Body.Children.Add(TopBar(Text("지금 재생 중", 11, 800, T2, 0.1)));
+
+        // Cover + title + lyric line
+        var coverWrap = new Grid { Width = 148, Height = 148, VerticalAlignment = VerticalAlignment.Bottom };
+        var cover = Cover(null, 148, 20, 0, _art);
+        if (_art == null) ((Border)cover.Children[0]).Background = Linear(180, 148, 148, (0xFFFF7A59, 0), (0xFFC23B6F, 0.55), (0xFF3B1E6E, 1));
+        coverWrap.Children.Add(cover);
+        DropShadow(coverWrap, 0, 60, 0x40FF8C5A, 20);
+        DropShadow(cover, 20, 40, 0x80000000, 20);
+
+        var lyric = new TextBlock
+        {
+            FontSize = 12,
+            FontFamily = Font(700),
+            FontWeight = Weight(700),
+            LineHeight = 16,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        _sung = new Run { Foreground = B(W) };
+        _rest = new Run { Foreground = B(T3) };
+        lyric.Inlines.Add(_sung);
+        lyric.Inlines.Add(_rest);
+
+        var info = Column(6, Text(song?.Title ?? "재생 중인 곡 없음", 22, 900), Text(song?.Artist ?? string.Empty, 13, 600, T2), lyric);
+        info.VerticalAlignment = VerticalAlignment.Bottom;
+        info.Padding = new Thickness(0, 0, 0, 4);
+        Body.Children.Add(Bar(16, coverWrap, info, null));
+
+        // Progress
+        _progressTrack = new Grid { Height = 4, CornerRadius = new CornerRadius(2), Background = B(0x2EFFFFFF) };
+        _progressFill = new Border { HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2), Background = B(W), Width = 0 };
+        _progressTrack.Children.Add(_progressFill);
+        var seekArea = new Grid { Padding = new Thickness(0, 6, 0, 6), Margin = new Thickness(0, -6, 0, -6), Background = B(0x00000000) };
+        seekArea.Children.Add(_progressTrack);
+        seekArea.Tapped += (_, e) =>
+        {
+            var duration = _gsmtc.CurrentSongInfo?.Duration ?? 0;
+            if (duration <= 0 || _progressTrack.ActualWidth <= 0) return;
+            var x = e.GetPosition(_progressTrack).X;
+            _ = _gsmtc.ChangePositionAsync(Math.Clamp(x / _progressTrack.ActualWidth, 0, 1) * duration);
+        };
+        _elapsed = Text("0:00", 10, 400, T3);
+        _total = Text("0:00", 10, 400, T3);
+        _total.HorizontalAlignment = HorizontalAlignment.Right;
+        var times = new Grid { Children = { _elapsed, _total } };
+        Body.Children.Add(Column(6, seekArea, times));
+
+        // Controls
+        _nowPlayIcon = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        _nowPlayIcon.Children.Add(Icon(_gsmtc.CurrentIsPlaying ? "pause" : "play", Dark, 20, 2.4));
+        var playButton = Click(new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(999), Background = B(0xFFFFFFFF), Child = _nowPlayIcon }, TogglePlay, "재생/일시정지");
+        var heartHost = new Grid();
+        heartHost.Children.Add(Icon("heart", _likeState == "LIKE" ? Heart : T2, 19));
+        var controls = new Grid { Padding = new Thickness(12, 0, 12, 0) };
+        UIElement[] buttons =
+        [
+            Click(new Grid { Children = { Icon("shuffle", T2, 17) } }, () => _ = ShuffleAsync(), "셔플"),
+            Click(new Grid { Children = { Icon("prev", W, 22) } }, () => _ = _gsmtc.PreviousAsync(), "이전 곡"),
+            playButton,
+            Click(new Grid { Children = { Icon("next", W, 22) } }, () => _ = _gsmtc.NextAsync(), "다음 곡"),
+            Click(heartHost, () => _ = ToggleLikeAsync(heartHost), "좋아요"),
+        ];
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            if (i > 0) controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn((FrameworkElement)buttons[i], i * 2);
+            ((FrameworkElement)buttons[i]).VerticalAlignment = VerticalAlignment.Center;
+            controls.Children.Add(buttons[i]);
+        }
+        Body.Children.Add(controls);
+        UpdateLive();
+
+        // 이어서 재생
+        var upNext = Column(8, Head("이어서 재생", "전체 보기", () => Go(new Nav(Screen.Queue, "지금"))));
+        Body.Children.Add(upNext);
+        // 이 곡에서 이어지는
+        var pillsRow = Row(8);
+        Body.Children.Add(Column(12, Head("이 곡에서 이어지는"), HorizontalScroll(pillsRow)));
+
+        _ = RefreshLikeAsync(heartHost, generation);
+
+        _queue = await _pear.GetQueueAsync();
+        if (Stale(generation)) return;
+        if (_queue == null) upNext.Children.Add(Muted("Pear에 연결할 수 없어요."));
+        else
+        {
+            var next = Upcoming().Take(2).ToList();
+            if (next.Count == 0) upNext.Children.Add(Muted("다음 곡이 없어요. 검색하거나 둘러보기에서 곡을 틀어 보세요."));
+            for (var i = 0; i < next.Count; i++) upNext.Children.Add(SongRow(next[i], RowRight.Time, i, cover: 40, onTap: JumpTo(next[i])));
+        }
+
+        await LoadPillsAsync();
+        if (Stale(generation) || _pills == null) return;
+        foreach (var pill in _pills)
+        {
+            var glass = Glass(999);
+            glass.Height = 40;
+            glass.Padding = new Thickness(6, 0, 14, 0);
+            glass.Child = Row(8, Cover(pill.Thumb, 28, 999, pillsRow.Children.Count + 2, pill.UseArt ? _art : null), Text(pill.Label, 12, 700));
+            pillsRow.Children.Add(Click(glass, () => _ = pill.Run()));
+        }
     }
+
+    private IEnumerable<MusicItem> Upcoming()
+    {
+        if (_queue == null) return [];
+        var current = _queue.FindIndex(q => q.IsCurrent);
+        return _queue.Skip(current + 1);
+    }
+
+    private MusicItem? CurrentQueueItem => _queue?.FirstOrDefault(q => q.IsCurrent);
+
+    private Action JumpTo(MusicItem item) => () => _ = JumpToAsync(item);
 
     private async Task JumpToAsync(MusicItem item)
     {
         if (item.QueueIndex < 0) return;
-        if (await _pear.PlayQueueIndexAsync(item.QueueIndex))
+        await _pear.PlayQueueIndexAsync(item.QueueIndex);
+    }
+
+    private async Task LoadPillsAsync()
+    {
+        var current = CurrentQueueItem;
+        var videoId = current?.VideoId ?? await _pear.GetCurrentVideoIdAsync();
+        if (videoId == null) { _pills = []; return; }
+        if (_pillsFor == videoId && _pills != null) return;
+
+        var pills = new List<Pill>
         {
-            await Task.Delay(700);
-            if (_tab == Tab.Queue && _opened.Count == 0) await LoadAsync();
+            new("비슷한 곡 라디오", null, true, () => _pear.RunAsync(new MusicAction("라디오", videoId, "RDAMVM" + videoId, null))),
+        };
+
+        var watch = await _pear.WatchNextAsync(videoId);
+        var artistId = watch?.ArtistBrowseId ?? current?.ArtistBrowseId;
+        if (artistId != null && await _pear.BrowsePageAsync(artistId) is { Header: { } artist } && artist.Radio != null)
+        {
+            var radio = artist.Radio;
+            pills.Add(new Pill($"{artist.Title} 믹스", artist.ThumbnailUrl, false, () => _pear.RunAsync(radio)));
         }
-        else SetStatus(NotReachable);
+        if (watch?.RelatedBrowseId is { } relatedId && await _pear.BrowsePageAsync(relatedId) is { } related)
+        {
+            foreach (var item in related.Shelves.Where(s => s.Layout == MusicShelfLayout.Cards)
+                         .SelectMany(s => s.Items).Where(i => i.Kind is MusicItemKind.Playlist or MusicItemKind.Album && i.CanPlay).Take(2))
+            {
+                pills.Add(new Pill(item.Title, item.ThumbnailUrl, false, () => _pear.PlayItemAsync(item)));
+            }
+        }
+        _pills = pills;
+        _pillsFor = videoId;
     }
 
-    private async void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    private async Task RefreshLikeAsync(Grid heartHost, int generation)
     {
-        if (e.Key != VirtualKey.Enter) return;
-        e.Handled = true;
-        var query = SearchBox.Text;
-        if (string.IsNullOrWhiteSpace(query)) return;
-
-        _tab = Tab.Search;
-        _opened.Clear();
-        UpdateTabStyles();
-        ContentPanel.Children.Clear();
-        BackButton.Visibility = Visibility.Collapsed;
-        SetStatus($"'{query}' 검색 중…");
-
-        _lastSearch = await _pear.SearchAsync(query);
-        if (_tab != Tab.Search) return;
-        if (_lastSearch == null) { SetStatus(NotReachable); return; }
-        await LoadAsync();
+        _likeState = await _pear.GetLikeStateAsync();
+        if (Stale(generation)) return;
+        heartHost.Children.Clear();
+        heartHost.Children.Add(Icon("heart", _likeState == "LIKE" ? Heart : T2, 19));
     }
 
-    private void BackButton_Click(object sender, RoutedEventArgs e)
+    private async Task ToggleLikeAsync(Grid heartHost)
     {
-        if (_opened.Count > 0) _opened.Pop();
-        _ = LoadAsync();
+        if (!await _pear.LikeAsync()) return;
+        await Task.Delay(400);
+        await RefreshLikeAsync(heartHost, _generation);
     }
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
+    private async Task ShuffleAsync()
+    {
+        if (!await _pear.ShuffleAsync()) return;
+        await Task.Delay(500);
+        _queue = null;
+        if (Current.Screen is Screen.Now or Screen.Queue) Render();
+    }
+
+    private void TogglePlay()
+    {
+        if (_gsmtc.CurrentIsPlaying) _ = _gsmtc.PauseAsync();
+        else _ = _gsmtc.PlayAsync();
+    }
+
+    // ---- 다음 곡 전체 -----------------------------------------------------------------------------
+
+    private async Task BuildQueueAsync(int generation)
+    {
+        var song = _gsmtc.CurrentSongInfo;
+        Body.Children.Add(BackBar("지금"));
+
+        var card = Glass(18);
+        card.Padding = new Thickness(14);
+        card.Child = Bar(14, Cover(null, 64, 12, 0, _art),
+            Column(3, Text("지금 재생 중", 11, 700, T2), Text(song?.Title ?? string.Empty, 16, 900), Text(song?.Artist ?? string.Empty, 12, 500, T2)), null);
+        ((FrameworkElement)((Grid)card.Child).Children[1]).VerticalAlignment = VerticalAlignment.Center;
+        Body.Children.Add(card);
+
+        var autoText = Text(string.Empty, 11, 700, T2);
+        var chipHost = new Grid();
+        var queueHead = Head("다음 곡");
+        Grid.SetColumn(autoText, 2);
+        queueHead.Children.Add(autoText);
+        Body.Children.Add(Column(12, queueHead, chipHost));
+
+        var listHost = new Grid();
+        Body.Children.Add(listHost);
+        listHost.Children.Add(Muted("불러오는 중…"));
+
+        var queueTask = _pear.GetQueueAsync();
+        var chipsTask = _pear.GetQueueChipsAsync();
+        var autoTask = _pear.GetAutoPlayingAsync();
+        _queue = await queueTask;
+        _queueChips = await chipsTask;
+        _autoPlaying = await autoTask;
+        if (Stale(generation)) return;
+
+        autoText.Text = _autoPlaying switch { true => "자동 재생 켜짐", false => "자동 재생 꺼짐", _ => string.Empty };
+        if (_queueChips is { Count: > 0 } chips)
+        {
+            chipHost.Children.Add(Chips(chips.Select((c, i) => (c.Text, c.Selected, (Action)(() => _ = SelectChipAsync(i))))));
+        }
+
+        listHost.Children.Clear();
+        if (_queue == null) { listHost.Children.Add(Muted("Pear에 연결할 수 없어요.")); return; }
+        var upcoming = Upcoming().ToList();
+        if (upcoming.Count == 0) { listHost.Children.Add(Muted("다음 곡이 없어요.")); return; }
+
+        var rows = new ObservableCollection<FrameworkElement>();
+        foreach (var item in upcoming)
+        {
+            var row = SongRow(item, RowRight.Grip, upcoming.IndexOf(item), cover: 40, onTap: JumpTo(item));
+            row.Tag = item;
+            rows.Add(row);
+        }
+
+        var list = new ListView
+        {
+            ItemsSource = rows,
+            SelectionMode = ListViewSelectionMode.None,
+            CanDragItems = true,
+            CanReorderItems = true,
+            AllowDrop = true,
+            Padding = new Thickness(0),
+        };
+        ScrollViewer.SetVerticalScrollMode(list, ScrollMode.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var style = new Style(typeof(ListViewItem));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, 4)));
+        style.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0d));
+        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+        style.Setters.Add(new Setter(Control.UseSystemFocusVisualsProperty, false));
+        list.ItemContainerStyle = style;
+        foreach (var key in new[] { "ListViewItemBackgroundPointerOver", "ListViewItemBackgroundPressed", "ListViewItemBackgroundSelected", "ListViewItemBackgroundSelectedPointerOver" })
+            list.Resources[key] = B(0x0FFFFFFF);
+
+        var currentIndex = _queue.FindIndex(q => q.IsCurrent);
+        MusicItem? dragged = null;
+        list.DragItemsStarting += (_, e) => dragged = (e.Items.FirstOrDefault() as FrameworkElement)?.Tag as MusicItem;
+        list.DragItemsCompleted += async (_, _) =>
+        {
+            if (dragged == null) return;
+            var newPosition = rows.IndexOf(rows.First(r => ReferenceEquals(r.Tag, dragged)));
+            var target = currentIndex + 1 + newPosition;
+            if (target != dragged.QueueIndex && await _pear.MoveInQueueAsync(dragged.QueueIndex, target))
+            {
+                await Task.Delay(400);
+                if (!Stale(generation)) Render();
+            }
+            dragged = null;
+        };
+        listHost.Children.Add(list);
+    }
+
+    private async Task SelectChipAsync(int index)
+    {
+        if (!await _pear.SelectQueueChipAsync(index)) return;
+        await Task.Delay(900);
+        if (Current.Screen == Screen.Queue) Render();
+    }
+
+    // ---- 둘러보기 --------------------------------------------------------------------------------
+
+    private async Task BuildBrowseAsync(int generation)
+    {
+        Body.Children.Add(TopBar(Text("둘러보기", 22, 900)));
+        if (_home == null)
+        {
+            Loading();
+            _home = await _pear.BrowsePageAsync("FEmusic_home");
+            if (Stale(generation)) return;
+            Body.Children.RemoveAt(Body.Children.Count - 1);
+            if (_home == null) { Unreachable(); return; }
+        }
+
+        if (_home.Chips.Count > 0)
+            Body.Children.Add(Chips(_home.Chips.Select((c, i) => (c.Text, false, (Action)(() => Go(new Nav(Screen.Mood, "둘러보기", c.BrowseId ?? "FEmusic_home", c.Params, c.Text, i)))))));
+
+        var quick = _home.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.List);
+        var mixes = _home.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.Cards && (s.Title.Contains("믹스") || s.Title.Contains("Mix", StringComparison.OrdinalIgnoreCase)))
+            ?? _home.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.Cards);
+
+        // 오늘의 믹스
+        if (mixes?.Items.FirstOrDefault() is { } hero) Body.Children.Add(HeroCard(hero));
+
+        // 빠른 선곡
+        if (quick != null)
+        {
+            var grid = new Grid { ColumnSpacing = 16, RowSpacing = 8 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var items = quick.Items.Take(4).ToList();
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (i % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var item = items[i];
+                var cell = Bar(10, Cover(item.ThumbnailUrl, 40, 8, i), Column(2, Text(item.Title, 12, 700), Text(item.Byline, 11, 500, T2)), null);
+                cell.Height = 48;
+                ((FrameworkElement)cell.Children[1]).VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetRow(cell, i / 2);
+                Grid.SetColumn(cell, i % 2);
+                grid.Children.Add(Click(cell, () => _ = _pear.PlayItemAsync(item)));
+            }
+            var playAll = quick.PlayAll;
+            Body.Children.Add(Column(12, Head(quick.Title, playAll != null ? "모두 재생" : null, () => { if (playAll != null) _ = _pear.RunAsync(playAll); }), grid));
+        }
+
+        // 나를 위한 믹스
+        if (mixes != null && mixes.Items.Count > 1)
+        {
+            var row = Row(12);
+            foreach (var (item, i) in mixes.Items.Skip(1).Select((x, i) => (x, i))) row.Children.Add(MixCard(item, i + 1));
+            var shelf = mixes;
+            Body.Children.Add(Column(12,
+                Head(mixes.Title, mixes.MoreBrowseId != null ? "전체 보기" : null,
+                    () => Go(new Nav(Screen.More, "둘러보기", shelf.MoreBrowseId, shelf.MoreBrowseParams, shelf.Title))),
+                HorizontalScroll(row)));
+        }
+    }
+
+    private FrameworkElement HeroCard(MusicItem item)
+    {
+        var card = new Grid { Height = 124, CornerRadius = new CornerRadius(22) };
+        var under = new Border { CornerRadius = new CornerRadius(22) };
+        LinearFill(under, CardArt[0]);
+        card.Children.Add(under);
+        if (Uri.TryCreate(item.ThumbnailUrl, UriKind.Absolute, out var uri))
+            card.Children.Add(new Border { CornerRadius = new CornerRadius(22), Background = new ImageBrush { ImageSource = new BitmapImage(uri) { DecodePixelWidth = 800, DecodePixelType = DecodePixelType.Logical }, Stretch = Stretch.UniformToFill } });
+        var shade = new Border { CornerRadius = new CornerRadius(22) };
+        LinearFill(shade, (90, [(0x8C000000, 0), (0x00000000, 0.7)]));
+        card.Children.Add(shade);
+
+        var texts = Column(4, Text("오늘의 믹스", 11, 800, Text85), Text(item.Title, 20, 900), Text(item.Subtitle, 12, 500, Text85));
+        texts.VerticalAlignment = VerticalAlignment.Bottom;
+        var play = PillButton("재생", "play", true, () => _ = _pear.PlayItemAsync(item));
+        play.VerticalAlignment = VerticalAlignment.Bottom;
+        var content = Bar(12, null, texts, play);
+        content.Margin = new Thickness(18, 16, 18, 16);
+        card.Children.Add(content);
+        return Click(card, () => Open(item));
+    }
+
+    private FrameworkElement MixCard(MusicItem item, int art, double size = 108)
+    {
+        var art2 = CardCover(item.ThumbnailUrl, size, size, 16, art);
+        DropShadow(art2, 12, 24, 0x59000000, 16);
+        var playDot = Click(new Border
+        {
+            Width = 32,
+            Height = 32,
+            CornerRadius = new CornerRadius(999),
+            Background = B(0x8C000000),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(8),
+            Child = Centered(Icon("play", W, 13)),
+        }, () => _ = _pear.PlayItemAsync(item), "재생");
+        art2.Children.Add(playDot);
+        var card = Column(8, art2, Column(2, Text(item.Title, 12, 800), Text(item.Subtitle, 11, 500, T2)));
+        card.Width = size;
+        return Click(card, () => Open(item));
+    }
+
+    // ---- 기분 ------------------------------------------------------------------------------------
+
+    private static (uint From, uint To) MoodColors(string mood, int index)
+    {
+        string[][] keys = [["집중", "Focus", "공부", "Study"], ["휴식", "Relax", "잠", "Sleep", "편안"], ["운동", "Workout", "에너지", "Energy"], ["기분", "Feel", "파티", "Party", "행복"], ["새벽", "슬픔", "Sad", "감성", "로맨스", "Romance"]];
+        (uint, uint)[] colors = [(0xFF4568DC, 0xFF1B1440), (0xFF43C6AC, 0xFF191654), (0xFFF7971E, 0xFFB91D73), (0xFFFF7A59, 0xFF6A3093), (0xFF6A3093, 0xFF0F2027)];
+        for (var i = 0; i < keys.Length; i++)
+            if (keys[i].Any(k => mood.Contains(k, StringComparison.OrdinalIgnoreCase))) return colors[i];
+        return colors[index % colors.Length];
+    }
+
+    private async Task BuildMoodAsync(int generation, Nav nav)
+    {
+        Body.Children.Add(BackBar(nav.BackLabel));
+        var mood = nav.Title ?? string.Empty;
+        var (from, to) = MoodColors(mood, nav.Index);
+
+        var title = Text(mood, 30, 900);
+        var desc = Text(string.Empty, 12, 500, Text85);
+        var buttons = Row(8);
+        var card = new Border
+        {
+            Padding = new Thickness(20),
+            CornerRadius = new CornerRadius(22),
+            Child = Column(12, Text("기분", 11, 800, Text85), title, desc, buttons),
+        };
+        LinearFill(card, (135, [(from, 0), (to, 1)]));
+        DropShadow(card, 20, 40, (from & 0x00FFFFFF) | 0x4D000000, 22);
+        Body.Children.Add(card);
+
+        Loading();
+        var page = await _pear.BrowsePageAsync(nav.BrowseId ?? "FEmusic_home", nav.Params);
+        if (Stale(generation)) return;
+        Body.Children.RemoveAt(Body.Children.Count - 1);
+        if (page == null) { Unreachable(); return; }
+
+        var items = page.Shelves.SelectMany(s => s.Items).Where(i => i.CanPlay || i.CanOpen).Take(12).ToList();
+        desc.Text = page.Shelves.Count > 1 ? page.Shelves[1].Title : "유튜브 뮤직이 고른 음악";
+        if (items.FirstOrDefault(i => i.CanPlay) is { } first)
+        {
+            buttons.Children.Add(PillButton("바로 재생", "play", true, () => _ = _pear.PlayItemAsync(first)));
+            if (first.PlaylistId != null)
+                buttons.Children.Add(PillButton("셔플", "shuffle", false, () => _ = _pear.RunAsync(new MusicAction("셔플", null, first.PlaylistId, ShuffleParams))));
+        }
+
+        var list = Column(8, Head(page.Shelves.FirstOrDefault()?.Title ?? $"{mood} 추천"));
+        for (var i = 0; i < items.Count; i++) list.Children.Add(ListRow(items[i], i));
+        Body.Children.Add(list);
+    }
+
+    /// <summary>Playlist/album row: 48px cover, title, subtitle, play (mockup mood list).</summary>
+    private FrameworkElement ListRow(MusicItem item, int index)
+    {
+        var round = item.Kind == MusicItemKind.Artist;
+        var play = item.CanPlay ? Click(new Grid { Children = { Icon("play", W, 14) } }, () => _ = _pear.PlayItemAsync(item), "재생") : null;
+        var row = Bar(12, Cover(item.ThumbnailUrl, 48, round ? 999 : 10, index + 2),
+            Column(2, Text(item.Title, 13, 700), Text(item.Subtitle, 11, 500, T2)), play);
+        ((FrameworkElement)row.Children[1]).VerticalAlignment = VerticalAlignment.Center;
+        row.Height = 60;
+        row.Padding = new Thickness(8, 0, 8, 0);
+        return Click(row, () => Open(item));
+    }
+
+    // ---- 내 음악 ---------------------------------------------------------------------------------
+
+    private async Task BuildLibraryAsync(int generation)
+    {
+        Body.Children.Add(TopBar(Text("내 음악", 22, 900)));
+
+        // 좋아요 카드
+        var likedSub = Text("불러오는 중…", 12, 500, Text88);
+        var iconBox = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(16), Background = B(0x2EFFFFFF), Child = Centered(Icon("heart", W, 30)) };
+        var likedCard = new Border
+        {
+            Padding = new Thickness(16),
+            CornerRadius = new CornerRadius(22),
+            Child = Bar(16, iconBox, Column(3, Text("좋아요 표시한 음악", 17, 900), likedSub),
+                RoundPlay(40, 15, () => _ = _pear.RunAsync(new MusicAction("좋아요", null, "LM", null)))),
+        };
+        ((FrameworkElement)((Grid)likedCard.Child).Children[1]).VerticalAlignment = VerticalAlignment.Center;
+        LinearFill(likedCard, Flow.Flow.Liked);
+        DropShadow(likedCard, 16, 36, 0x4DFF5A7A, 22);
+        Body.Children.Add(Click(likedCard, () => Go(new Nav(Screen.Detail, "내 음악", "VLLM"))));
+
+        var chipsHost = new Grid();
+        Body.Children.Add(chipsHost);
+        var listHost = Column(4);
+        Body.Children.Add(listHost);
+        BuildLibraryChips(chipsHost, listHost, generation);
+
+        if (_liked == null)
+        {
+            _liked = await _pear.BrowsePageAsync("VLLM");
+            if (Stale(generation)) return;
+        }
+        likedSub.Text = LikedSummary();
+    }
+
+    private string LikedSummary()
+    {
+        if (_liked == null) return "불러오지 못했어요";
+        var count = (_liked.Header?.SecondSubtitle ?? _liked.Header?.Subtitle ?? string.Empty)
+            .Split(" • ").FirstOrDefault(s => s.Contains('곡') || s.Contains("song", StringComparison.OrdinalIgnoreCase));
+        var first = _liked.Shelves.FirstOrDefault()?.Items.FirstOrDefault()?.Title;
+        return string.Join(" · ", new[] { count, first == null ? null : $"최근 추가: {first}" }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    }
+
+    private void BuildLibraryChips(Grid chipsHost, StackPanel listHost, int generation)
+    {
+        chipsHost.Children.Clear();
+        chipsHost.Children.Add(Chips(LibraryChips.Select((c, i) => (c.Label, i == _libraryChip, (Action)(() =>
+        {
+            _libraryChip = i;
+            BuildLibraryChips(chipsHost, listHost, generation);
+        })))));
+        _ = FillLibraryAsync(listHost, _libraryChip, generation);
+    }
+
+    private async Task FillLibraryAsync(StackPanel listHost, int chip, int generation)
+    {
+        listHost.Children.Clear();
+        if (!_library.TryGetValue(chip, out var page) || page == null)
+        {
+            listHost.Children.Add(Muted("불러오는 중…"));
+            page = await _pear.BrowsePageAsync(LibraryChips[chip].BrowseId);
+            _library[chip] = page;
+            if (Stale(generation) || chip != _libraryChip) return;
+            listHost.Children.Clear();
+        }
+        if (page == null) { listHost.Children.Add(Muted("Pear에 연결할 수 없어요.")); return; }
+
+        var items = page.Shelves.SelectMany(s => s.Items)
+            .Where(i => (i.CanPlay || i.CanOpen) && i.BrowseId != "VLLM" && i.PlaylistId != "LM")
+            .Take(60).ToList();
+        if (items.Count == 0) listHost.Children.Add(Muted("아직 없어요."));
+        for (var i = 0; i < items.Count; i++) listHost.Children.Add(LibraryRow(items[i], i));
+    }
+
+    /// <summary>Row with a stacked cover (mockup 내 음악 list).</summary>
+    private FrameworkElement LibraryRow(MusicItem item, int index)
+    {
+        var round = item.Kind == MusicItemKind.Artist;
+        var stack = new Grid { Width = 52, Height = 52 };
+        if (item.Kind is MusicItemKind.Playlist or MusicItemKind.Album)
+        {
+            var behind = Cover(item.ThumbnailUrl, 44, 10, index);
+            behind.HorizontalAlignment = HorizontalAlignment.Left;
+            behind.VerticalAlignment = VerticalAlignment.Top;
+            behind.Margin = new Thickness(6, -4, 0, 0);
+            behind.Opacity = 0.45;
+            stack.Children.Add(behind);
+        }
+        stack.Children.Add(Cover(item.ThumbnailUrl, 52, round ? 999 : 12, index));
+        var play = item.CanPlay ? Click(new Grid { Children = { Icon("play", W, 14) } }, () => _ = _pear.PlayItemAsync(item), "재생") : null;
+        var row = Bar(12, stack, Column(2, Text(item.Title, 14, 800), Text(item.Subtitle, 11, 500, T2)), play);
+        ((FrameworkElement)row.Children[1]).VerticalAlignment = VerticalAlignment.Center;
+        row.Height = 64;
+        row.Padding = new Thickness(8, 0, 8, 0);
+        return Click(row, () => Open(item));
+    }
+
+    // ---- 상세 (재생목록 · 앨범 · 아티스트) ------------------------------------------------------------
+
+    private async Task BuildDetailAsync(int generation, Nav nav)
+    {
+        var isLiked = nav.BrowseId == "VLLM";
+        Body.Children.Add(BackBar(nav.BackLabel, W));
+        Loading();
+
+        var page = isLiked && _liked != null ? _liked : await _pear.BrowsePageAsync(nav.BrowseId!, nav.Params);
+        if (isLiked && page != null) _liked = page;
+        if (Stale(generation)) return;
+        Body.Children.RemoveAt(Body.Children.Count - 1);
+        if (page == null) { Unreachable(); return; }
+
+        var header = page.Header;
+        var thumb = header?.ThumbnailUrl;
+        if (!isLiked) _ = TintBackdropAsync(thumb, generation);
+        else TintBackdrop(0xFFFF5A7A);
+
+        // Cover, title, buttons
+        Grid cover;
+        if (isLiked)
+        {
+            cover = new Grid { Width = 156, Height = 156 };
+            var g = new Border { CornerRadius = new CornerRadius(22), Background = Linear(Flow.Flow.Liked, 156, 156), Child = Centered(Icon("heart", W, 64)) };
+            cover.Children.Add(g);
+        }
+        else cover = Cover(thumb, 156, header?.Title != null && nav.BrowseId?.StartsWith("UC", StringComparison.Ordinal) == true ? 999 : 22, 3);
+        cover.HorizontalAlignment = HorizontalAlignment.Center;
+        DropShadow(cover, 20, 44, 0x80000000, 22);
+
+        var title = Text(header?.Title ?? nav.Title ?? string.Empty, 22, 900);
+        title.HorizontalAlignment = HorizontalAlignment.Center;
+        title.TextAlignment = TextAlignment.Center;
+        var subText = string.Join(" · ", new[] { header?.Subtitle, header?.SecondSubtitle }
+            .Where(s => !string.IsNullOrWhiteSpace(s)).SelectMany(s => s!.Split(" • ")).Distinct());
+        var sub = Text(subText, 12, 500, T2);
+        sub.HorizontalAlignment = HorizontalAlignment.Center;
+        sub.TextAlignment = TextAlignment.Center;
+
+        var tracks = page.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.List)?.Items ?? [];
+        var playlistId = header?.Play?.PlaylistId ?? tracks.FirstOrDefault()?.PlaylistId
+            ?? (nav.BrowseId?.StartsWith("VL", StringComparison.Ordinal) == true ? nav.BrowseId[2..] : null);
+        var buttons = Row(8);
+        buttons.HorizontalAlignment = HorizontalAlignment.Center;
+        var primary = header?.Play ?? header?.Radio ?? (playlistId != null ? new MusicAction("재생", null, playlistId, null) : null);
+        var shuffle = header?.Shuffle ?? (playlistId != null ? new MusicAction("셔플", null, playlistId, ShuffleParams) : null);
+        if (primary != null) buttons.Children.Add(PillButton("재생", "play", true, () => _ = _pear.RunAsync(primary)));
+        if (shuffle != null && shuffle != primary) buttons.Children.Add(PillButton("셔플", "shuffle", false, () => _ = _pear.RunAsync(shuffle)));
+
+        var top = Column(12, cover, Column(4, title, sub), buttons);
+        top.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Body.Children.Add(top);
+
+        var list = Column(2);
+        for (var i = 0; i < tracks.Count; i++)
+        {
+            var t = tracks[i];
+            var track = t.ThumbnailUrl == null && thumb != null
+                ? new MusicItem { Title = t.Title, Subtitle = t.Subtitle, Artist = t.Artist, Duration = t.Duration, ThumbnailUrl = thumb, VideoId = t.VideoId, PlaylistId = t.PlaylistId ?? playlistId, Kind = t.Kind }
+                : t;
+            list.Children.Add(SongRow(track, RowRight.Time, i, index: i + 1, cover: 40, onTap: () => _ = _pear.PlayItemAsync(track)));
+        }
+        if (tracks.Count == 0) list.Children.Add(Muted("곡이 없어요."));
+        Body.Children.Add(list);
+    }
+
+    private async Task TintBackdropAsync(string? url, int generation)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+        try
+        {
+            var bytes = await Http.GetByteArrayAsync(uri);
+            using var stream = new InMemoryRandomAccessStream();
+            var writer = new DataWriter(stream.GetOutputStreamAt(0));
+            writer.WriteBytes(bytes);
+            await writer.StoreAsync();
+            await writer.FlushAsync();
+            writer.DetachStream();
+            stream.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(stream);
+            var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,
+                new BitmapTransform { ScaledWidth = 1, ScaledHeight = 1, InterpolationMode = BitmapInterpolationMode.Fant },
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            var p = pixels.DetachPixelData();
+            if (Stale(generation) || p.Length < 3) return;
+            TintBackdrop(0xFF000000 | ((uint)p[2] << 16) | ((uint)p[1] << 8) | p[0]);
+        }
+        catch (Exception)
+        {
+            // No tint; the plain panel background stays.
+        }
+    }
+
+    /// <summary>Cover-coloured glow behind the top of a detail page (mockup: blurred cover at 55%).</summary>
+    private void TintBackdrop(uint color)
+    {
+        Backdrop.Children.Clear();
+        var glow = new RadialGradientBrush
+        {
+            MappingMode = BrushMappingMode.RelativeToBoundingBox,
+            Center = new Point(0.5, 0.3),
+            GradientOrigin = new Point(0.5, 0.3),
+            RadiusX = 0.9,
+            RadiusY = 0.85,
+        };
+        glow.GradientStops.Add(new GradientStop { Color = C((color & 0x00FFFFFF) | 0x8C000000), Offset = 0 });
+        glow.GradientStops.Add(new GradientStop { Color = C(color & 0x00FFFFFF), Offset = 1 });
+        Backdrop.Children.Add(new Border { Height = 300, VerticalAlignment = VerticalAlignment.Top, Background = glow });
+    }
+
+    // ---- 전체 보기 / 신곡 / 차트 / 장르 -------------------------------------------------------------
+
+    private async Task BuildMoreAsync(int generation, Nav nav)
+    {
+        Body.Children.Add(BackBar(nav.BackLabel));
+        Body.Children.Add(Text(nav.Title ?? string.Empty, 22, 900));
+        Loading();
+        var page = nav.BrowseId == null ? null : await _pear.BrowsePageAsync(nav.BrowseId, nav.Params);
+        if (Stale(generation)) return;
+        Body.Children.RemoveAt(Body.Children.Count - 1);
+        if (page == null) { Unreachable(); return; }
+        if (page.Header != null)
+        {
+            // It is a playlist/album/artist after all.
+            _stack[^1] = nav with { Screen = Screen.Detail };
+            Render();
+            return;
+        }
+
+        var art = 0;
+        foreach (var shelf in page.Shelves.Take(12))
+        {
+            var section = Column(8);
+            if (!string.IsNullOrWhiteSpace(shelf.Title)) section.Children.Add(Head(shelf.Title));
+            var buttons = shelf.Items.Where(i => i.Kind == MusicItemKind.Other && i.BrowseId != null).ToList();
+            if (buttons.Count > 0)
+            {
+                var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                for (var i = 0; i < buttons.Count; i++)
+                {
+                    if (i % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    var target = buttons[i];
+                    var tile = Tile(target.Title, art++, () => Open(target));
+                    Grid.SetRow(tile, i / 2);
+                    Grid.SetColumn(tile, i % 2);
+                    grid.Children.Add(tile);
+                }
+                section.Children.Add(grid);
+            }
+            var items = shelf.Items.Where(i => i.CanPlay || i.CanOpen).ToList();
+            for (var i = 0; i < items.Count; i++)
+                section.Children.Add(items[i].Kind == MusicItemKind.Song
+                    ? SongRow(items[i], RowRight.Actions, i, cover: 44, onTap: () => { })
+                    : ListRow(items[i], i));
+            Body.Children.Add(section);
+        }
+    }
+
+    /// <summary>Gradient shortcut tile (mockup 바로가기).</summary>
+    private static Border Tile(string label, int art, Action onClick)
+    {
+        var tile = new Border { Height = 56, CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 0, 14, 0), Child = Text(label, 14, 900) };
+        LinearFill(tile, CardArt[art % CardArt.Length]);
+        return Click(tile, onClick);
+    }
+
+    /// <summary>Opens what an item points to: playlist/album/artist page, a browse page, or plays a song.</summary>
+    private void Open(MusicItem item)
+    {
+        var back = Current.Screen switch
+        {
+            Screen.Detail or Screen.More or Screen.Mood => Current.Title ?? TabName,
+            _ => TabName,
+        };
+        if (item.Kind is MusicItemKind.Playlist or MusicItemKind.Album or MusicItemKind.Artist && item.BrowseId != null)
+            Go(new Nav(Screen.Detail, back, item.BrowseId, item.BrowseParams, item.Title));
+        else if (item.Kind == MusicItemKind.Other && item.BrowseId != null)
+            Go(new Nav(Screen.More, back, item.BrowseId, item.BrowseParams, item.Title));
+        else if (item.CanPlay)
+            _ = _pear.PlayItemAsync(item);
+    }
+
+    // ---- Song row (mockup song_row) --------------------------------------------------------------
+
+    private enum RowRight { Actions, Grip, Time }
+
+    private FrameworkElement SongRow(MusicItem item, RowRight right, int placeholder, int? index = null, double cover = 44, bool current = false, Action? onTap = null)
+    {
+        var grid = new Grid { ColumnSpacing = 12, Height = cover + 12, Padding = new Thickness(8, 0, 8, 0) };
+        var col = 0;
+        void Add(UIElement e, GridLength width)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+            Grid.SetColumn((FrameworkElement)e, col++);
+            grid.Children.Add(e);
+        }
+
+        if (index is { } n)
+        {
+            var number = Text(n.ToString(), 12, 700, T3);
+            number.Width = 18;
+            number.TextAlignment = TextAlignment.Center;
+            Add(number, GridLength.Auto);
+        }
+        Add(Cover(item.ThumbnailUrl, cover, 8, placeholder), GridLength.Auto);
+        var texts = Column(2, Text(item.Title, 13, 700), Text(item.Byline, 11, 500, T2));
+        texts.VerticalAlignment = VerticalAlignment.Center;
+        Add(texts, new GridLength(1, GridUnitType.Star));
+
+        switch (right)
+        {
+            case RowRight.Actions:
+                Add(Row(14,
+                    Click(new Grid { Children = { Icon("play", W, 14) } }, () => _ = _pear.PlayItemAsync(item), "지금 재생"),
+                    Click(new Grid { Children = { Icon("addnext", T2, 16) } }, () => _ = QueueNextAsync(item), "다음에 재생")), GridLength.Auto);
+                break;
+            case RowRight.Grip:
+                Add(Text(item.Duration, 11, 400, T3), GridLength.Auto);
+                Add(Icon("grip", T2, 14), GridLength.Auto);
+                break;
+            default:
+                Add(Text(item.Duration, 11, 400, T3), GridLength.Auto);
+                break;
+        }
+
+        if (current)
+        {
+            grid.Background = B(Line12);
+            grid.CornerRadius = new CornerRadius(12);
+        }
+        return Click(grid, onTap ?? (() => _ = _pear.PlayItemAsync(item)));
+    }
+
+    private async Task QueueNextAsync(MusicItem item)
+    {
+        if (item.VideoId != null) await _pear.AddToQueueAsync(item.VideoId, playNext: true);
+    }
+
+    // ---- Live updates ----------------------------------------------------------------------------
+
+    private string SongKey()
+    {
+        var s = _gsmtc.CurrentSongInfo;
+        return s == null ? string.Empty : $"{s.Title}\u0001{s.Artist}";
+    }
+
+    private void Tick()
+    {
+        if (Visibility != Visibility.Visible) return;
+
+        var key = SongKey();
+        if (key != _songKey)
+        {
+            _songKey = key;
+            _queue = null;
+            _pills = null;
+            _likeState = null;
+            _ = RefreshArtAsync();
+            if (Current.Screen is Screen.Now or Screen.Queue) Render();
+            else RefreshMiniPlayer();
+            return;
+        }
+
+        if (!ReferenceEquals(_gsmtc.AlbumArtBytes, _artBytes)) _ = RefreshArtAsync();
+        UpdateLive();
+    }
+
+    private void RefreshMiniPlayer()
+    {
+        if (Current.Screen == Screen.Now || BottomArea.Children.Count == 0) return;
+        BottomArea.Children.RemoveAt(0);
+        BottomArea.Children.Insert(0, MiniPlayer());
+    }
+
+    private async Task RefreshArtAsync()
+    {
+        var bytes = _gsmtc.AlbumArtBytes;
+        _artBytes = bytes;
+        if (bytes == null || bytes.Length == 0) { _art = null; return; }
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            var writer = new DataWriter(stream.GetOutputStreamAt(0));
+            writer.WriteBytes(bytes);
+            await writer.StoreAsync();
+            await writer.FlushAsync();
+            writer.DetachStream();
+            stream.Seek(0);
+            var bitmap = new BitmapImage { DecodePixelWidth = 320, DecodePixelType = DecodePixelType.Logical };
+            await bitmap.SetSourceAsync(stream);
+            if (!ReferenceEquals(bytes, _artBytes)) return;
+            _art = bitmap;
+            if (Current.Screen is Screen.Now or Screen.Queue && Overlay.Visibility != Visibility.Visible) Render();
+            else RefreshMiniPlayer();
+        }
+        catch (Exception)
+        {
+            _art = null;
+        }
+    }
+
+    private void UpdateLive()
+    {
+        var playing = _gsmtc.CurrentIsPlaying;
+        if (playing != _lastPlaying)
+        {
+            _lastPlaying = playing;
+            if (_nowPlayIcon != null) { _nowPlayIcon.Children.Clear(); _nowPlayIcon.Children.Add(Icon(playing ? "pause" : "play", Dark, 20, 2.4)); }
+            if (_miniPlayIcon != null) { _miniPlayIcon.Children.Clear(); _miniPlayIcon.Children.Add(Icon(playing ? "pause" : "play", W, 15, 2.4)); }
+        }
+
+        if (_progressFill == null || _progressTrack == null) return;
+        var duration = _gsmtc.CurrentSongInfo?.Duration ?? 0;
+        var position = _gsmtc.EstimatedPosition.TotalSeconds;
+        var fraction = duration > 0 ? Math.Clamp(position / duration, 0, 1) : 0;
+        _progressFill.Width = _progressTrack.ActualWidth * fraction;
+        if (_elapsed != null) _elapsed.Text = Clock(position);
+        if (_total != null) _total.Text = Clock(duration);
+
+        if (_sung == null || _rest == null) return;
+        var (sung, rest) = LyricParts(position * 1000);
+        if (_sung.Text != sung) _sung.Text = sung;
+        if (_rest.Text != rest) _rest.Text = rest;
+    }
+
+    private static string Clock(double seconds)
+    {
+        if (seconds < 0 || double.IsNaN(seconds)) seconds = 0;
+        var t = TimeSpan.FromSeconds(seconds);
+        return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
+    }
+
+    /// <summary>The current lyric line split into the part already sung and the rest.</summary>
+    private (string Sung, string Rest) LyricParts(double ms)
+    {
+        var lines = _gsmtc.CurrentLyricsData?.LyricsLines;
+        if (lines == null || lines.Count == 0) return (string.Empty, string.Empty);
+        var index = lines.FindLastIndex(l => l.StartMs <= ms);
+        if (index < 0) return (string.Empty, lines[0].PrimaryText);
+        var line = lines[index];
+        var text = line.PrimaryText ?? string.Empty;
+        if (text.Length == 0) return (string.Empty, string.Empty);
+
+        int count;
+        if (line.IsPrimaryHasRealSyllableInfo && line.PrimarySyllables.Count > 0)
+        {
+            count = line.PrimarySyllables.Where(s => s.StartMs <= ms).Sum(s => s.Text.Length);
+        }
+        else
+        {
+            var end = line.EndMs ?? (index + 1 < lines.Count ? lines[index + 1].StartMs : line.StartMs + 4000);
+            var span = Math.Max(1, end - line.StartMs);
+            count = (int)Math.Round(Math.Clamp((ms - line.StartMs) / span, 0, 1) * text.Length);
+        }
+        count = Math.Clamp(count, 0, text.Length);
+        return (text[..count], text[count..]);
+    }
+
+    // ---- Search palette --------------------------------------------------------------------------
+
+    private TextBox? _searchBox;
+    private TextBlock? _searchPlaceholder;
+    private StackPanel? _searchBody;
+    private DispatcherTimer? _searchDebounce;
+    private MusicPage? _searchPage;
+    private string _searchQuery = string.Empty;
+    private int _searchFilter;
+    private readonly List<(Grid Row, MusicItem? Item, Action Activate, Border? Hint)> _selectable = [];
+    private int _selected = -1;
+    private int _searchGeneration;
+
+    private void ShowSearch()
+    {
+        Overlay.Children.Clear();
+        var scrim = new Border { Background = B(0xB808050A) };
+        scrim.Tapped += (_, e) => { e.Handled = true; CloseSearch(); };
+        Overlay.Children.Add(scrim);
+
+        // Search box row
+        _searchBox = new TextBox
+        {
+            FontSize = 17,
+            FontFamily = Font(700),
+            FontWeight = Weight(700),
+            Foreground = B(W),
+            Background = B(0x00000000),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            RequestedTheme = ElementTheme.Dark,
+            IsSpellCheckEnabled = false,
+        };
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused" })
+            _searchBox.Resources[key] = B(0x00000000);
+        foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver", "TextControlForegroundFocused" })
+            _searchBox.Resources[key] = B(W);
+        _searchBox.Loaded += (_, _) => HideClearButton(_searchBox);
+        _searchBox.TextChanged += (_, _) => OnSearchTextChanged();
+        _searchBox.KeyDown += SearchBox_KeyDown;
+
+        _searchPlaceholder = Text("곡, 아티스트, 내 재생목록", 15, 400, T3);
+        _searchPlaceholder.IsHitTestVisible = false;
+        var field = new Grid { Children = { _searchPlaceholder, _searchBox } };
+
+        var esc = Click(Kbd("Esc"), CloseSearch, "닫기");
+        var boxRow = Bar(10, Icon("search", W, 18), field, esc);
+        var boxBorder = new Border
+        {
+            Height = 44,
+            Padding = new Thickness(6, 0, 6, 12),
+            BorderBrush = B(Line12),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = boxRow,
+        };
+
+        _searchBody = new StackPanel { Spacing = 20 };
+        var scroller = new ScrollViewer { Content = _searchBody, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        var layout = new Grid { RowSpacing = 20 };
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        layout.Children.Add(boxBorder);
+        Grid.SetRow(scroller, 1);
+        layout.Children.Add(scroller);
+
+        var palette = new Border
+        {
+            Margin = new Thickness(14),
+            Padding = new Thickness(16),
+            CornerRadius = new CornerRadius(24),
+            Background = B(0xFF170E1B),
+            BorderBrush = B(Line14),
+            BorderThickness = new Thickness(1),
+            Child = layout,
+        };
+        palette.Tapped += (_, e) => e.Handled = true;
+        DropShadow(palette, 30, 60, 0x99000000, 24);
+        Overlay.Children.Add(palette);
+        Overlay.Visibility = Visibility.Visible;
+
+        _searchQuery = string.Empty;
+        _searchPage = null;
+        _searchFilter = 0;
+        RenderSearchEmpty();
+        _searchBox.Focus(FocusState.Programmatic);
+    }
+
+    private static void HideClearButton(DependencyObject root)
+    {
+        // The TextBox's own "X" isn't part of the design; Esc and the Esc badge clear/close instead.
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Button { Name: "DeleteButton" } delete)
+            {
+                delete.Opacity = 0;
+                delete.Width = 0;
+                delete.IsHitTestVisible = false;
+                delete.IsTabStop = false;
+                return;
+            }
+            HideClearButton(child);
+        }
+    }
+
+    private void CloseSearch()
+    {
+        _searchDebounce?.Stop();
+        Overlay.Visibility = Visibility.Collapsed;
+        Overlay.Children.Clear();
+        _searchBox = null;
+        _selectable.Clear();
+    }
+
+    private void OnSearchTextChanged()
+    {
+        if (_searchBox == null || _searchPlaceholder == null) return;
+        _searchPlaceholder.Visibility = string.IsNullOrEmpty(_searchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        _searchDebounce ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _searchDebounce.Stop();
+        _searchDebounce.Tick -= SearchDebounce_Tick;
+        _searchDebounce.Tick += SearchDebounce_Tick;
+        _searchDebounce.Start();
+    }
+
+    private void SearchDebounce_Tick(object? sender, object e)
+    {
+        _searchDebounce?.Stop();
+        _ = RunSearchAsync(_searchBox?.Text ?? string.Empty);
+    }
+
+    private async Task RunSearchAsync(string query)
+    {
+        query = query.Trim();
+        _searchQuery = query;
+        var generation = ++_searchGeneration;
+        if (query.Length == 0) { RenderSearchEmpty(); return; }
+
+        string? filter = null;
+        if (_searchFilter is 1 or 2 or 3 && _searchPage != null)
+        {
+            string[] words = _searchFilter switch { 1 => ["노래", "Songs"], 2 => ["앨범", "Albums"], _ => ["아티스트", "Artists"] };
+            filter = _searchPage.Chips.FirstOrDefault(c => words.Any(w => c.Text.Contains(w, StringComparison.OrdinalIgnoreCase)))?.Params;
+        }
+
+        var page = _searchFilter == 4 ? new MusicPage() : await _pear.SearchPageAsync(query, filter);
+        if (generation != _searchGeneration || _searchBox == null) return;
+        if (filter == null && _searchFilter != 4) _searchPage = page;
+        await EnsureMyMusicAsync();
+        if (generation != _searchGeneration || _searchBox == null) return;
+        RenderSearchResults(page, filter != null);
+    }
+
+    private async Task EnsureMyMusicAsync()
+    {
+        _liked ??= await _pear.BrowsePageAsync("VLLM");
+        if (!_library.TryGetValue(0, out var playlists) || playlists == null)
+            _library[0] = await _pear.BrowsePageAsync(LibraryChips[0].BrowseId);
+    }
+
+    private StackPanel Group(string title)
+    {
+        var label = Text(title, 11, 800, T3, 0.06);
+        label.Margin = new Thickness(8, 0, 8, 4);
+        return Column(4, label);
+    }
+
+    private void RenderSearchEmpty()
+    {
+        if (_searchBody == null) return;
+        _searchBody.Children.Clear();
+        _selectable.Clear();
+        _selected = -1;
+
+        var recent = _settings.AppSettings.MusicRecentSearches ?? [];
+        if (recent.Count > 0)
+        {
+            var group = Group("최근 검색");
+            foreach (var q in recent.Take(6))
+            {
+                var remove = Click(new Grid { Children = { Icon("close", T3, 12) } }, () =>
+                {
+                    _settings.AppSettings.MusicRecentSearches = recent.Where(r => r != q).ToList();
+                    RenderSearchEmpty();
+                }, "지우기");
+                var row = Bar(12, Icon("search", T3, 14), Text(q, 13, 400, W), remove);
+                row.Height = 40;
+                row.Padding = new Thickness(8, 0, 8, 0);
+                group.Children.Add(Click(row, () => { if (_searchBox != null) { _searchBox.Text = q; _searchBox.SelectionStart = q.Length; } }));
+            }
+            _searchBody.Children.Add(group);
+        }
+
+        var shortcuts = Group("바로가기");
+        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8, Padding = new Thickness(8, 0, 8, 0) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        (string Label, Action Open)[] tiles =
+        [
+            ("신곡", () => FromSearch(new Nav(Screen.More, TabName, "FEmusic_new_releases", null, "신곡"))),
+            ("차트", () => FromSearch(new Nav(Screen.More, TabName, "FEmusic_charts", null, "차트"))),
+            ("분위기·장르", () => FromSearch(new Nav(Screen.More, TabName, "FEmusic_moods_and_genres", null, "분위기·장르"))),
+            ("좋아요", () => FromSearch(new Nav(Screen.Detail, TabName, "VLLM", null, "좋아요 표시한 음악"))),
+        ];
+        for (var i = 0; i < tiles.Length; i++)
+        {
+            var tile = Tile(tiles[i].Label, i, tiles[i].Open);
+            Grid.SetRow(tile, i / 2);
+            Grid.SetColumn(tile, i % 2);
+            grid.Children.Add(tile);
+        }
+        shortcuts.Children.Add(grid);
+        _searchBody.Children.Add(shortcuts);
+    }
+
+    private void FromSearch(Nav nav)
+    {
+        CloseSearch();
+        Go(nav);
+    }
+
+    private void RememberSearch()
+    {
+        var q = _searchQuery.Trim();
+        if (q.Length == 0) return;
+        var list = (_settings.AppSettings.MusicRecentSearches ?? []).Where(r => !string.Equals(r, q, StringComparison.OrdinalIgnoreCase)).ToList();
+        list.Insert(0, q);
+        _settings.AppSettings.MusicRecentSearches = list.Take(8).ToList();
+    }
+
+    private void RenderSearchResults(MusicPage? page, bool filtered)
+    {
+        if (_searchBody == null) return;
+        _searchBody.Children.Clear();
+        _selectable.Clear();
+        _selected = -1;
+
+        string[] filters = ["전체", "노래", "앨범", "아티스트", "내 음악"];
+        _searchBody.Children.Add(Chips(filters.Select((f, i) => (f, i == _searchFilter, (Action)(() =>
+        {
+            _searchFilter = i;
+            _ = RunSearchAsync(_searchQuery);
+        })))));
+
+        if (page == null) { _searchBody.Children.Add(Muted("Pear에 연결할 수 없어요.")); return; }
+
+        if (filtered)
+        {
+            var group = Group(filters[_searchFilter]);
+            foreach (var item in page.Shelves.SelectMany(s => s.Items).Where(i => i.CanPlay || i.CanOpen).Take(30)) group.Children.Add(PaletteRow(item));
+            _searchBody.Children.Add(group);
+        }
+        else if (_searchFilter == 0)
+        {
+            var best = page.Shelves.Select(s => s.Items.FirstOrDefault()).FirstOrDefault(i => i is { Actions.Count: > 0 })
+                ?? page.Shelves.FirstOrDefault()?.Items.FirstOrDefault();
+            if (best != null)
+            {
+                var group = Group("가장 잘 맞는 결과");
+                group.Children.Add(BestResult(best));
+                _searchBody.Children.Add(group);
+            }
+            foreach (var kind in new[] { MusicItemKind.Song, MusicItemKind.Album, MusicItemKind.Artist })
+            {
+                var shelf = page.Shelves.FirstOrDefault(s => s.Items.Count > 0 && s.Items.Count(i => i.Kind == kind) * 2 > s.Items.Count && !(s.Items.Count == 1 && s.Items[0] == best));
+                if (shelf == null) continue;
+                var group = Group(string.IsNullOrWhiteSpace(shelf.Title) ? kind.ToString() : shelf.Title);
+                foreach (var item in shelf.Items.Where(i => i != best && i.Kind == kind).Take(3)) group.Children.Add(PaletteRow(item));
+                if (group.Children.Count > 1) _searchBody.Children.Add(group);
+            }
+        }
+
+        if (_searchFilter is 0 or 4) AddMyMusicGroup();
+        if (_selectable.Count > 0) Select(0);
+        if (_searchBody.Children.Count == 1) _searchBody.Children.Add(Muted("결과가 없어요."));
+    }
+
+    private void AddMyMusicGroup()
+    {
+        if (_searchBody == null) return;
+        var q = _searchQuery;
+        var group = Group("내 음악");
+
+        foreach (var playlist in (_library.GetValueOrDefault(0)?.Shelves.SelectMany(s => s.Items) ?? [])
+                     .Where(p => p.BrowseId != "VLLM" && p.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(3))
+            group.Children.Add(PaletteRow(playlist, subtitle: $"내 재생목록 · {playlist.Subtitle}", radius: 10));
+
+        var likedMatches = (_liked?.Shelves.SelectMany(s => s.Items) ?? [])
+            .Where(t => t.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || t.Artist.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (likedMatches.Count > 0)
+        {
+            var who = likedMatches.FirstOrDefault(t => t.Artist.Contains(q, StringComparison.OrdinalIgnoreCase))?.Artist ?? q;
+            var liked = new MusicItem { Title = "좋아요 표시한 음악", Subtitle = $"{who} 곡 {likedMatches.Count}개", BrowseId = "VLLM", Kind = MusicItemKind.Playlist, PlaylistId = "LM" };
+            group.Children.Add(PaletteRow(liked, radius: 10, liked: true));
+        }
+        if (group.Children.Count > 1) _searchBody.Children.Add(group);
+    }
+
+    private FrameworkElement BestResult(MusicItem item)
+    {
+        var round = item.Kind == MusicItemKind.Artist;
+        var buttons = Row(8);
+        var actions = item.Actions.Take(2).ToList();
+        if (actions.Count == 0)
+        {
+            if (item.CanPlay) actions.Add(new MusicAction("재생", item.VideoId, item.PlaylistId, null));
+            if (item.PlaylistId != null && item.Kind != MusicItemKind.Song) actions.Add(new MusicAction("셔플", null, item.PlaylistId, ShuffleParams));
+        }
+        for (var i = 0; i < actions.Count; i++)
+        {
+            var a = actions[i];
+            var icon = a.Text.Contains("셔플") || a.Text.Contains("Shuffle", StringComparison.OrdinalIgnoreCase) ? "shuffle"
+                : a.Text.Contains("라디오") || a.Text.Contains("Radio", StringComparison.OrdinalIgnoreCase) ? "radio" : "play";
+            buttons.Children.Add(PillButton(a.Text, icon, i == 0, () => { RememberSearch(); CloseSearch(); _ = _pear.RunAsync(a); }));
+        }
+        var card = Glass(16);
+        card.Padding = new Thickness(12);
+        var bar = Bar(14, Cover(item.ThumbnailUrl, 64, round ? 999 : 12, 1), Column(8, Text(item.Title, 17, 900), buttons), null);
+        ((FrameworkElement)bar.Children[1]).VerticalAlignment = VerticalAlignment.Center;
+        card.Child = bar;
+        return Click(card, () => Activate(item));
+    }
+
+    /// <summary>Palette result row (mockup prow), selectable with the arrow keys.</summary>
+    private FrameworkElement PaletteRow(MusicItem item, string? subtitle = null, double radius = 8, bool liked = false)
+    {
+        var round = item.Kind == MusicItemKind.Artist;
+        Grid cover;
+        if (liked)
+        {
+            cover = new Grid { Width = 36, Height = 36 };
+            cover.Children.Add(new Border { CornerRadius = new CornerRadius(radius), Background = Linear(Flow.Flow.Liked, 36, 36) });
+        }
+        else cover = Cover(item.ThumbnailUrl, 36, round ? 999 : radius, _selectable.Count + 1);
+
+        var sub = subtitle ?? (item.Kind == MusicItemKind.Song
+            ? string.Join(" · ", new[] { item.Artist, item.Duration }.Where(s => !string.IsNullOrWhiteSpace(s)))
+            : item.Subtitle);
+        var hint = new Border
+        {
+            Padding = new Thickness(6, 2, 6, 2),
+            CornerRadius = new CornerRadius(6),
+            BorderBrush = B(Line22),
+            BorderThickness = new Thickness(1),
+            Child = Text(item.Kind == MusicItemKind.Song ? "Enter 재생" : "Enter 열기", 10, 400, T2),
+            Visibility = Visibility.Collapsed,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var row = Bar(12, cover, Column(2, Text(item.Title, 13, 700), Text(sub, 11, 500, T2)), hint);
+        ((FrameworkElement)row.Children[1]).VerticalAlignment = VerticalAlignment.Center;
+        row.Height = 52;
+        row.Padding = new Thickness(8, 0, 8, 0);
+        row.CornerRadius = new CornerRadius(12);
+        var index = _selectable.Count;
+        _selectable.Add((row, item, () => Activate(item), hint));
+        row.PointerEntered += (_, _) => Select(index);
+        return Click(row, () => Activate(item));
+    }
+
+    private void Select(int index)
+    {
+        if (_selectable.Count == 0) return;
+        index = Math.Clamp(index, 0, _selectable.Count - 1);
+        if (_selected >= 0 && _selected < _selectable.Count)
+        {
+            var old = _selectable[_selected];
+            old.Row.Background = B(0x00000000);
+            if (old.Hint != null) old.Hint.Visibility = Visibility.Collapsed;
+        }
+        _selected = index;
+        var now = _selectable[index];
+        now.Row.Background = B(Line12);
+        if (now.Hint != null) now.Hint.Visibility = Visibility.Visible;
+        now.Row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+    }
+
+    private void Activate(MusicItem item, bool playNext = false)
+    {
+        RememberSearch();
+        if (playNext && item.VideoId != null) { _ = QueueNextAsync(item); return; }
+        if (item.Kind == MusicItemKind.Song) { CloseSearch(); _ = _pear.PlayItemAsync(item); return; }
+        CloseSearch();
+        if (item.BrowseId == "VLLM") Go(new Nav(Screen.Detail, TabName, "VLLM", null, item.Title));
+        else Open(item);
+    }
+
+    private void SearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.Escape:
+                e.Handled = true;
+                CloseSearch();
+                break;
+            case Windows.System.VirtualKey.Down:
+                e.Handled = true;
+                Select(_selected + 1);
+                break;
+            case Windows.System.VirtualKey.Up:
+                e.Handled = true;
+                Select(_selected - 1);
+                break;
+            case Windows.System.VirtualKey.Enter:
+                e.Handled = true;
+                var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
+                    .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+                if (_selected >= 0 && _selected < _selectable.Count && _selectable[_selected].Item is { } item) Activate(item, shift);
+                else _ = RunSearchAsync(_searchBox?.Text ?? string.Empty);
+                break;
+        }
+    }
 }

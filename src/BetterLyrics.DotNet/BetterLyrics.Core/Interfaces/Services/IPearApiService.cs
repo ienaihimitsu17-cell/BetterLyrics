@@ -37,6 +37,43 @@ public interface IPearApiService
 
     Task<bool> PlayQueueIndexAsync(int index, CancellationToken cancellationToken = default);
 
+    /// <summary>Search with header chips and the top-result buttons; <paramref name="filterParams"/> narrows to songs, albums ...</summary>
+    Task<MusicPage?> SearchPageAsync(string query, string? filterParams = null, CancellationToken cancellationToken = default);
+
+    /// <summary>A browse page with its header (playlist/album/artist) and filter chips (home moods).</summary>
+    Task<MusicPage?> BrowsePageAsync(string browseId, string? browseParams = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Related-tab page id and the artist page id for a song (personal Pear build).</summary>
+    Task<(string? RelatedBrowseId, string? ArtistBrowseId)?> WatchNextAsync(string videoId, CancellationToken cancellationToken = default);
+
+    /// <summary>Start a song, playlist, shuffle or radio.</summary>
+    Task<bool> RunAsync(MusicAction action, CancellationToken cancellationToken = default);
+
+    Task<bool> MoveInQueueAsync(int fromIndex, int toIndex, CancellationToken cancellationToken = default);
+
+    /// <summary>True while YouTube Music keeps adding songs (autoplay); null when unknown.</summary>
+    Task<bool?> GetAutoPlayingAsync(CancellationToken cancellationToken = default);
+
+    Task<List<QueueChip>?> GetQueueChipsAsync(CancellationToken cancellationToken = default);
+
+    Task<bool> SelectQueueChipAsync(int index, CancellationToken cancellationToken = default);
+
+    Task<bool> PreviousAsync(CancellationToken cancellationToken = default);
+
+    Task<bool> NextAsync(CancellationToken cancellationToken = default);
+
+    Task<bool> TogglePlayAsync(CancellationToken cancellationToken = default);
+
+    Task<bool> SeekAsync(double seconds, CancellationToken cancellationToken = default);
+
+    Task<bool> ShuffleAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>"LIKE", "DISLIKE", "INDIFFERENT", or null when unknown.</summary>
+    Task<string?> GetLikeStateAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>The playing song's YouTube video id, from Pear.</summary>
+    Task<string?> GetCurrentVideoIdAsync(CancellationToken cancellationToken = default);
+
     /// <summary>Asks Pear to quit (personal build).</summary>
     Task<bool> QuitAsync(CancellationToken cancellationToken = default);
 }

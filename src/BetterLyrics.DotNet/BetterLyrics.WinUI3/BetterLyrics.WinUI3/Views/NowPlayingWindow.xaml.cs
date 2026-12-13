@@ -98,6 +98,7 @@ public sealed partial class NowPlayingWindow : BaseWindow,
             status.IsWorkArea ? status.GetAppBarBounds() : status.WindowBounds);
 
         AppWindow.Closing += AppWindow_Closing;
+        HookMusicSearchShortcut();
 
         RequestUpdateAlbumArtThemeColors();
 
@@ -803,12 +804,31 @@ public sealed partial class NowPlayingWindow : BaseWindow,
 
     // ---- Music panel -------------------------------------------------------------------
     // Wide windows (e.g. mode A) get a drawer on the left; small widgets grow downward instead.
-    private const int MusicDrawerWidth = 380;
-    private const int MusicExpandHeight = 540;
+    private const int MusicDrawerWidth = 440; // mockup panel: 440 × 780
+    private const int MusicExpandHeight = 780;
     private SizeInt32? _sizeBeforeMusicExpand;
     private bool _musicPanelHooked;
 
     private void MusicPanelButton_Click(object sender, RoutedEventArgs e) => ToggleMusicPanel();
+
+    /// <summary>Ctrl K: open the music panel (if needed) with its search palette.</summary>
+    private void OpenMusicSearch()
+    {
+        if (MusicPanelView.Visibility != Visibility.Visible) ToggleMusicPanel();
+        MusicPanelView.OpenSearch();
+    }
+
+    private void HookMusicSearchShortcut()
+    {
+        var accelerator = new Microsoft.UI.Xaml.Input.KeyboardAccelerator
+        {
+            Key = Windows.System.VirtualKey.K,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control,
+        };
+        accelerator.Invoked += (_, e) => { e.Handled = true; OpenMusicSearch(); };
+        RootGrid.KeyboardAccelerators.Add(accelerator);
+        RootGrid.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+    }
 
     private void ToggleMusicPanel()
     {
@@ -838,13 +858,18 @@ public sealed partial class NowPlayingWindow : BaseWindow,
             var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
             var extra = (int)Math.Round(MusicExpandHeight * scale);
             var newHeight = Math.Min(size.Height + extra, workArea.Height);
+            // The panel is designed 440px wide; widen narrow widgets while it is open.
+            var newWidth = Math.Max(size.Width, (int)Math.Round((MusicDrawerWidth + 16) * scale));
             _sizeBeforeMusicExpand = size;
 
             // Keep the window on screen when it grows below the bottom edge.
             var position = AppWindow.Position;
             var overflow = position.Y + newHeight - (workArea.Y + workArea.Height);
-            if (overflow > 0) AppWindow.Move(new PointInt32(position.X, Math.Max(workArea.Y, position.Y - overflow)));
-            AppWindow.Resize(new SizeInt32(size.Width, newHeight));
+            var overflowX = position.X + newWidth - (workArea.X + workArea.Width);
+            if (overflow > 0 || overflowX > 0)
+                AppWindow.Move(new PointInt32(overflowX > 0 ? Math.Max(workArea.X, position.X - overflowX) : position.X,
+                    overflow > 0 ? Math.Max(workArea.Y, position.Y - overflow) : position.Y));
+            AppWindow.Resize(new SizeInt32(newWidth, newHeight));
 
             MusicPanelView.HorizontalAlignment = HorizontalAlignment.Stretch;
             MusicPanelView.VerticalAlignment = VerticalAlignment.Bottom;

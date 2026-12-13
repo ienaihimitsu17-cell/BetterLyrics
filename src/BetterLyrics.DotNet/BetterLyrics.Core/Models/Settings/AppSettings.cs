@@ -69,6 +69,10 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty]
     public partial bool AutoLaunchPear { get; set; } = true;
 
+    /// <summary>Recent searches of the music panel, newest first.</summary>
+    [ObservableProperty]
+    public partial List<string> MusicRecentSearches { get; set; } = [];
+
     [ObservableProperty]
     public partial FullyObservableCollection<SongsTabInfo> StarredPlaylists { get; set; } = [];
 

@@ -145,6 +145,124 @@ public class PearApiService : IPearApiService
         return response is { IsSuccessStatusCode: true };
     }
 
+    public async Task<MusicPage?> SearchPageAsync(string query, string? filterParams = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return new MusicPage();
+        var body = new Dictionary<string, string> { ["query"] = query.Trim() };
+        if (!string.IsNullOrEmpty(filterParams)) body["params"] = filterParams;
+        var root = await PostForJsonAsync("/api/v1/search", body, cancellationToken);
+        return root is { } r ? YtMusicParser.ParsePage(r) : null;
+    }
+
+    public async Task<MusicPage?> BrowsePageAsync(string browseId, string? browseParams = null, CancellationToken cancellationToken = default)
+    {
+        var body = new Dictionary<string, string> { ["browseId"] = browseId };
+        if (!string.IsNullOrEmpty(browseParams)) body["params"] = browseParams;
+        var root = await PostForJsonAsync("/api/v1/browse", body, cancellationToken);
+        return root is { } r ? YtMusicParser.ParsePage(r) : null;
+    }
+
+    public async Task<(string? RelatedBrowseId, string? ArtistBrowseId)?> WatchNextAsync(string videoId, CancellationToken cancellationToken = default)
+    {
+        var root = await PostForJsonAsync("/api/v1/watch-next", new Dictionary<string, string> { ["videoId"] = videoId }, cancellationToken);
+        return root is { } r ? YtMusicParser.ParseWatchNext(r) : null;
+    }
+
+    public async Task<bool> RunAsync(MusicAction action, CancellationToken cancellationToken = default)
+    {
+        if (!action.CanRun) return false;
+        var body = new Dictionary<string, string>();
+        if (action.VideoId != null) body["videoId"] = action.VideoId;
+        if (action.PlaylistId != null) body["playlistId"] = action.PlaylistId;
+        if (action.Params != null) body["params"] = action.Params;
+        using var response = await SendAsync(HttpMethod.Post, "/api/v1/play-item", JsonSerializer.Serialize(body), cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<bool> MoveInQueueAsync(int fromIndex, int toIndex, CancellationToken cancellationToken = default)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, int> { ["toIndex"] = toIndex });
+        using var response = await SendAsync(HttpMethod.Patch, $"/api/v1/queue/{fromIndex}", body, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<bool?> GetAutoPlayingAsync(CancellationToken cancellationToken = default)
+    {
+        var root = await GetForJsonAsync("/api/v1/queue", cancellationToken);
+        return root is { } r && r.TryGetProperty("autoPlaying", out var a) && a.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? a.GetBoolean() : null;
+    }
+
+    public async Task<List<QueueChip>?> GetQueueChipsAsync(CancellationToken cancellationToken = default)
+    {
+        var root = await GetForJsonAsync("/api/v1/queue-chips", cancellationToken);
+        if (root is not { } r || !r.TryGetProperty("chips", out var chips) || chips.ValueKind != JsonValueKind.Array) return null;
+        var result = new List<QueueChip>();
+        foreach (var c in chips.EnumerateArray())
+        {
+            var text = c.TryGetProperty("text", out var t) ? t.GetString() : null;
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            result.Add(new QueueChip(text, c.TryGetProperty("selected", out var sel) && sel.ValueKind == JsonValueKind.True));
+        }
+        return result;
+    }
+
+    public async Task<bool> SelectQueueChipAsync(int index, CancellationToken cancellationToken = default)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, int> { ["index"] = index });
+        using var response = await SendAsync(HttpMethod.Post, "/api/v1/queue-chips", body, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    public Task<bool> PreviousAsync(CancellationToken cancellationToken = default) => PostAsync("/api/v1/previous", cancellationToken);
+
+    public Task<bool> NextAsync(CancellationToken cancellationToken = default) => PostAsync("/api/v1/next", cancellationToken);
+
+    public Task<bool> TogglePlayAsync(CancellationToken cancellationToken = default) => PostAsync("/api/v1/toggle-play", cancellationToken);
+
+    public Task<bool> ShuffleAsync(CancellationToken cancellationToken = default) => PostAsync("/api/v1/shuffle", cancellationToken);
+
+    public async Task<bool> SeekAsync(double seconds, CancellationToken cancellationToken = default)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, double> { ["seconds"] = Math.Max(0, seconds) });
+        using var response = await SendAsync(HttpMethod.Post, "/api/v1/seek-to", body, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<string?> GetLikeStateAsync(CancellationToken cancellationToken = default)
+    {
+        var root = await GetForJsonAsync("/api/v1/like-state", cancellationToken);
+        return root is { } r && r.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
+    }
+
+    public async Task<string?> GetCurrentVideoIdAsync(CancellationToken cancellationToken = default)
+    {
+        var root = await GetForJsonAsync("/api/v1/song", cancellationToken);
+        return root is { } r && r.TryGetProperty("videoId", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+    }
+
+    private async Task<bool> PostAsync(string path, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(HttpMethod.Post, path, null, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    private async Task<JsonElement?> GetForJsonAsync(string path, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(HttpMethod.Get, path, null, cancellationToken);
+        if (response is not { IsSuccessStatusCode: true } || response.StatusCode == HttpStatusCode.NoContent) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex, "Unexpected response from Pear for {Path}", path);
+            return null;
+        }
+    }
+
     public async Task<bool> QuitAsync(CancellationToken cancellationToken = default)
     {
         using var response = await SendAsync(HttpMethod.Post, "/api/v1/quit", null, cancellationToken).ConfigureAwait(false);
