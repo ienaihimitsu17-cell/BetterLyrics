@@ -655,6 +655,7 @@ public sealed partial class NowPlayingWindow : BaseWindow,
         SettingsWindowButton.Click -= SettingsWindowButton_Click;
         LyricsWindowSwitchButton.Click -= LyricsWindowSwitchButton_Click;
         DesktopModeButton.Click -= DesktopModeButton_Click;
+        MusicPanelButton.Click -= MusicPanelButton_Click;
 
         LockButton.Click -= LockButton_Click;
         AOTButton.Click -= AOTButton_Click;
@@ -798,6 +799,72 @@ public sealed partial class NowPlayingWindow : BaseWindow,
     private void LyricsWindowSwitchButton_Click(object sender, RoutedEventArgs e)
     {
         _windowManagerProvider.OpenOrShowWindow<LyricsWindowSwitchWindow>();
+    }
+
+    // ---- Music panel -------------------------------------------------------------------
+    // Wide windows (e.g. mode A) get a drawer on the left; small widgets grow downward instead.
+    private const int MusicDrawerWidth = 380;
+    private const int MusicExpandHeight = 540;
+    private SizeInt32? _sizeBeforeMusicExpand;
+    private bool _musicPanelHooked;
+
+    private void MusicPanelButton_Click(object sender, RoutedEventArgs e) => ToggleMusicPanel();
+
+    private void ToggleMusicPanel()
+    {
+        if (!_musicPanelHooked)
+        {
+            _musicPanelHooked = true;
+            MusicPanelView.CloseRequested += (_, _) => CloseMusicPanel();
+        }
+
+        if (MusicPanelView.Visibility == Visibility.Visible) { CloseMusicPanel(); return; }
+
+        var canGrow = !LyricsWindowStatus.IsWallpaper && !LyricsWindowStatus.IsPinToTaskbar
+            && !LyricsWindowStatus.IsWorkArea && !LyricsWindowStatus.IsFullscreen && !LyricsWindowStatus.IsMaximized;
+
+        if (RootGrid.ActualWidth >= 700 || !canGrow)
+        {
+            MusicPanelView.HorizontalAlignment = HorizontalAlignment.Left;
+            MusicPanelView.VerticalAlignment = VerticalAlignment.Stretch;
+            MusicPanelView.Width = Math.Min(MusicDrawerWidth, Math.Max(280, RootGrid.ActualWidth - 16));
+            MusicPanelView.Height = double.NaN;
+            MusicPanelView.Margin = new Thickness(8, 40, 8, 8);
+        }
+        else
+        {
+            var size = AppWindow.Size;
+            var workArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+            var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
+            var extra = (int)Math.Round(MusicExpandHeight * scale);
+            var newHeight = Math.Min(size.Height + extra, workArea.Height);
+            _sizeBeforeMusicExpand = size;
+
+            // Keep the window on screen when it grows below the bottom edge.
+            var position = AppWindow.Position;
+            var overflow = position.Y + newHeight - (workArea.Y + workArea.Height);
+            if (overflow > 0) AppWindow.Move(new PointInt32(position.X, Math.Max(workArea.Y, position.Y - overflow)));
+            AppWindow.Resize(new SizeInt32(size.Width, newHeight));
+
+            MusicPanelView.HorizontalAlignment = HorizontalAlignment.Stretch;
+            MusicPanelView.VerticalAlignment = VerticalAlignment.Bottom;
+            MusicPanelView.Width = double.NaN;
+            MusicPanelView.Height = Math.Min(MusicExpandHeight, Math.Max(240, (newHeight - size.Height) / scale - 8));
+            MusicPanelView.Margin = new Thickness(8, 8, 8, 8);
+        }
+
+        MusicPanelView.Visibility = Visibility.Visible;
+        MusicPanelView.Open();
+    }
+
+    private void CloseMusicPanel()
+    {
+        MusicPanelView.Visibility = Visibility.Collapsed;
+        if (_sizeBeforeMusicExpand is { } original)
+        {
+            _sizeBeforeMusicExpand = null;
+            AppWindow.Resize(original);
+        }
     }
 
     // Quick desktop-mode picker on the lyrics window's top bar.

@@ -92,6 +92,10 @@ public partial class App : Application
             // 初始化 IMonitorBindingService：把旧版保存的 \\.\DISPLAYn 迁移为稳定的显示器 device path
             _ = Ioc.Default.GetRequiredService<IMonitorBindingService>();
 
+            // Personal build: keep Pear (YouTube Music app) running in the background as the player.
+            if (!UiTestSession.IsEnabled && settingsService.AppSettings.AutoLaunchPear)
+                BetterLyrics.WinUI3.Services.PearLauncher.EnsureRunning(_logger);
+
             _ = LaunchAsync();
         }
         catch (Exception ex)

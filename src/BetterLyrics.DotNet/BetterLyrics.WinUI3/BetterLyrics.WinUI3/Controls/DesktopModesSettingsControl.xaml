@@ -20,6 +20,38 @@
                 Text="모드는 함께 띄울 가사 창 묶음이에요. 원하는 가사 창을 띄우고 배치한 뒤 '지금 배치로 저장'을 누르세요. 모드를 적용하면 그 모드의 창만 열리고 나머지는 닫혀요."
                 TextWrapping="Wrap" />
             <StackPanel x:Name="ModesPanel" Spacing="8" />
+            <TextBlock
+                Margin="1,28,0,6"
+                Style="{StaticResource SettingsSectionHeaderTextBlockStyle}"
+                Text="Pear (유튜브 뮤직 앱)" />
+            <Border
+                Padding="16"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="4">
+                        <TextBlock FontWeight="SemiBold" Text="BetterLyrics를 켤 때 Pear를 뒤에서 같이 실행" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="재생은 Pear가 맡고 화면에는 BetterLyrics만 보여요. Pear 창이 필요하면 오른쪽 버튼을 누르세요."
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="8">
+                        <Button x:Name="ShowPearButton" Click="ShowPearButton_Click" Content="Pear 창 열기" />
+                        <ToggleSwitch x:Name="AutoLaunchPearToggle" Toggled="AutoLaunchPearToggle_Toggled" />
+                    </StackPanel>
+                </Grid>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

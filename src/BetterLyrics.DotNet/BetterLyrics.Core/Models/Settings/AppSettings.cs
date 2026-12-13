@@ -65,6 +65,10 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty]
     public partial string PearApiToken { get; set; } = string.Empty;
 
+    /// <summary>Start Pear Desktop hidden in the background when BetterLyrics starts.</summary>
+    [ObservableProperty]
+    public partial bool AutoLaunchPear { get; set; } = true;
+
     [ObservableProperty]
     public partial FullyObservableCollection<SongsTabInfo> StarredPlaylists { get; set; } = [];
 

@@ -14,6 +14,8 @@ namespace BetterLyrics.WinUI3.Controls;
 public sealed partial class DesktopModesSettingsControl : UserControl
 {
     private readonly IDesktopModeService _desktopModeService = Ioc.Default.GetRequiredService<IDesktopModeService>();
+    private readonly ISettingsService _settingsService = Ioc.Default.GetRequiredService<ISettingsService>();
+    private bool _loadingToggle;
 
     public DesktopModesSettingsControl()
     {
@@ -21,10 +23,24 @@ public sealed partial class DesktopModesSettingsControl : UserControl
         Loaded += (_, _) =>
         {
             _desktopModeService.StateChanged += DesktopModeService_StateChanged;
+            _loadingToggle = true;
+            AutoLaunchPearToggle.IsOn = _settingsService.AppSettings.AutoLaunchPear;
+            _loadingToggle = false;
             Rebuild();
         };
         Unloaded += (_, _) => _desktopModeService.StateChanged -= DesktopModeService_StateChanged;
     }
+
+    private void AutoLaunchPearToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loadingToggle) return;
+        _settingsService.AppSettings.AutoLaunchPear = AutoLaunchPearToggle.IsOn;
+        if (AutoLaunchPearToggle.IsOn)
+            PearLauncher.EnsureRunning(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+    }
+
+    private void ShowPearButton_Click(object sender, RoutedEventArgs e) =>
+        PearLauncher.Show(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
 
     private void DesktopModeService_StateChanged(object? sender, EventArgs e) =>
         DispatcherQueue.TryEnqueue(Rebuild);

@@ -1,4 +1,6 @@
+using BetterLyrics.Core.Helpers;
 using BetterLyrics.Core.Interfaces.Services;
+using BetterLyrics.Core.Models.Music;
 using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Http.Headers;
@@ -73,7 +75,93 @@ public class PearApiService : IPearApiService
         return response is { IsSuccessStatusCode: true };
     }
 
-    private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? jsonBody, CancellationToken cancellationToken)
+    public async Task<List<MusicShelf>?> SearchAsync(string query, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return [];
+        var root = await PostForJsonAsync("/api/v1/search", new Dictionary<string, string> { ["query"] = query.Trim() }, cancellationToken);
+        return root is { } r ? YtMusicParser.ParseShelves(r) : null;
+    }
+
+    public async Task<List<MusicShelf>?> BrowseAsync(string browseId, CancellationToken cancellationToken = default)
+    {
+        var root = await PostForJsonAsync("/api/v1/browse", new Dictionary<string, string> { ["browseId"] = browseId }, cancellationToken);
+        return root is { } r ? YtMusicParser.ParseShelves(r) : null;
+    }
+
+    public async Task<List<MusicItem>?> GetQueueAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "/api/v1/queue", null, cancellationToken);
+        if (response is null) return null;
+        if (response.StatusCode == HttpStatusCode.NoContent) return [];
+        if (!response.IsSuccessStatusCode) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            return YtMusicParser.ParseQueue(doc.RootElement);
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex, "Unexpected queue response from Pear");
+            return null;
+        }
+    }
+
+    public async Task<bool> PlayItemAsync(MusicItem item, CancellationToken cancellationToken = default)
+    {
+        var body = new Dictionary<string, string>();
+        if (item.VideoId != null) body["videoId"] = item.VideoId;
+        if (item.PlaylistId != null) body["playlistId"] = item.PlaylistId;
+        if (body.Count == 0) return false;
+
+        using var response = await SendAsync(HttpMethod.Post, "/api/v1/play-item", JsonSerializer.Serialize(body), cancellationToken);
+        if (response is { IsSuccessStatusCode: true }) return true;
+
+        // Older (upstream) Pear without play-item: queue the song right after the current one and skip to it.
+        if (item.VideoId != null && response is { StatusCode: HttpStatusCode.NotFound })
+        {
+            if (!await AddToQueueAsync(item.VideoId, true, cancellationToken)) return false;
+            using var next = await SendAsync(HttpMethod.Post, "/api/v1/next", null, cancellationToken);
+            return next is { IsSuccessStatusCode: true };
+        }
+        return false;
+    }
+
+    public async Task<bool> AddToQueueAsync(string videoId, bool playNext, CancellationToken cancellationToken = default)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["videoId"] = videoId,
+            ["insertPosition"] = playNext ? "INSERT_AFTER_CURRENT_VIDEO" : "INSERT_AT_END",
+        });
+        using var response = await SendAsync(HttpMethod.Post, "/api/v1/queue", body, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<bool> PlayQueueIndexAsync(int index, CancellationToken cancellationToken = default)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, int> { ["index"] = index });
+        using var response = await SendAsync(HttpMethod.Patch, "/api/v1/queue", body, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    private async Task<JsonElement?> PostForJsonAsync(string path, Dictionary<string, string> body, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), cancellationToken, TimeSpan.FromSeconds(15));
+        if (response is not { IsSuccessStatusCode: true }) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex, "Unexpected response from Pear for {Path}", path);
+            return null;
+        }
+    }
+
+    private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? jsonBody, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         // Don't hammer a closed port (Pear not running / plugin off) on every volume refresh.
         if (DateTime.UtcNow < _unreachableUntil) return null;
@@ -89,7 +177,7 @@ public class PearApiService : IPearApiService
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 if (jsonBody != null) request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
-                var response = await CreateClient().SendAsync(request, cancellationToken);
+                var response = await CreateClient(timeout).SendAsync(request, cancellationToken);
                 if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                 {
                     response.Dispose();

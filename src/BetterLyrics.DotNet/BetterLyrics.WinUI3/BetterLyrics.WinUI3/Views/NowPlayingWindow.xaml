@@ -18,6 +18,12 @@
 
         <local:NowPlayingPage x:Name="NowPlayingPage" />
 
+        <!--  In-app YouTube Music panel (search, up next, home, liked, playlists) via Pear  -->
+        <uc:MusicPanel
+            x:Name="MusicPanelView"
+            Margin="8"
+            Visibility="Collapsed" />
+
         <!--  Top command  -->
         <Grid
             x:Name="TopCommandGrid"
@@ -78,6 +84,19 @@
                             Glyph="&#xE8AB;" />
                         <ToolTipService.ToolTip>
                             <ToolTip x:Uid="LyricsWindowSwitchButtonToolTip" />
+                        </ToolTipService.ToolTip>
+                    </Button>
+
+                    <Button
+                        x:Name="MusicPanelButton"
+                        Click="MusicPanelButton_Click"
+                        Style="{ThemeResource TitleBarButtonStyle}">
+                        <FontIcon
+                            FontFamily="{StaticResource SegoeFluentIcons}"
+                            FontSize="12"
+                            Glyph="&#xE8D6;" />
+                        <ToolTipService.ToolTip>
+                            <ToolTip Content="음악 (검색·다음 곡·홈·좋아요)" />
                         </ToolTipService.ToolTip>
                     </Button>
 
