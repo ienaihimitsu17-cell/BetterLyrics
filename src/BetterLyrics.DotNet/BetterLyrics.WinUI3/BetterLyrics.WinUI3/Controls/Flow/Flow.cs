@@ -1,5 +1,10 @@
 using CommunityToolkit.WinUI;
 using CommunityToolkit.WinUI.Media;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.UI.Xaml.Media.Animation;
+using System.Linq;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -65,12 +70,28 @@ internal static class Flow
     // ---- Fonts: Noto Sans KR (the mockup font), one file per weight ----------------------------
     private static readonly Dictionary<int, FontFamily> Families = [];
 
+    /// <summary>What was found in each font file (for the log / troubleshooting).</summary>
+    public static readonly Dictionary<int, string> FontStatus = [];
+
     public static FontFamily Font(int weight)
     {
         var w = weight >= 900 ? 900 : weight >= 800 ? 800 : weight >= 700 ? 700 : weight >= 600 ? 600 : weight >= 500 ? 500 : 400;
         if (Families.TryGetValue(w, out var family)) return family;
         var name = w switch { 900 => "Black", 800 => "ExtraBold", 700 => "Bold", 600 => "SemiBold", 500 => "Medium", _ => "Regular" };
-        family = new FontFamily($"ms-appx:///Assets/Fonts/NotoSansKR-{name}.ttf#Flow Sans {name}");
+        var uri = $"ms-appx:///Assets/Fonts/NotoSansKR-{name}.ttf";
+        var familyName = $"Flow Sans {name}";
+        try
+        {
+            // Read the family name stored inside the file, so XAML is pointed at exactly what DirectWrite sees.
+            using var set = new CanvasFontSet(new Uri(uri));
+            if (set.Fonts.Count > 0 && set.Fonts[0].FamilyNames.Values.FirstOrDefault() is { Length: > 0 } stored) familyName = stored;
+            FontStatus[w] = $"{name}: {familyName} ({set.Fonts.Count} face)";
+        }
+        catch (Exception ex)
+        {
+            FontStatus[w] = $"{name}: not loaded ({ex.Message})";
+        }
+        family = new FontFamily($"{uri}#{familyName}");
         Families[w] = family;
         return family;
     }
@@ -99,13 +120,15 @@ internal static class Flow
     }
 
     // ---- Icons --------------------------------------------------------------------------------
-    public static FrameworkElement Icon(string name, uint color, double size, double stroke = 2)
+    public static FrameworkElement Icon(string name, uint color, double size, double stroke = 2) => Icon(name, B(color), size, stroke);
+
+    public static FrameworkElement Icon(string name, Brush brush, double size, double stroke = 2)
     {
         var canvas = new Canvas { Width = 24, Height = 24 };
         foreach (var data in FlowIcons.Paths[name])
         {
             var path = (Path)XamlReader.Load($"<Path xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" Data=\"{data}\"/>");
-            path.Stroke = B(color);
+            path.Stroke = brush;
             path.StrokeThickness = stroke;
             path.StrokeStartLineCap = PenLineCap.Round;
             path.StrokeEndLineCap = PenLineCap.Round;
@@ -198,19 +221,45 @@ internal static class Flow
         });
     }
 
-    // ---- Surfaces -----------------------------------------------------------------------------
-    public static Border Glass(double radius) => new()
+    // ---- Rounding -----------------------------------------------------------------------------
+    /// <summary>
+    /// Fully rounded ends (CSS border-radius: 999px). XAML draws an oversized radius as an ellipse,
+    /// so the radius is kept at exactly half the height instead.
+    /// </summary>
+    public static T Pill<T>(T element) where T : FrameworkElement
     {
-        Background = B(GlassFill),
-        BorderBrush = B(GlassLine),
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(radius),
-    };
+        void Apply(double w, double h)
+        {
+            var r = Math.Max(0, Math.Min(w, h) / 2);
+            if (element is Border b) b.CornerRadius = new CornerRadius(r);
+            else if (element is Grid g) g.CornerRadius = new CornerRadius(r);
+            else if (element is StackPanel sp) sp.CornerRadius = new CornerRadius(r);
+        }
+        if (!double.IsNaN(element.Height)) Apply(double.IsNaN(element.Width) ? double.MaxValue : element.Width, element.Height);
+        element.SizeChanged += (_, e) => Apply(e.NewSize.Width, e.NewSize.Height);
+        return element;
+    }
+
+    private static CornerRadius Radius(double radius, double w, double h) => new(Math.Min(radius, Math.Min(w, h) / 2));
+
+    // ---- Surfaces -----------------------------------------------------------------------------
+    public static Border Glass(double radius)
+    {
+        var border = new Border
+        {
+            Background = B(GlassFill),
+            BorderBrush = B(GlassLine),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(radius >= 999 ? 0 : radius),
+        };
+        return radius >= 999 ? Pill(border) : border;
+    }
 
     /// <summary>A cover picture with the mockup gradient underneath while it loads.</summary>
     public static Grid Cover(string? url, double size, double radius, int placeholder, ImageSource? source = null)
     {
         var grid = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        radius = Math.Min(radius, size / 2);
         var under = new Border { CornerRadius = new CornerRadius(radius), Background = Linear(Covers[Math.Abs(placeholder) % Covers.Length], size, size) };
         grid.Children.Add(under);
         SetPicture(grid, url, source, radius, (int)Math.Ceiling(size * 2));
@@ -221,9 +270,18 @@ internal static class Flow
     public static Grid CardCover(string? url, double width, double height, double radius, int art)
     {
         var grid = new Grid { Width = width, Height = height };
+        radius = Math.Min(radius, Math.Min(width, height) / 2);
         grid.Children.Add(new Border { CornerRadius = new CornerRadius(radius), Background = Linear(CardArt[Math.Abs(art) % CardArt.Length], width, height) });
         SetPicture(grid, url, null, radius, (int)Math.Ceiling(Math.Max(width, height) * 2));
         return grid;
+    }
+
+    /// <summary>Swaps the picture of a cover made by <see cref="Cover"/> (the gradient underneath stays).</summary>
+    public static void SetCover(Grid cover, ImageSource? source, double radius)
+    {
+        while (cover.Children.Count > 1) cover.Children.RemoveAt(cover.Children.Count - 1);
+        var size = double.IsNaN(cover.Width) ? 0 : cover.Width;
+        SetPicture(cover, null, source, size > 0 ? Math.Min(radius, size / 2) : radius, 0);
     }
 
     private static void SetPicture(Grid grid, string? url, ImageSource? source, double radius, int decode)
@@ -240,20 +298,108 @@ internal static class Flow
     }
 
     // ---- Interaction --------------------------------------------------------------------------
-    /// <summary>Makes any element act as a button (tap + a light hover/press dim).</summary>
+    private static readonly ConditionalWeakTable<UIElement, object> Clickables = new();
+
+    /// <summary>True when the element (or one of its parents up to <paramref name="stop"/>) is a button.</summary>
+    public static bool IsInsideClickable(DependencyObject? element, DependencyObject stop)
+    {
+        while (element != null && element != stop)
+        {
+            if (element is UIElement ui && Clickables.TryGetValue(ui, out _)) return true;
+            element = VisualTreeHelper.GetParent(element);
+        }
+        return false;
+    }
+
+    /// <summary>Makes any element act as a button: tap, and an eased hover dim and press shrink.</summary>
     public static T Click<T>(T element, Action onClick, string? tooltip = null) where T : FrameworkElement
     {
+        Clickables.AddOrUpdate(element, true);
+        element.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
+        element.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) };
+        element.SizeChanged += (_, e) => element.CenterPoint = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
+        float pressed() => element.ActualWidth > 200 ? 0.985f : 0.94f;
+
         element.Tapped += (_, e) => { e.Handled = true; onClick(); };
         element.PointerEntered += (_, _) => element.Opacity = 0.86;
-        element.PointerExited += (_, _) => element.Opacity = 1;
-        element.PointerPressed += (_, _) => element.Opacity = 0.7;
-        element.PointerReleased += (_, _) => element.Opacity = 0.86;
-        element.PointerCanceled += (_, _) => element.Opacity = 1;
-        element.PointerCaptureLost += (_, _) => element.Opacity = 1;
+        element.PointerExited += (_, _) => { element.Opacity = 1; element.Scale = Vector3.One; };
+        element.PointerPressed += (_, _) => { var k = pressed(); element.Scale = new Vector3(k, k, 1); };
+        element.PointerReleased += (_, _) => element.Scale = Vector3.One;
+        element.PointerCanceled += (_, _) => { element.Opacity = 1; element.Scale = Vector3.One; };
+        element.PointerCaptureLost += (_, _) => { element.Opacity = 1; element.Scale = Vector3.One; };
         if (element is Panel { Background: null } panel) panel.Background = B(0x00000000);
         if (element is Border { Background: null } border) border.Background = B(0x00000000);
         if (tooltip != null) ToolTipService.SetToolTip(element, tooltip);
         return element;
+    }
+
+    // ---- Motion (eased like macOS: fast start, long soft settle) ------------------------------
+    public static EasingFunctionBase Ease => new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 6 };
+
+    private static CompositeTransform TransformOf(UIElement element)
+    {
+        if (element.RenderTransform is CompositeTransform t) return t;
+        t = new CompositeTransform();
+        element.RenderTransform = t;
+        element.RenderTransformOrigin = new Point(0.5, 0.5);
+        return t;
+    }
+
+    /// <summary>Slides/scales an element in from an offset while fading it in.</summary>
+    public static Storyboard Enter(UIElement element, double dx, double dy, double fromScale = 1, int ms = 320)
+    {
+        var t = TransformOf(element);
+        var sb = new Storyboard();
+        void Add(DependencyObject target, string path, double from, double to)
+        {
+            var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = Ease };
+            Storyboard.SetTarget(a, target);
+            Storyboard.SetTargetProperty(a, path);
+            sb.Children.Add(a);
+        }
+        Add(element, "Opacity", 0, 1);
+        if (dx != 0) Add(t, "TranslateX", dx, 0);
+        if (dy != 0) Add(t, "TranslateY", dy, 0);
+        if (fromScale != 1) { Add(t, "ScaleX", fromScale, 1); Add(t, "ScaleY", fromScale, 1); }
+        element.Opacity = 0;
+        sb.Begin();
+        return sb;
+    }
+
+    /// <summary>Fades/scales an element out, then runs <paramref name="done"/>.</summary>
+    public static void Exit(UIElement element, double dx, double dy, double toScale, int ms, Action done)
+    {
+        var t = TransformOf(element);
+        var sb = new Storyboard();
+        void Add(DependencyObject target, string path, double to)
+        {
+            var a = new DoubleAnimation { To = to, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+            Storyboard.SetTarget(a, target);
+            Storyboard.SetTargetProperty(a, path);
+            sb.Children.Add(a);
+        }
+        Add(element, "Opacity", 0);
+        if (dx != 0) Add(t, "TranslateX", dx);
+        if (dy != 0) Add(t, "TranslateY", dy);
+        if (toScale != 1) { Add(t, "ScaleX", toScale); Add(t, "ScaleY", toScale); }
+        sb.Completed += (_, _) =>
+        {
+            done();
+            element.Opacity = 1;
+            t.TranslateX = 0; t.TranslateY = 0; t.ScaleX = 1; t.ScaleY = 1;
+        };
+        sb.Begin();
+    }
+
+    /// <summary>Smoothly changes a brush colour (used for the menu labels as the selection slides).</summary>
+    public static void AnimateColor(SolidColorBrush brush, uint to, int ms = 260)
+    {
+        var a = new ColorAnimation { To = C(to), Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = Ease, EnableDependentAnimation = true };
+        Storyboard.SetTarget(a, brush);
+        Storyboard.SetTargetProperty(a, "Color");
+        var sb = new Storyboard();
+        sb.Children.Add(a);
+        sb.Begin();
     }
 
     // ---- Components (mockup helpers) ------------------------------------------------------------
@@ -300,7 +446,7 @@ internal static class Flow
         {
             Height = 32,
             Padding = new Thickness(14, 0, 14, 0),
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(16),
             Background = B(primary ? 0xFFFFFFFF : 0x24FFFFFF),
             Child = row,
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -308,15 +454,48 @@ internal static class Flow
         return Click(border, onClick);
     }
 
-    public static Border Chip(string label, bool on, Action onClick) => Click(new Border
+    /// <summary>Filter chip (30px, fully round). Selection eases between white and translucent.</summary>
+    public static Border Chip(string label, bool on, Action onClick)
     {
-        Height = 30,
-        Padding = new Thickness(12, 0, 12, 0),
-        CornerRadius = new CornerRadius(999),
-        Background = B(on ? 0xFFFFFFFF : 0x1AFFFFFF),
-        Child = Text(label, 12, 700, on ? Dark : Text85),
-    }, onClick);
+        var text = Text(label, 12, 700, on ? Dark : Text85);
+        var chip = new Border
+        {
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(15),
+            Background = B(on ? 0xFFFFFFFF : 0x1AFFFFFF),
+            BackgroundTransition = new BrushTransition { Duration = TimeSpan.FromMilliseconds(220) },
+            Child = text,
+        };
+        return Click(chip, onClick);
+    }
 
+    private static void SetChip(Border chip, bool on)
+    {
+        chip.Background = B(on ? 0xFFFFFFFF : 0x1AFFFFFF);
+        if (chip.Child is TextBlock t) t.Foreground = B(on ? Dark : Text85);
+    }
+
+    /// <summary>A scrolling row of chips; picking one moves the selection there before <c>onPick</c> runs.</summary>
+    public static ScrollViewer Chips(IReadOnlyList<string> labels, int selected, Action<int> onPick)
+    {
+        var row = Row(8);
+        var chips = new List<Border>();
+        for (var i = 0; i < labels.Count; i++)
+        {
+            var index = i;
+            var chip = Chip(labels[i], i == selected, () =>
+            {
+                for (var k = 0; k < chips.Count; k++) SetChip(chips[k], k == index);
+                onPick(index);
+            });
+            chips.Add(chip);
+            row.Children.Add(chip);
+        }
+        return HorizontalScroll(row);
+    }
+
+    /// <summary>Chips that only navigate (no lasting selection), e.g. home moods.</summary>
     public static ScrollViewer Chips(IEnumerable<(string Label, bool On, Action Click)> chips)
     {
         var row = Row(8);
@@ -360,7 +539,7 @@ internal static class Flow
             BorderThickness = new Thickness(1),
             Child = Text("Ctrl K", 10, 400, T3),
         };
-        var glass = Glass(999);
+        var glass = Glass(16);
         glass.Height = 32;
         glass.Padding = new Thickness(12, 0, 12, 0);
         glass.Child = Row(8, Icon("search", W, 14), Text("검색", 12, 400, T2), kbd);
@@ -370,7 +549,7 @@ internal static class Flow
     /// <summary>Round close button (32px glass circle with the mockup's X).</summary>
     public static Border CloseButton(Action onClick)
     {
-        var glass = Glass(999);
+        var glass = Glass(16);
         glass.Width = 32;
         glass.Height = 32;
         glass.Child = new Grid { Children = { Icon("close", T2, 12, 2) } };
@@ -398,7 +577,7 @@ internal static class Flow
     {
         Width = size,
         Height = size,
-        CornerRadius = new CornerRadius(999),
+        CornerRadius = new CornerRadius(size / 2),
         Background = B(0xFFFFFFFF),
         Child = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { Icon(icon, Dark, iconSize, stroke) } },
     }, onClick, "재생");

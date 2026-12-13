@@ -267,4 +267,26 @@ public class YtMusicParserTests
         Assert.AreEqual("focusP", item.BrowseParams);
         Assert.AreEqual(MusicItemKind.Other, item.Kind);
     }
+
+    [TestMethod]
+    public void Home_continuation_token_and_next_part_are_read()
+    {
+        var first = J("""
+            {"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
+              "contents":[],
+              "continuations":[{"nextContinuationData":{"continuation":"TOKEN1","clickTrackingParams":"x"}}]
+            }}}}]}}}
+            """);
+        Assert.AreEqual("TOKEN1", YtMusicParser.ParsePage(first).Continuation);
+
+        var next = J("""
+            {"continuationContents":{"sectionListContinuation":{
+              "contents":[{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"나를 위한 믹스"}]}}},"contents":[%C1%]}}],
+              "continuations":[{"nextContinuationData":{"continuation":"TOKEN2"}}]
+            }}}
+            """, ("%C1%", Card("나를 위한 믹스 1", "VLRDTMAK5uy_m", "Mira Sol")));
+        var page = YtMusicParser.ParsePage(next);
+        Assert.AreEqual("TOKEN2", page.Continuation);
+        Assert.AreEqual("나를 위한 믹스", page.Shelves[0].Title);
+    }
 }

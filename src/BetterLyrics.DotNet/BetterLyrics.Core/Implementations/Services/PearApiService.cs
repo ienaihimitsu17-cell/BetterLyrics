@@ -162,6 +162,12 @@ public class PearApiService : IPearApiService
         return root is { } r ? YtMusicParser.ParsePage(r) : null;
     }
 
+    public async Task<MusicPage?> BrowseContinuationAsync(string continuation, CancellationToken cancellationToken = default)
+    {
+        var root = await PostForJsonAsync("/api/v1/browse", new Dictionary<string, string> { ["continuation"] = continuation }, cancellationToken);
+        return root is { } r ? YtMusicParser.ParsePage(r) : null;
+    }
+
     public async Task<(string? RelatedBrowseId, string? ArtistBrowseId)?> WatchNextAsync(string videoId, CancellationToken cancellationToken = default)
     {
         var root = await PostForJsonAsync("/api/v1/watch-next", new Dictionary<string, string> { ["videoId"] = videoId }, cancellationToken);

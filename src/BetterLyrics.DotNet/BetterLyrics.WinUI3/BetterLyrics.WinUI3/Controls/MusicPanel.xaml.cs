@@ -6,7 +6,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Extensions.Logging;
+using System.Numerics;
+using Vanara.PInvoke;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -56,7 +60,7 @@ public sealed partial class MusicPanel : UserControl
     private MusicPage? _liked;
     private readonly Dictionary<int, MusicPage?> _library = [];
     private int _libraryChip;
-    private List<Pill>? _pills;
+    private List<RelatedPill>? _pills;
     private string? _pillsFor;
     private string? _likeState;
 
@@ -73,9 +77,35 @@ public sealed partial class MusicPanel : UserControl
     private Run? _sung, _rest;
     private Grid? _nowPlayIcon, _miniPlayIcon;
 
-    private sealed record Pill(string Label, string? Thumb, bool UseArt, Func<Task> Run);
+    private sealed record RelatedPill(string Label, string? Thumb, bool UseArt, Func<Task> Run);
+
+    // Persistent bottom area: mini player + menu with a sliding selection
+    private Border? _mini, _navPill, _navIndicator;
+    private Grid? _navGrid, _miniCover;
+    private TextBlock? _miniTitle, _miniArtist;
+    private readonly SolidColorBrush[] _navBrushes = new SolidColorBrush[3];
+    private readonly List<(Grid Host, double Radius)> _artHosts = [];
+    private bool _rendering;
+    private static bool _fontsLogged;
+
+    // Dragging by the top
+    private bool _dragPressed, _dragActive;
+    private POINT _dragStart;
+    private uint _dragPointer;
+
+    /// <summary>Where the pointer grabbed the panel, for tearing it out into its own window.</summary>
+    public sealed record TearOffInfo(int CursorX, int CursorY, int OffsetX, int OffsetY);
 
     public event EventHandler? CloseRequested;
+
+    /// <summary>The top was dragged outside the host window: show the panel in its own window.</summary>
+    public event EventHandler<TearOffInfo>? TearOffRequested;
+
+    /// <summary>Floating only: the top was dragged, so move the window.</summary>
+    public event EventHandler? MoveWindowRequested;
+
+    /// <summary>True when the panel lives in its own window.</summary>
+    public bool IsFloating { get; set; }
 
     public MusicPanel()
     {
@@ -84,7 +114,28 @@ public sealed partial class MusicPanel : UserControl
         BottomFade.Background = Flow.Flow.BottomFade();
         DropShadow(Frame, 30, 60, 0x8C000000, 30);
         _timer.Tick += (_, _) => Tick();
-        Unloaded += (_, _) => _timer.Stop();
+        Unloaded += (_, _) => { _timer.Stop(); StopFrames(); };
+        Frame.AddHandler(PointerPressedEvent, new PointerEventHandler(Frame_PointerPressed), true);
+        Frame.PointerMoved += Frame_PointerMoved;
+        Frame.PointerReleased += Frame_PointerReleased;
+        Frame.PointerCaptureLost += (_, _) => EndDrag(cancelled: true);
+    }
+
+    /// <summary>Carries screens, caches and the current page over from another panel (tear-off / dock back).</summary>
+    public void CopyStateFrom(MusicPanel other)
+    {
+        _stack.Clear();
+        _stack.AddRange(other._stack);
+        _tab = other._tab;
+        _home = other._home;
+        _queue = other._queue;
+        _liked = other._liked;
+        foreach (var (k, v) in other._library) _library[k] = v;
+        _libraryChip = other._libraryChip;
+        _pills = other._pills;
+        _pillsFor = other._pillsFor;
+        _art = other._art;
+        _artBytes = other._artBytes;
     }
 
     /// <summary>Called when the panel is shown.</summary>
@@ -92,9 +143,41 @@ public sealed partial class MusicPanel : UserControl
     {
         if (_stack.Count == 0) _stack.Add(new Nav(Screen.Now, string.Empty));
         _timer.Start();
+        StartFrames();
         _songKey = SongKey();
         _ = RefreshArtAsync();
-        Render();
+        Render(0, animate: false);
+        Enter(Frame, 0, 14, 0.98, 360);
+        LogFonts();
+    }
+
+    private static void LogFonts()
+    {
+        if (_fontsLogged) return;
+        _fontsLogged = true;
+        _ = Font(400); _ = Font(500); _ = Font(600); _ = Font(700); _ = Font(800); _ = Font(900);
+        Ioc.Default.GetService<ILogger<MusicPanel>>()?.LogInformation("Music panel fonts: {Fonts}", string.Join(" | ", FontStatus.Values));
+    }
+
+    private void StartFrames()
+    {
+        if (_rendering) return;
+        _rendering = true;
+        CompositionTarget.Rendering += OnFrame;
+    }
+
+    private void StopFrames()
+    {
+        if (!_rendering) return;
+        _rendering = false;
+        CompositionTarget.Rendering -= OnFrame;
+    }
+
+    /// <summary>Every display frame: progress bar and karaoke line stay smooth (60 fps+).</summary>
+    private void OnFrame(object? sender, object e)
+    {
+        if (Visibility != Visibility.Visible) { StopFrames(); _timer.Stop(); return; }
+        UpdateProgress();
     }
 
     /// <summary>Ctrl K: opens the search palette over the current screen.</summary>
@@ -106,9 +189,10 @@ public sealed partial class MusicPanel : UserControl
 
     private void Close()
     {
-        CloseSearch();
+        CloseSearch(animate: false);
         _timer.Stop();
-        CloseRequested?.Invoke(this, EventArgs.Empty);
+        StopFrames();
+        Exit(Frame, 0, 10, 0.98, 170, () => CloseRequested?.Invoke(this, EventArgs.Empty));
     }
 
     // ---- Navigation ----------------------------------------------------------------------------
@@ -118,41 +202,62 @@ public sealed partial class MusicPanel : UserControl
     private void Go(Nav nav)
     {
         _stack.Add(nav);
-        Render();
+        Render(1);
     }
 
     private void GoBack()
     {
         if (_stack.Count > 1) _stack.RemoveAt(_stack.Count - 1);
-        Render();
+        Render(-1);
     }
 
     private void SwitchTab(Tab tab)
     {
+        var from = (int)_tab;
         _tab = tab;
         _stack.Clear();
         _stack.Add(new Nav(tab switch { Tab.Browse => Screen.Browse, Tab.Library => Screen.Library, _ => Screen.Now }, string.Empty));
-        Render();
+        Render((int)tab > from ? 2 : (int)tab < from ? -2 : 0);
     }
 
     private string TabName => _tab switch { Tab.Browse => "둘러보기", Tab.Library => "내 음악", _ => "지금" };
 
-    private void Render()
+    /// <summary>
+    /// Rebuilds the current screen. direction: 1 = deeper (slides in from the right), -1 = back,
+    /// ±2 = another tab (short slide that way), 0 = refresh (soft fade).
+    /// </summary>
+    private void Render(int direction = 0, bool animate = true)
     {
         var generation = ++_generation;
         Body.Children.Clear();
-        BottomArea.Children.Clear();
         Backdrop.Children.Clear();
+        _artHosts.Clear();
         _progressFill = null; _progressTrack = null; _elapsed = null; _total = null; _sung = null; _rest = null;
-        _nowPlayIcon = null; _miniPlayIcon = null;
+        _nowPlayIcon = null;
         Scroller.ChangeView(null, 0, null, true);
 
         var nav = Current;
         var showMini = nav.Screen != Screen.Now;
         var showMenu = nav.Screen != Screen.Queue;
-        if (showMini) BottomArea.Children.Add(MiniPlayer());
-        if (showMenu) BottomArea.Children.Add(NavPill());
+        EnsureBottomArea();
+        _mini!.Visibility = showMini ? Visibility.Visible : Visibility.Collapsed;
+        _navPill!.Visibility = showMenu ? Visibility.Visible : Visibility.Collapsed;
+        UpdateMini();
+        MoveIndicator(animate: true);
         Body.Padding = new Thickness(20, 20, 20, (showMini ? 62 : 0) + (showMenu ? 44 : 0) + 40);
+
+        if (animate)
+        {
+            var (dx, dy, ms) = direction switch
+            {
+                1 => (28.0, 0.0, 380),
+                -1 => (-28.0, 0.0, 380),
+                2 => (16.0, 0.0, 320),
+                -2 => (-16.0, 0.0, 320),
+                _ => (0.0, 8.0, 260),
+            };
+            Enter(Body, dx, dy, 1, ms);
+        }
 
         switch (nav.Screen)
         {
@@ -203,54 +308,117 @@ public sealed partial class MusicPanel : UserControl
         return grid;
     }
 
-    private Border NavPill()
+    private void EnsureBottomArea()
     {
-        var grid = new Grid { ColumnSpacing = 4 };
+        if (_mini != null) return;
+        _mini = BuildMini();
+        _navPill = BuildNavPill();
+        BottomArea.Children.Add(_mini);
+        BottomArea.Children.Add(_navPill);
+    }
+
+    private Border BuildNavPill()
+    {
+        _navGrid = new Grid { ColumnSpacing = 4 };
+        _navIndicator = new Border
+        {
+            Height = 36,
+            CornerRadius = new CornerRadius(18),
+            Background = B(0xFFFFFFFF),
+            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(420) },
+        };
+        _navGrid.Children.Add(_navIndicator);
         (string Label, string Icon, Tab Tab)[] items = [("지금", "music", Tab.Now), ("둘러보기", "home", Tab.Browse), ("내 음악", "lib", Tab.Library)];
         for (var i = 0; i < items.Length; i++)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _navGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var (label, icon, tab) = items[i];
-            var on = tab == _tab;
-            var cell = new Border
-            {
-                Height = 36,
-                CornerRadius = new CornerRadius(999),
-                Background = B(on ? 0xFFFFFFFF : 0x00000000),
-                Child = Centered(Row(6, Icon(icon, on ? Dark : T2, 14), Text(label, 12, 800, on ? Dark : T2))),
-            };
+            var brush = B(tab == _tab ? Dark : T2);
+            _navBrushes[i] = brush;
+            var text = Text(label, 12, 800, T2);
+            text.Foreground = brush;
+            var cell = new Border { Height = 36, Child = Centered(Row(6, Icon(icon, brush, 14), text)) };
             Grid.SetColumn(cell, i);
-            grid.Children.Add(Click(cell, () => SwitchTab(tab)));
+            _navGrid.Children.Add(Click(cell, () => { if (_tab != tab || _stack.Count > 1) SwitchTab(tab); }));
         }
+        _navGrid.SizeChanged += (_, _) => MoveIndicator(animate: false);
         var pill = new Border
         {
             Padding = new Thickness(4),
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(22),
             Background = B(0xC70C0710),
             BorderBrush = B(Line12),
             BorderThickness = new Thickness(1),
-            Child = grid,
+            Child = _navGrid,
         };
-        DropShadow(pill, 10, 30, 0x73000000, 999);
+        Pill(pill);
+        DropShadow(pill, 10, 30, 0x73000000, 22);
         return pill;
     }
 
-    private Border MiniPlayer()
+    /// <summary>Slides the white selection under the current tab and eases the label colours.</summary>
+    private void MoveIndicator(bool animate)
     {
-        var song = _gsmtc.CurrentSongInfo;
+        if (_navIndicator == null || _navGrid == null || _navGrid.ActualWidth <= 0) return;
+        var index = (int)_tab;
+        var cell = (_navGrid.ActualWidth - 8) / 3;
+        _navIndicator.Width = cell;
+        _navIndicator.HorizontalAlignment = HorizontalAlignment.Left;
+        var target = new Vector3((float)((cell + 4) * index), 0, 0);
+        if (animate) _navIndicator.Translation = target;
+        else
+        {
+            var transition = _navIndicator.TranslationTransition;
+            _navIndicator.TranslationTransition = null;
+            _navIndicator.Translation = target;
+            _navIndicator.TranslationTransition = transition;
+        }
+        for (var i = 0; i < _navBrushes.Length; i++)
+        {
+            var to = i == index ? Dark : T2;
+            if (_navBrushes[i] is { } brush && brush.Color != C(to))
+            {
+                if (animate) AnimateColor(brush, to, 320);
+                else brush.Color = C(to);
+            }
+        }
+    }
+
+    private Border BuildMini()
+    {
         _miniPlayIcon = new Grid { Children = { Icon(_gsmtc.CurrentIsPlaying ? "pause" : "play", W, 15, 2.4) } };
         var controls = Row(14,
             Click(new Grid { Children = { Icon("prev", W, 14) } }, () => _ = _gsmtc.PreviousAsync(), "이전 곡"),
             Click(_miniPlayIcon, TogglePlay, "재생/일시정지"),
             Click(new Grid { Children = { Icon("next", W, 14) } }, () => _ = _gsmtc.NextAsync(), "다음 곡"));
-        var texts = Click(Column(2, Text(song?.Title ?? string.Empty, 12, 800), Text(song?.Artist ?? string.Empty, 11, 500, T2)), () => SwitchTab(Tab.Now));
+        _miniTitle = Text(string.Empty, 12, 800);
+        _miniArtist = Text(string.Empty, 11, 500, T2);
+        var texts = Click(Column(2, _miniTitle, _miniArtist), () => SwitchTab(Tab.Now));
         texts.VerticalAlignment = VerticalAlignment.Center;
+        _miniCover = Cover(null, 36, 8, 0, _art);
         var glass = Glass(16);
         glass.Height = 52;
         glass.Padding = new Thickness(10, 0, 10, 0);
-        glass.Child = Bar(12, Cover(null, 36, 8, 0, _art), texts, controls);
+        glass.Child = Bar(12, _miniCover, texts, controls);
         _lastPlaying = _gsmtc.CurrentIsPlaying;
         return glass;
+    }
+
+    private void UpdateMini()
+    {
+        if (_miniTitle == null || _miniArtist == null || _miniCover == null) return;
+        var song = _gsmtc.CurrentSongInfo;
+        _miniTitle.Text = song?.Title ?? string.Empty;
+        _miniArtist.Text = song?.Artist ?? string.Empty;
+        SetCover(_miniCover, _art, 8);
+    }
+
+    /// <summary>A cover that shows the playing song's art, kept up to date when the art arrives.</summary>
+    private Grid ArtCover(double size, double radius)
+    {
+        var cover = Cover(null, size, radius, 0, _art);
+        _artHosts.Add((cover, radius));
+        return cover;
     }
 
     // ---- 지금 ------------------------------------------------------------------------------------
@@ -263,7 +431,7 @@ public sealed partial class MusicPanel : UserControl
 
         // Cover + title + lyric line
         var coverWrap = new Grid { Width = 148, Height = 148, VerticalAlignment = VerticalAlignment.Bottom };
-        var cover = Cover(null, 148, 20, 0, _art);
+        var cover = ArtCover(148, 20);
         if (_art == null) ((Border)cover.Children[0]).Background = Linear(180, 148, 148, (0xFFFF7A59, 0), (0xFFC23B6F, 0.55), (0xFF3B1E6E, 1));
         coverWrap.Children.Add(cover);
         DropShadow(coverWrap, 0, 60, 0x40FF8C5A, 20);
@@ -292,7 +460,13 @@ public sealed partial class MusicPanel : UserControl
 
         // Progress
         _progressTrack = new Grid { Height = 4, CornerRadius = new CornerRadius(2), Background = B(0x2EFFFFFF) };
-        _progressFill = new Border { HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2), Background = B(W), Width = 0 };
+        _progressFill = new Border
+        {
+            CornerRadius = new CornerRadius(2),
+            Background = B(W),
+            RenderTransform = new ScaleTransform { ScaleX = 0 },
+            RenderTransformOrigin = new Point(0, 0.5),
+        };
         _progressTrack.Children.Add(_progressFill);
         var seekArea = new Grid { Padding = new Thickness(0, 6, 0, 6), Margin = new Thickness(0, -6, 0, -6), Background = B(0x00000000) };
         seekArea.Children.Add(_progressTrack);
@@ -312,7 +486,7 @@ public sealed partial class MusicPanel : UserControl
         // Controls
         _nowPlayIcon = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         _nowPlayIcon.Children.Add(Icon(_gsmtc.CurrentIsPlaying ? "pause" : "play", Dark, 20, 2.4));
-        var playButton = Click(new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(999), Background = B(0xFFFFFFFF), Child = _nowPlayIcon }, TogglePlay, "재생/일시정지");
+        var playButton = Click(new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(26), Background = B(0xFFFFFFFF), Child = _nowPlayIcon }, TogglePlay, "재생/일시정지");
         var heartHost = new Grid();
         heartHost.Children.Add(Icon("heart", _likeState == "LIKE" ? Heart : T2, 19));
         var controls = new Grid { Padding = new Thickness(12, 0, 12, 0) };
@@ -358,7 +532,7 @@ public sealed partial class MusicPanel : UserControl
         if (Stale(generation) || _pills == null) return;
         foreach (var pill in _pills)
         {
-            var glass = Glass(999);
+            var glass = Glass(20);
             glass.Height = 40;
             glass.Padding = new Thickness(6, 0, 14, 0);
             glass.Child = Row(8, Cover(pill.Thumb, 28, 999, pillsRow.Children.Count + 2, pill.UseArt ? _art : null), Text(pill.Label, 12, 700));
@@ -390,7 +564,7 @@ public sealed partial class MusicPanel : UserControl
         if (videoId == null) { _pills = []; return; }
         if (_pillsFor == videoId && _pills != null) return;
 
-        var pills = new List<Pill>
+        var pills = new List<RelatedPill>
         {
             new("비슷한 곡 라디오", null, true, () => _pear.RunAsync(new MusicAction("라디오", videoId, "RDAMVM" + videoId, null))),
         };
@@ -400,14 +574,14 @@ public sealed partial class MusicPanel : UserControl
         if (artistId != null && await _pear.BrowsePageAsync(artistId) is { Header: { } artist } && artist.Radio != null)
         {
             var radio = artist.Radio;
-            pills.Add(new Pill($"{artist.Title} 믹스", artist.ThumbnailUrl, false, () => _pear.RunAsync(radio)));
+            pills.Add(new RelatedPill($"{artist.Title} 믹스", artist.ThumbnailUrl, false, () => _pear.RunAsync(radio)));
         }
         if (watch?.RelatedBrowseId is { } relatedId && await _pear.BrowsePageAsync(relatedId) is { } related)
         {
             foreach (var item in related.Shelves.Where(s => s.Layout == MusicShelfLayout.Cards)
                          .SelectMany(s => s.Items).Where(i => i.Kind is MusicItemKind.Playlist or MusicItemKind.Album && i.CanPlay).Take(2))
             {
-                pills.Add(new Pill(item.Title, item.ThumbnailUrl, false, () => _pear.PlayItemAsync(item)));
+                pills.Add(new RelatedPill(item.Title, item.ThumbnailUrl, false, () => _pear.PlayItemAsync(item)));
             }
         }
         _pills = pills;
@@ -452,7 +626,7 @@ public sealed partial class MusicPanel : UserControl
 
         var card = Glass(18);
         card.Padding = new Thickness(14);
-        card.Child = Bar(14, Cover(null, 64, 12, 0, _art),
+        card.Child = Bar(14, ArtCover(64, 12),
             Column(3, Text("지금 재생 중", 11, 700, T2), Text(song?.Title ?? string.Empty, 16, 900), Text(song?.Artist ?? string.Empty, 12, 500, T2)), null);
         ((FrameworkElement)((Grid)card.Child).Children[1]).VerticalAlignment = VerticalAlignment.Center;
         Body.Children.Add(card);
@@ -479,7 +653,7 @@ public sealed partial class MusicPanel : UserControl
         autoText.Text = _autoPlaying switch { true => "자동 재생 켜짐", false => "자동 재생 꺼짐", _ => string.Empty };
         if (_queueChips is { Count: > 0 } chips)
         {
-            chipHost.Children.Add(Chips(chips.Select((c, i) => (c.Text, c.Selected, (Action)(() => _ = SelectChipAsync(i))))));
+            chipHost.Children.Add(Chips(chips.Select(c => c.Text).ToList(), Math.Max(0, chips.FindIndex(c => c.Selected)), i => _ = SelectChipAsync(i)));
         }
 
         listHost.Children.Clear();
@@ -549,7 +723,7 @@ public sealed partial class MusicPanel : UserControl
         if (_home == null)
         {
             Loading();
-            _home = await _pear.BrowsePageAsync("FEmusic_home");
+            _home = await LoadHomeAsync();
             if (Stale(generation)) return;
             Body.Children.RemoveAt(Body.Children.Count - 1);
             if (_home == null) { Unreachable(); return; }
@@ -558,9 +732,8 @@ public sealed partial class MusicPanel : UserControl
         if (_home.Chips.Count > 0)
             Body.Children.Add(Chips(_home.Chips.Select((c, i) => (c.Text, false, (Action)(() => Go(new Nav(Screen.Mood, "둘러보기", c.BrowseId ?? "FEmusic_home", c.Params, c.Text, i)))))));
 
-        var quick = _home.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.List);
-        var mixes = _home.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.Cards && (s.Title.Contains("믹스") || s.Title.Contains("Mix", StringComparison.OrdinalIgnoreCase)))
-            ?? _home.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.Cards);
+        var quick = QuickPicks(_home);
+        var mixes = Mixes(_home);
 
         // 오늘의 믹스
         if (mixes?.Items.FirstOrDefault() is { } hero) Body.Children.Add(HeroCard(hero));
@@ -600,6 +773,40 @@ public sealed partial class MusicPanel : UserControl
         }
     }
 
+    private static MusicShelf? QuickPicks(MusicPage page) =>
+        page.Shelves.FirstOrDefault(s => s.Layout == MusicShelfLayout.List && s.Items.Count(i => i.Kind == MusicItemKind.Song) * 2 > s.Items.Count);
+
+    private static bool IsMix(MusicItem i) => i.Title.Contains("믹스") || i.Title.Contains("Mix", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"나를 위한 믹스": a card shelf of playlists, preferring one named or filled with mixes.</summary>
+    private static MusicShelf? Mixes(MusicPage page)
+    {
+        var playlists = page.Shelves.Where(s => s.Layout == MusicShelfLayout.Cards
+            && s.Items.Count(i => i.Kind == MusicItemKind.Playlist) * 2 > s.Items.Count).ToList();
+        return playlists.FirstOrDefault(s => s.Title.Contains("믹스") || s.Title.Contains("Mix", StringComparison.OrdinalIgnoreCase))
+            ?? playlists.FirstOrDefault(s => s.Items.Count(IsMix) * 2 > s.Items.Count)
+            ?? playlists.FirstOrDefault();
+    }
+
+    /// <summary>The home feed comes in parts; keep reading until quick picks and mixes are in.</summary>
+    private async Task<MusicPage?> LoadHomeAsync()
+    {
+        var first = await _pear.BrowsePageAsync("FEmusic_home");
+        if (first == null) return null;
+        var shelves = new List<MusicShelf>(first.Shelves);
+        var token = first.Continuation;
+        for (var part = 0; part < 5 && token != null; part++)
+        {
+            var sofar = new MusicPage { Shelves = shelves };
+            if (QuickPicks(sofar) != null && Mixes(sofar) is { } m && m.Items.Any(IsMix)) break;
+            var next = await _pear.BrowseContinuationAsync(token);
+            if (next == null || next.Shelves.Count == 0) break;
+            shelves.AddRange(next.Shelves);
+            token = next.Continuation;
+        }
+        return new MusicPage { Chips = first.Chips, Shelves = shelves };
+    }
+
     private FrameworkElement HeroCard(MusicItem item)
     {
         var card = new Grid { Height = 124, CornerRadius = new CornerRadius(22) };
@@ -630,7 +837,7 @@ public sealed partial class MusicPanel : UserControl
         {
             Width = 32,
             Height = 32,
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(16),
             Background = B(0x8C000000),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
@@ -753,11 +960,11 @@ public sealed partial class MusicPanel : UserControl
     private void BuildLibraryChips(Grid chipsHost, StackPanel listHost, int generation)
     {
         chipsHost.Children.Clear();
-        chipsHost.Children.Add(Chips(LibraryChips.Select((c, i) => (c.Label, i == _libraryChip, (Action)(() =>
+        chipsHost.Children.Add(Chips(LibraryChips.Select(c => c.Label).ToList(), _libraryChip, i =>
         {
             _libraryChip = i;
-            BuildLibraryChips(chipsHost, listHost, generation);
-        })))));
+            _ = FillLibraryAsync(listHost, i, generation);
+        }));
         _ = FillLibraryAsync(listHost, _libraryChip, generation);
     }
 
@@ -779,6 +986,7 @@ public sealed partial class MusicPanel : UserControl
             .Take(60).ToList();
         if (items.Count == 0) listHost.Children.Add(Muted("아직 없어요."));
         for (var i = 0; i < items.Count; i++) listHost.Children.Add(LibraryRow(items[i], i));
+        Enter(listHost, 0, 8, 1, 260);
     }
 
     /// <summary>Row with a stacked cover (mockup 내 음악 list).</summary>
@@ -1065,8 +1273,8 @@ public sealed partial class MusicPanel : UserControl
             _pills = null;
             _likeState = null;
             _ = RefreshArtAsync();
-            if (Current.Screen is Screen.Now or Screen.Queue) Render();
-            else RefreshMiniPlayer();
+            if (Current.Screen is Screen.Now or Screen.Queue) Render(0);
+            else UpdateMini();
             return;
         }
 
@@ -1074,12 +1282,7 @@ public sealed partial class MusicPanel : UserControl
         UpdateLive();
     }
 
-    private void RefreshMiniPlayer()
-    {
-        if (Current.Screen == Screen.Now || BottomArea.Children.Count == 0) return;
-        BottomArea.Children.RemoveAt(0);
-        BottomArea.Children.Insert(0, MiniPlayer());
-    }
+    private void RefreshMiniPlayer() => UpdateMini();
 
     private async Task RefreshArtAsync()
     {
@@ -1099,8 +1302,8 @@ public sealed partial class MusicPanel : UserControl
             await bitmap.SetSourceAsync(stream);
             if (!ReferenceEquals(bytes, _artBytes)) return;
             _art = bitmap;
-            if (Current.Screen is Screen.Now or Screen.Queue && Overlay.Visibility != Visibility.Visible) Render();
-            else RefreshMiniPlayer();
+            foreach (var (host, radius) in _artHosts) SetCover(host, _art, radius);
+            UpdateMini();
         }
         catch (Exception)
         {
@@ -1118,11 +1321,16 @@ public sealed partial class MusicPanel : UserControl
             if (_miniPlayIcon != null) { _miniPlayIcon.Children.Clear(); _miniPlayIcon.Children.Add(Icon(playing ? "pause" : "play", W, 15, 2.4)); }
         }
 
+        UpdateProgress();
+    }
+
+    private void UpdateProgress()
+    {
         if (_progressFill == null || _progressTrack == null) return;
         var duration = _gsmtc.CurrentSongInfo?.Duration ?? 0;
         var position = _gsmtc.EstimatedPosition.TotalSeconds;
         var fraction = duration > 0 ? Math.Clamp(position / duration, 0, 1) : 0;
-        _progressFill.Width = _progressTrack.ActualWidth * fraction;
+        if (_progressFill.RenderTransform is ScaleTransform scale) scale.ScaleX = fraction;
         if (_elapsed != null) _elapsed.Text = Clock(position);
         if (_total != null) _total.Text = Clock(duration);
 
@@ -1246,6 +1454,8 @@ public sealed partial class MusicPanel : UserControl
         DropShadow(palette, 30, 60, 0x99000000, 24);
         Overlay.Children.Add(palette);
         Overlay.Visibility = Visibility.Visible;
+        Enter(scrim, 0, 0, 1, 200);
+        Enter(palette, 0, -10, 0.97, 300);
 
         _searchQuery = string.Empty;
         _searchPage = null;
@@ -1272,13 +1482,26 @@ public sealed partial class MusicPanel : UserControl
         }
     }
 
-    private void CloseSearch()
+    private void CloseSearch(bool animate = true)
     {
         _searchDebounce?.Stop();
-        Overlay.Visibility = Visibility.Collapsed;
-        Overlay.Children.Clear();
         _searchBox = null;
         _selectable.Clear();
+        if (Overlay.Visibility != Visibility.Visible) return;
+        if (!animate || Overlay.Children.Count < 2)
+        {
+            Overlay.Visibility = Visibility.Collapsed;
+            Overlay.Children.Clear();
+            return;
+        }
+        var shown = Overlay.Children.ToList();
+        Exit(shown[0], 0, 0, 1, 160, () => { });
+        Exit(shown[1], 0, -6, 0.98, 160, () =>
+        {
+            if (_searchBox != null) return; // reopened meanwhile
+            Overlay.Visibility = Visibility.Collapsed;
+            Overlay.Children.Clear();
+        });
     }
 
     private void OnSearchTextChanged()
@@ -1407,11 +1630,11 @@ public sealed partial class MusicPanel : UserControl
         _selected = -1;
 
         string[] filters = ["전체", "노래", "앨범", "아티스트", "내 음악"];
-        _searchBody.Children.Add(Chips(filters.Select((f, i) => (f, i == _searchFilter, (Action)(() =>
+        _searchBody.Children.Add(Chips(filters, _searchFilter, i =>
         {
             _searchFilter = i;
             _ = RunSearchAsync(_searchQuery);
-        })))));
+        }));
 
         if (page == null) { _searchBody.Children.Add(Muted("Pear에 연결할 수 없어요.")); return; }
 
@@ -1579,5 +1802,108 @@ public sealed partial class MusicPanel : UserControl
                 else _ = RunSearchAsync(_searchBox?.Text ?? string.Empty);
                 break;
         }
+    }
+
+    // ---- Drag by the top: move along the window, or pull it out into its own window -------------
+
+    private const double GrabHeight = 64;
+
+    private void Frame_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(Frame);
+        if (!point.Properties.IsLeftButtonPressed || point.Position.Y > GrabHeight) return;
+        if (Overlay.Visibility == Visibility.Visible) return;
+        if (IsInsideClickable(e.OriginalSource as DependencyObject, Frame)) return;
+        User32.GetCursorPos(out _dragStart);
+        _dragPressed = true;
+        _dragActive = false;
+        _dragPointer = e.Pointer.PointerId;
+        Frame.CapturePointer(e.Pointer);
+    }
+
+    private double DpiScale => XamlRoot?.RasterizationScale ?? 1.0;
+
+    private void Frame_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_dragPressed || e.Pointer.PointerId != _dragPointer) return;
+        User32.GetCursorPos(out var now);
+        var dx = (now.X - _dragStart.X) / DpiScale;
+        var dy = (now.Y - _dragStart.Y) / DpiScale;
+        if (!_dragActive)
+        {
+            if (Math.Abs(dx) < 4 && Math.Abs(dy) < 4) return;
+            _dragActive = true;
+            if (IsFloating)
+            {
+                _dragPressed = false;
+                Frame.ReleasePointerCaptures();
+                MoveWindowRequested?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+            Frame.TranslationTransition = null;
+        }
+
+        Frame.Translation = new Vector3((float)dx, (float)dy, 0);
+
+        // Out of the window: tear off.
+        if (HostRect() is { } rect && (now.X < rect.left - 2 || now.X > rect.right + 2 || now.Y < rect.top - 2 || now.Y > rect.bottom + 2))
+        {
+            var origin = Frame.TransformToVisual(null).TransformPoint(new Point(0, 0));
+            var hwnd = HostHandle();
+            var topLeft = new POINT { X = (int)Math.Round((origin.X - dx) * DpiScale), Y = (int)Math.Round((origin.Y - dy) * DpiScale) };
+            if (hwnd != IntPtr.Zero) User32.ClientToScreen(hwnd, ref topLeft);
+            var info = new TearOffInfo(now.X, now.Y, _dragStart.X - topLeft.X, _dragStart.Y - topLeft.Y);
+            _dragPressed = false;
+            _dragActive = false;
+            Frame.ReleasePointerCaptures();
+            Frame.Translation = Vector3.Zero;
+            TearOffRequested?.Invoke(this, info);
+        }
+    }
+
+    private void Frame_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_dragPressed) return;
+        Frame.ReleasePointerCaptures();
+        EndDrag(cancelled: false);
+    }
+
+    private void EndDrag(bool cancelled)
+    {
+        if (!_dragPressed && !_dragActive) return;
+        var wasActive = _dragActive;
+        _dragPressed = false;
+        _dragActive = false;
+        if (!wasActive) return;
+
+        var dx = Frame.Translation.X;
+        var dy = Frame.Translation.Y;
+
+        // Keep the horizontal move: shift the panel within its window (drawer layout), then let the rest ease back.
+        if (!cancelled && HorizontalAlignment == HorizontalAlignment.Left && Parent is FrameworkElement parent)
+        {
+            var left = Math.Clamp(Margin.Left + dx, 8, Math.Max(8, parent.ActualWidth - ActualWidth - 8));
+            var applied = left - Margin.Left;
+            Margin = new Thickness(left, Margin.Top, Margin.Right, Margin.Bottom);
+            Frame.Translation = new Vector3((float)(dx - applied), dy, 0);
+        }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            Frame.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(420) };
+            Frame.Translation = Vector3.Zero;
+        });
+    }
+
+    private IntPtr HostHandle()
+    {
+        if (XamlRoot?.ContentIslandEnvironment is not { } env) return IntPtr.Zero;
+        return Microsoft.UI.Win32Interop.GetWindowFromWindowId(env.AppWindowId);
+    }
+
+    private RECT? HostRect()
+    {
+        var hwnd = HostHandle();
+        if (hwnd == IntPtr.Zero || !User32.GetWindowRect(hwnd, out var rect)) return null;
+        return rect;
     }
 }

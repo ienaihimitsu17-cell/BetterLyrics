@@ -836,6 +836,7 @@ public sealed partial class NowPlayingWindow : BaseWindow,
         {
             _musicPanelHooked = true;
             MusicPanelView.CloseRequested += (_, _) => CloseMusicPanel();
+            MusicPanelView.TearOffRequested += (_, info) => TearOffMusicPanel(info);
         }
 
         if (MusicPanelView.Visibility == Visibility.Visible) { CloseMusicPanel(); return; }
@@ -880,6 +881,24 @@ public sealed partial class NowPlayingWindow : BaseWindow,
 
         MusicPanelView.Visibility = Visibility.Visible;
         MusicPanelView.Open();
+    }
+
+    /// <summary>The panel was dragged out of this window: continue in its own window, still following the mouse.</summary>
+    private void TearOffMusicPanel(BetterLyrics.WinUI3.Controls.MusicPanel.TearOffInfo info)
+    {
+        var floating = new MusicPanelWindow(MusicPanelView);
+        CloseMusicPanel();
+        floating.PlacePanelAt(info.CursorX - info.OffsetX, info.CursorY - info.OffsetY);
+        floating.Activate();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, floating.BeginDragMove);
+    }
+
+    /// <summary>A floating panel was dropped onto this window.</summary>
+    public void DockMusicPanel(BetterLyrics.WinUI3.Controls.MusicPanel from)
+    {
+        MusicPanelView.CopyStateFrom(from);
+        if (MusicPanelView.Visibility != Visibility.Visible) ToggleMusicPanel();
+        else MusicPanelView.Open();
     }
 
     private void CloseMusicPanel()

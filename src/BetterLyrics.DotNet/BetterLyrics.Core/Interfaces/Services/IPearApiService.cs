@@ -43,6 +43,9 @@ public interface IPearApiService
     /// <summary>A browse page with its header (playlist/album/artist) and filter chips (home moods).</summary>
     Task<MusicPage?> BrowsePageAsync(string browseId, string? browseParams = null, CancellationToken cancellationToken = default);
 
+    /// <summary>The next part of a page started with <see cref="BrowsePageAsync"/>.</summary>
+    Task<MusicPage?> BrowseContinuationAsync(string continuation, CancellationToken cancellationToken = default);
+
     /// <summary>Related-tab page id and the artist page id for a song (personal Pear build).</summary>
     Task<(string? RelatedBrowseId, string? ArtistBrowseId)?> WatchNextAsync(string videoId, CancellationToken cancellationToken = default);
 

@@ -95,6 +95,9 @@ public sealed class MusicPage
     public MusicHeader? Header { get; init; }
     public List<MusicChip> Chips { get; init; } = [];
     public List<MusicShelf> Shelves { get; init; } = [];
+
+    /// <summary>Token for the next part of a long page (the home feed loads in parts).</summary>
+    public string? Continuation { get; init; }
 }
 
 /// <summary>Filter chip above the up-next list (All / Familiar / Discover ...).</summary>

@@ -28,7 +28,15 @@ public static partial class YtMusicParser
         var shelves = new List<MusicShelf>();
         Walk(root, null, shelves, 0);
         shelves.RemoveAll(s => s.Items.Count == 0);
-        return new MusicPage { Header = ParseHeader(root), Chips = ParseChips(root), Shelves = shelves };
+        return new MusicPage { Header = ParseHeader(root), Chips = ParseChips(root), Shelves = shelves, Continuation = ParseContinuation(root) };
+    }
+
+    /// <summary>"Load more" token of a sectioned page (home feed, moods).</summary>
+    public static string? ParseContinuation(JsonElement root)
+    {
+        var section = FindFirst(root, "sectionListContinuation") ?? FindFirst(root, "sectionListRenderer");
+        return Str(FindFirst(Get(section, "continuations"), "continuation"))
+            ?? Str(Get(FindFirst(section, "continuationCommand"), "token"));
     }
 
     /// <summary>Filter chips at the top of a page: moods on the home feed, filters on search.</summary>
