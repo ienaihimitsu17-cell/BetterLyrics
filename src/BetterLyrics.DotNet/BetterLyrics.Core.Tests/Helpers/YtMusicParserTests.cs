@@ -289,4 +289,17 @@ public class YtMusicParserTests
         Assert.AreEqual("TOKEN2", page.Continuation);
         Assert.AreEqual("나를 위한 믹스", page.Shelves[0].Title);
     }
+
+    [TestMethod]
+    public void Play_counts_are_not_taken_for_the_artist()
+    {
+        var root = J("""
+            {"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+              {"musicShelfRenderer":{"contents":[%S1%]}}
+            ]}}}}]}}}
+            """, ("%S1%", SongRow("Revolution (Stripped)", "r1", """{"text":"287만회 재생"}""", "3:46")));
+        var song = YtMusicParser.ParsePage(root).Shelves[0].Items[0];
+        Assert.AreEqual("", song.Artist);
+        Assert.AreEqual("3:46", song.Duration);
+    }
 }

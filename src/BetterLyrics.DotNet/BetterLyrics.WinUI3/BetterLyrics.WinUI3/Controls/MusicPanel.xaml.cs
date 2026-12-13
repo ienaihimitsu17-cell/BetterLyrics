@@ -626,7 +626,7 @@ public sealed partial class MusicPanel : UserControl
         Body.Children.Add(card);
 
         var autoText = Text(string.Empty, 11, 700, T2);
-        var chipHost = new Grid();
+        var chipHost = new Grid { Visibility = Visibility.Collapsed };
         var queueHead = Head("다음 곡");
         Grid.SetColumn(autoText, 2);
         queueHead.Children.Add(autoText);
@@ -647,6 +647,7 @@ public sealed partial class MusicPanel : UserControl
         autoText.Text = _autoPlaying switch { true => "자동 재생 켜짐", false => "자동 재생 꺼짐", _ => string.Empty };
         if (_queueChips is { Count: > 0 } chips)
         {
+            chipHost.Visibility = Visibility.Visible;
             chipHost.Children.Add(Chips(chips.Select(c => c.Text).ToList(), Math.Max(0, chips.FindIndex(c => c.Selected)), i => _ = SelectChipAsync(i)));
         }
 
@@ -880,8 +881,14 @@ public sealed partial class MusicPanel : UserControl
         Body.Children.RemoveAt(Body.Children.Count - 1);
         if (page == null) { Unreachable(); return; }
 
-        var items = page.Shelves.SelectMany(s => s.Items).Where(i => i.CanPlay || i.CanOpen).Take(12).ToList();
-        desc.Text = page.Shelves.Count > 1 ? page.Shelves[1].Title : "유튜브 뮤직이 고른 음악";
+        // Like the mockup: the mood's recommended playlists, not "listen again" songs.
+        var playlistShelves = page.Shelves.Where(s => s.Items.Any(i => i.Kind is MusicItemKind.Playlist or MusicItemKind.Album)).ToList();
+        var listShelf = playlistShelves.FirstOrDefault() ?? page.Shelves.FirstOrDefault();
+        var items = (playlistShelves.Count > 0
+                ? playlistShelves.SelectMany(s => s.Items).Where(i => i.Kind is MusicItemKind.Playlist or MusicItemKind.Album)
+                : page.Shelves.SelectMany(s => s.Items))
+            .Where(i => i.CanPlay || i.CanOpen).Take(12).ToList();
+        desc.Text = playlistShelves.Count > 1 ? playlistShelves[1].Title : "유튜브 뮤직이 고른 재생목록";
         if (items.FirstOrDefault(i => i.CanPlay) is { } first)
         {
             buttons.Children.Add(PillButton("바로 재생", "play", true, () => _ = _pear.PlayItemAsync(first)));
@@ -889,7 +896,7 @@ public sealed partial class MusicPanel : UserControl
                 buttons.Children.Add(PillButton("셔플", "shuffle", false, () => _ = _pear.RunAsync(new MusicAction("셔플", null, first.PlaylistId, ShuffleParams))));
         }
 
-        var list = Column(8, Head(page.Shelves.FirstOrDefault()?.Title ?? $"{mood} 추천"));
+        var list = Column(8, Head(listShelf?.Title ?? $"{mood} 추천"));
         for (var i = 0; i < items.Count; i++) list.Children.Add(ListRow(items[i], i));
         Body.Children.Add(list);
     }
@@ -1652,7 +1659,8 @@ public sealed partial class MusicPanel : UserControl
             {
                 var shelf = page.Shelves.FirstOrDefault(s => s.Items.Count > 0 && s.Items.Count(i => i.Kind == kind) * 2 > s.Items.Count && !(s.Items.Count == 1 && s.Items[0] == best));
                 if (shelf == null) continue;
-                var group = Group(string.IsNullOrWhiteSpace(shelf.Title) ? kind.ToString() : shelf.Title);
+                var fallback = kind switch { MusicItemKind.Song => "노래", MusicItemKind.Album => "앨범", _ => "아티스트" };
+                var group = Group(string.IsNullOrWhiteSpace(shelf.Title) || shelf.Title.Contains("검색결과") ? fallback : shelf.Title);
                 foreach (var item in shelf.Items.Where(i => i != best && i.Kind == kind).Take(3)) group.Children.Add(PaletteRow(item));
                 if (group.Children.Count > 1) _searchBody.Children.Add(group);
             }
@@ -1860,8 +1868,8 @@ public sealed partial class MusicPanel : UserControl
     private void Frame_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
         if (!_dragPressed) return;
-        Frame.ReleasePointerCaptures();
         EndDrag(cancelled: false);
+        Frame.ReleasePointerCaptures();
     }
 
     private void EndDrag(bool cancelled)

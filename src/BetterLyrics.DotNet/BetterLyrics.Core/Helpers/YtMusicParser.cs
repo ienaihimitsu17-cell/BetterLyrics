@@ -20,6 +20,10 @@ public static partial class YtMusicParser
     [GeneratedRegex(@"^\d{1,2}:\d{2}(:\d{2})?$")]
     private static partial Regex DurationRegex();
 
+    /// <summary>"287만회 재생", "1.2M plays", "구독자 12만명", "좋아요 3천개" — counts, not names.</summary>
+    [GeneratedRegex(@"\d.*(회|재생|명|개|views|plays|subscribers|likes)|(재생|조회수|구독자|views|plays|subscribers)\s*\d", RegexOptions.IgnoreCase)]
+    private static partial Regex CountRegex();
+
     public static List<MusicShelf> ParseShelves(JsonElement root) => ParsePage(root).Shelves;
 
     /// <summary>Header, filter chips and shelves of a browse or search response.</summary>
@@ -289,7 +293,7 @@ public static partial class YtMusicParser
 
         var (artist, artistId) = cells.Count > 1 ? ArtistRuns(cells[1]) : (string.Empty, null);
         if (string.IsNullOrWhiteSpace(artist))
-            artist = segments.FirstOrDefault(s => !TypeWords.Contains(s) && !DurationRegex().IsMatch(s)) ?? string.Empty;
+            artist = segments.FirstOrDefault(s => !TypeWords.Contains(s) && !DurationRegex().IsMatch(s) && !CountRegex().IsMatch(s)) ?? string.Empty;
 
         var subtitle = string.Join(" · ", segments.Where(s => !TypeWords.Contains(s)));
         var item = Build(texts[0], subtitle, Thumbnail(Get(r, "thumbnail")), videoId, playlistId, browseId, null);
