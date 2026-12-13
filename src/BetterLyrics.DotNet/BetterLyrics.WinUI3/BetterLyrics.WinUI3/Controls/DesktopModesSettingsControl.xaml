@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8" ?>
+
+<UserControl
+    x:Class="BetterLyrics.WinUI3.Controls.DesktopModesSettingsControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <ScrollViewer>
+        <StackPanel Padding="36,0,36,36" Spacing="8">
+            <TextBlock
+                Margin="1,52,0,6"
+                Style="{StaticResource SettingsSectionHeaderTextBlockStyle}"
+                Text="모드" />
+            <TextBlock
+                Margin="1,0,0,12"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="모드는 함께 띄울 가사 창 묶음이에요. 원하는 가사 창을 띄우고 배치한 뒤 '지금 배치로 저장'을 누르세요. 모드를 적용하면 그 모드의 창만 열리고 나머지는 닫혀요."
+                TextWrapping="Wrap" />
+            <StackPanel x:Name="ModesPanel" Spacing="8" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

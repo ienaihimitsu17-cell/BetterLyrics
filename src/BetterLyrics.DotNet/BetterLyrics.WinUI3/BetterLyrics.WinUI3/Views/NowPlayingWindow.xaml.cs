@@ -654,6 +654,7 @@ public sealed partial class NowPlayingWindow : BaseWindow,
         MusicGalleryButton.Click -= MusicGalleryButton_Click;
         SettingsWindowButton.Click -= SettingsWindowButton_Click;
         LyricsWindowSwitchButton.Click -= LyricsWindowSwitchButton_Click;
+        DesktopModeButton.Click -= DesktopModeButton_Click;
 
         LockButton.Click -= LockButton_Click;
         AOTButton.Click -= AOTButton_Click;
@@ -797,6 +798,50 @@ public sealed partial class NowPlayingWindow : BaseWindow,
     private void LyricsWindowSwitchButton_Click(object sender, RoutedEventArgs e)
     {
         _windowManagerProvider.OpenOrShowWindow<LyricsWindowSwitchWindow>();
+    }
+
+    // Quick desktop-mode picker on the lyrics window's top bar.
+    private void DesktopModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        var desktopModeService = Ioc.Default.GetRequiredService<BetterLyrics.Core.Interfaces.Services.IDesktopModeService>();
+        var activeCode = desktopModeService.ActiveMode?.Code;
+        var flyout = new Microsoft.UI.Xaml.Controls.MenuFlyout();
+
+        foreach (var mode in desktopModeService.Modes)
+        {
+            var code = mode.Code;
+            var item = new Microsoft.UI.Xaml.Controls.ToggleMenuFlyoutItem
+            {
+                Text = desktopModeService.GetMenuText(code),
+                IsChecked = code == activeCode,
+            };
+            item.Click += (_, _) => desktopModeService.ApplyMode(code);
+            flyout.Items.Add(item);
+        }
+
+        flyout.Items.Add(new Microsoft.UI.Xaml.Controls.MenuFlyoutSeparator());
+
+        var save = new Microsoft.UI.Xaml.Controls.MenuFlyoutSubItem { Text = "지금 열린 가사 창을 모드로 저장" };
+        foreach (var mode in desktopModeService.Modes)
+        {
+            if (BetterLyrics.WinUI3.Services.DesktopModeService.IsHideMode(mode)) continue;
+            var code = mode.Code;
+            var item = new Microsoft.UI.Xaml.Controls.MenuFlyoutItem { Text = $"{mode.Code}   {mode.Name}" };
+            item.Click += (_, _) => desktopModeService.SaveOpenWindowsAsMode(code);
+            save.Items.Add(item);
+        }
+        flyout.Items.Add(save);
+
+        var openSettings = new Microsoft.UI.Xaml.Controls.MenuFlyoutItem { Text = "모드 설정 열기" };
+        openSettings.Click += (_, _) =>
+        {
+            _windowManagerProvider.OpenOrShowWindow<SettingsWindow>();
+            Ioc.Default.GetRequiredService<BetterLyrics.Core.ViewModels.SettingsPageViewModel>()
+                .NavigateToSection(BetterLyrics.Core.Enums.SettingsSection.DesktopModes);
+        };
+        flyout.Items.Add(openSettings);
+
+        flyout.ShowAt((FrameworkElement)sender);
     }
 
     private void SettingsWindowButton_Click(object sender, RoutedEventArgs e)

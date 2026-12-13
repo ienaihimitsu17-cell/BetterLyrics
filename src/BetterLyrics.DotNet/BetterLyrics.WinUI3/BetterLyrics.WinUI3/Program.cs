@@ -324,6 +324,7 @@ public class Program
             .AddSingleton<ISettingsService, SettingsService>()
             .AddSingleton<ISmtcService, SmtcService>()
             .AddSingleton<IDesktopModeService, DesktopModeService>()
+            .AddSingleton<IPearApiService, PearApiService>()
             .AddSingleton<IGsmtcService, GsmtcService>()
             .AddSingleton<IBuiltInGsmtcService, BuiltInGsmtcService>()
             .AddSingleton<IAlbumArtSearchService, AlbumArtSearchService>()

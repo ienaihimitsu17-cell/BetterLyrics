@@ -79,6 +79,34 @@ public class DesktopModeService : IDesktopModeService
         return mode.WindowIds.Count == 0 ? label + " · 비어 있음 (먼저 저장)" : $"{label} · 창 {mode.WindowIds.Count}개";
     }
 
+    public IReadOnlyList<string> GetWindowNames(string code)
+    {
+        var mode = FindMode(code);
+        if (mode == null) return [];
+        return AppSettings.WindowBoundsRecords
+            .Where(r => mode.WindowIds.Contains(r.Id))
+            .Select(r => string.IsNullOrWhiteSpace(r.Name) ? "이름 없는 창" : r.Name)
+            .ToList();
+    }
+
+    public void ClearMode(string code)
+    {
+        var mode = FindMode(code);
+        if (mode == null) return;
+        mode.WindowIds = [];
+        _settingsService.TryWriteImmediately();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RenameMode(string code, string name)
+    {
+        var mode = FindMode(code);
+        if (mode == null || string.IsNullOrWhiteSpace(name) || mode.Name == name.Trim()) return;
+        mode.Name = name.Trim();
+        _settingsService.TryWriteImmediately();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private DesktopMode? FindMode(string code) =>
         AppSettings.DesktopModes.FirstOrDefault(m => string.Equals(m.Code, code, StringComparison.OrdinalIgnoreCase));
 

@@ -81,6 +81,19 @@
                         </ToolTipService.ToolTip>
                     </Button>
 
+                    <Button
+                        x:Name="DesktopModeButton"
+                        Click="DesktopModeButton_Click"
+                        Style="{ThemeResource TitleBarButtonStyle}">
+                        <FontIcon
+                            FontFamily="{StaticResource SegoeFluentIcons}"
+                            FontSize="12"
+                            Glyph="&#xE7C4;" />
+                        <ToolTipService.ToolTip>
+                            <ToolTip Content="모드" />
+                        </ToolTipService.ToolTip>
+                    </Button>
+
                 </StackPanel>
             </Grid>
 

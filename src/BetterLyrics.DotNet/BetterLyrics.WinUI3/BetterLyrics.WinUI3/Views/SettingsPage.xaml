@@ -115,6 +115,9 @@
                     <controls:Case Value="{x:Bind enums:SettingsSection.Plugins}">
                         <uc:PluginManagerControl />
                     </controls:Case>
+                    <controls:Case Value="{x:Bind enums:SettingsSection.DesktopModes}">
+                        <uc:DesktopModesSettingsControl />
+                    </controls:Case>
                     <controls:Case Value="{x:Bind enums:SettingsSection.About}">
                         <uc:AboutControl />
                     </controls:Case>

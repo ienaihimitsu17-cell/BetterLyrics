@@ -26,6 +26,7 @@ public partial class NowPlayingBarViewModel : ObservableRecipient, ITransientVie
     private readonly IAudioMixerService _audioMixerService;
     private readonly ISmtcService _smtcService;
     private readonly IAppUIThreadProvider _appUIThreadProvider;
+    private readonly IPearApiService _pearApiService;
 
     [ObservableProperty] public partial double SimulatedPositionSeconds { get; set; } = 0.0;
 
@@ -86,8 +87,9 @@ public partial class NowPlayingBarViewModel : ObservableRecipient, ITransientVie
 
     public NowPlayingBarViewModel(IGsmtcService mediaSessionsService, ISettingsService settingsService,
     INavigationService navigationService, IAudioMixerService audioMixerService,
-    ISmtcService smtcService, IAppUIThreadProvider appUIThreadProvider)
+    ISmtcService smtcService, IAppUIThreadProvider appUIThreadProvider, IPearApiService pearApiService)
     {
+        _pearApiService = pearApiService;
         _gsmtcService = mediaSessionsService;
         _settingsService = settingsService;
         _audioMixerService = audioMixerService;
@@ -127,6 +129,24 @@ public partial class NowPlayingBarViewModel : ObservableRecipient, ITransientVie
 
         Volume = appVolume;
         SystemVolume = _audioMixerService.GetSystemVolume();
+
+        // Pear (YouTube Music app): show the player's own volume rather than its mixer level.
+        if (!isBetterLyrics && _pearApiService.IsPearProvider(provider))
+            _ = RefreshPearVolumeAsync();
+    }
+
+    private async Task RefreshPearVolumeAsync()
+    {
+        var pearVolume = await _pearApiService.GetVolumeAsync();
+        if (pearVolume is int value)
+            _appUIThreadProvider.Execute(() => Volume = value);
+    }
+
+    private async Task ApplyPearVolumeAsync(string? provider, int volume)
+    {
+        if (await _pearApiService.SetVolumeAsync(volume)) return;
+        // API server off or not allowed: fall back to the Windows mixer level.
+        _audioMixerService.SetApplicationVolume(provider, volume);
     }
 
     public void ApplyVolume()
@@ -140,6 +160,10 @@ public partial class NowPlayingBarViewModel : ObservableRecipient, ITransientVie
             _audioMixerService.SetApplicationVolume(Environment.ProcessId, Volume);
             _settingsService.AppSettings.MusicGallerySettings.Volume = Volume;
             _smtcService.IsVolumeRestored = true;
+        }
+        else if (_pearApiService.IsPearProvider(provider))
+        {
+            _ = ApplyPearVolumeAsync(provider, Volume);
         }
         else
         {

@@ -22,4 +22,11 @@ public interface IDesktopModeService
 
     /// <summary>Menu label for a mode, e.g. "B   작업형 · 창 2개" or "A   감상형 · 비어 있음".</summary>
     string GetMenuText(string code);
+
+    /// <summary>Names of the lyrics windows saved in a mode (missing records are skipped).</summary>
+    IReadOnlyList<string> GetWindowNames(string code);
+
+    void ClearMode(string code);
+
+    void RenameMode(string code, string name);
 }

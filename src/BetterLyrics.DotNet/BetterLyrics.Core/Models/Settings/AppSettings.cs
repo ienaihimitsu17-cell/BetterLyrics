@@ -57,6 +57,14 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty]
     public partial Guid ActiveDesktopModeId { get; set; }
 
+    /// <summary>Port of Pear Desktop's API Server plugin (its default is 26538).</summary>
+    [ObservableProperty]
+    public partial int PearApiPort { get; set; } = 26538;
+
+    /// <summary>Access token Pear handed out after the user allowed BetterLyrics once.</summary>
+    [ObservableProperty]
+    public partial string PearApiToken { get; set; } = string.Empty;
+
     [ObservableProperty]
     public partial FullyObservableCollection<SongsTabInfo> StarredPlaylists { get; set; } = [];
 
