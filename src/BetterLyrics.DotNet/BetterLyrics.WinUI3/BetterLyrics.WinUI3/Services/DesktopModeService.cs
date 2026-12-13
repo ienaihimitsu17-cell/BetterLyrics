@@ -55,19 +55,17 @@ public class DesktopModeService : IDesktopModeService
         }
     }
 
+    // Runs from the constructor, which can happen before the UI dispatcher exists, so it must not
+    // save settings itself; the modes are written with the next settings save.
     private void EnsureDefaultModes()
     {
-        var changed = false;
         foreach (var (code, name, description) in DefaultModes)
         {
             if (AppSettings.DesktopModes.Any(m => string.Equals(m.Code, code, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
             AppSettings.DesktopModes.Add(new DesktopMode { Code = code, Name = name, Description = description });
-            changed = true;
         }
-
-        if (changed) _settingsService.TryWriteImmediately();
     }
 
     private DesktopMode? FindMode(string code) =>
