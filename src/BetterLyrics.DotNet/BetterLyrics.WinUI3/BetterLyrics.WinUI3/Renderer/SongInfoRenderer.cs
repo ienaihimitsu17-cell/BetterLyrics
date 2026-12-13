@@ -51,7 +51,8 @@ public sealed partial class SongInfoRenderer : IDisposable
 
     private readonly Input _input = new();
 
-    private readonly RenderLine _titleLine = new();
+    // A long title first shrinks a little, then wraps onto two lines instead of being cut off.
+    private readonly RenderLine _titleLine = new() { CanWrap = true };
     private readonly RenderLine _artistLine = new();
     private readonly RenderLine _albumLine = new();
 
@@ -234,16 +235,17 @@ public sealed partial class SongInfoRenderer : IDisposable
             Math.Abs(line.BuiltFontSize - fontSize) > 0.01 ||
             line.BuiltCjk != style.LyricsCJKFontFamily ||
             line.BuiltLatin != style.LyricsWesternFontFamily ||
-            line.BuiltWeight != style.LyricsFontWeight)
+            line.BuiltWeight != style.LyricsFontWeight ||
+            (line.CanWrap && (Math.Abs(line.BuiltWidth - bounds.Width) > 0.5 || line.BuiltAlignment != alignment)))
         {
-            RebuildLayout(sender, line, text, fontSize, style);
+            RebuildLayout(sender, line, text, fontSize, style, bounds.Width, alignment);
         }
 
         line.Bounds = bounds;
         line.Alignment = alignment;
         line.Alpha = (float)_alpha;
 
-        if (!playing || line.Layout == null || bounds.Width <= 0 || line.TextWidth <= bounds.Width + 0.5)
+        if (line.Wrapped || !playing || line.Layout == null || bounds.Width <= 0 || line.TextWidth <= bounds.Width + 0.5)
         {
             line.Offset = 0;
             return;
@@ -255,8 +257,11 @@ public sealed partial class SongInfoRenderer : IDisposable
     }
 
     private static void RebuildLayout(ICanvasAnimatedControl control, RenderLine line, string text,
-        double fontSize, LyricsStyleSettings style)
+        double fontSize, LyricsStyleSettings style, double width = 0, SongInfoAlignment alignment = SongInfoAlignment.Left)
     {
+        line.BuiltWidth = width;
+        line.BuiltAlignment = alignment;
+        line.Wrapped = false;
         // 仅字体参数变化（如窗口缩放时的实时字号）时保留滚动位置，避免长标题被拉回开头
         var textChanged = line.BuiltText != text;
 
@@ -289,6 +294,66 @@ public sealed partial class SongInfoRenderer : IDisposable
         };
         line.Layout.SetFontFamily(text, style.LyricsCJKFontFamily, style.LyricsWesternFontFamily);
         line.TextWidth = (float)line.Layout.LayoutBounds.Width;
+
+        if (!line.CanWrap || width <= 0 || line.TextWidth <= width + 0.5) return;
+
+        // 1) Slightly smaller on one line.
+        var shrunk = BuildSingle(control, text, fontSize * 0.85, style);
+        if (shrunk.LayoutBounds.Width <= width + 0.5)
+        {
+            line.Layout.Dispose();
+            line.Layout = shrunk;
+            line.TextWidth = (float)shrunk.LayoutBounds.Width;
+            return;
+        }
+        shrunk.Dispose();
+
+        // 2) Two lines (ellipsis only if even that is not enough).
+        var size = fontSize * 0.62;
+        using var wrapFormat = new CanvasTextFormat
+        {
+            FontSize = (float)size,
+            FontWeight = style.LyricsFontWeight.ToFontWeight(),
+            WordWrapping = CanvasWordWrapping.Wrap,
+            TrimmingGranularity = CanvasTextTrimmingGranularity.Character,
+            TrimmingSign = CanvasTrimmingSign.Ellipsis,
+            VerticalAlignment = CanvasVerticalAlignment.Top,
+            HorizontalAlignment = alignment switch
+            {
+                SongInfoAlignment.Center => CanvasHorizontalAlignment.Center,
+                SongInfoAlignment.Right => CanvasHorizontalAlignment.Right,
+                _ => CanvasHorizontalAlignment.Left,
+            },
+        };
+        var wrapped = new CanvasTextLayout(control, text, wrapFormat, (float)width, (float)(size * 1.3 * 2 + 1))
+        {
+            Options = CanvasDrawTextOptions.NoPixelSnap
+        };
+        wrapped.SetFontFamily(text, style.LyricsCJKFontFamily, style.LyricsWesternFontFamily);
+        line.Layout.Dispose();
+        line.Layout = wrapped;
+        line.Wrapped = true;
+        line.TextWidth = (float)width;
+        line.WrappedHeight = (float)Math.Min(wrapped.LayoutBounds.Height, size * 1.3 * 2);
+    }
+
+    private static CanvasTextLayout BuildSingle(ICanvasAnimatedControl control, string text, double fontSize, LyricsStyleSettings style)
+    {
+        using var format = new CanvasTextFormat
+        {
+            FontSize = (float)fontSize,
+            FontWeight = style.LyricsFontWeight.ToFontWeight(),
+            WordWrapping = CanvasWordWrapping.NoWrap,
+            TrimmingGranularity = CanvasTextTrimmingGranularity.None,
+            VerticalAlignment = CanvasVerticalAlignment.Top,
+            HorizontalAlignment = CanvasHorizontalAlignment.Left
+        };
+        var layout = new CanvasTextLayout(control, text, format, MaxLayoutExtent, MaxLayoutExtent)
+        {
+            Options = CanvasDrawTextOptions.NoPixelSnap
+        };
+        layout.SetFontFamily(text, style.LyricsCJKFontFamily, style.LyricsWesternFontFamily);
+        return layout;
     }
 
     private static void DrawLine(CanvasDrawingSession ds, RenderLine line, Color color, float opacityScale,
@@ -306,8 +371,9 @@ public sealed partial class SongInfoRenderer : IDisposable
         var textColor = color.WithAlpha(alpha);
         var shadowAlpha = (byte)Math.Clamp((int)Math.Round(ShadowAlpha * line.Alpha * opacityScale), 0, 255);
 
-        var y = (float)bounds.Y;
-        var overflows = line.TextWidth > bounds.Width + 0.5;
+        // A two-line title is centred on its row.
+        var y = line.Wrapped ? (float)(bounds.Y + (bounds.Height - line.WrappedHeight) / 2) : (float)bounds.Y;
+        var overflows = !line.Wrapped && line.TextWidth > bounds.Width + 0.5;
 
         // 文本未溢出时按布局中的水平对齐绘制；溢出滚动时从视口左边缘开始
         var alignOffset = overflows
@@ -405,6 +471,11 @@ public sealed partial class SongInfoRenderer : IDisposable
         public string? BuiltCjk;
         public string? BuiltLatin;
         public LyricsFontWeight BuiltWeight;
+        public bool CanWrap;
+        public bool Wrapped;
+        public float WrappedHeight;
+        public double BuiltWidth = -1;
+        public SongInfoAlignment BuiltAlignment;
         public readonly EdgeFadeMaskRenderer Mask = new();
 
         public void Dispose()
@@ -417,6 +488,8 @@ public sealed partial class SongInfoRenderer : IDisposable
             BuiltFontSize = -1;
             BuiltCjk = null;
             BuiltLatin = null;
+            BuiltWidth = -1;
+            Wrapped = false;
             TextWidth = 0;
             Offset = 0;
         }

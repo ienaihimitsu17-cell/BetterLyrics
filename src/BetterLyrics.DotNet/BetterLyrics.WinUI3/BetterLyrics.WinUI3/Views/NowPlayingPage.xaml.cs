@@ -405,6 +405,7 @@ public sealed partial class NowPlayingPage : BasePage,
             var titleFontSize = GetSongInfoFontSize(SongTitleContainer);
             var artistFontSize = GetSongInfoFontSize(SongArtistContainer);
             var albumFontSize = GetSongInfoFontSize(SongAlbumContainer);
+            (artistFontSize, albumFontSize) = SongInfoHierarchy(titleFontSize, artistFontSize, albumFontSize);
 
             RenderTextBlock(TitleTextBlock, mappedTitle, titleFontSize);
             RenderTextBlock(ArtistsTextBlock, mappedArtist, artistFontSize);
@@ -453,6 +454,7 @@ public sealed partial class NowPlayingPage : BasePage,
         var titleFontSize = GetSongInfoFontSize(SongTitleContainer);
         var artistFontSize = GetSongInfoFontSize(SongArtistContainer);
         var albumFontSize = GetSongInfoFontSize(SongAlbumContainer);
+        (artistFontSize, albumFontSize) = SongInfoHierarchy(titleFontSize, artistFontSize, albumFontSize);
 
         SetPlaceholderFontSize(TitleTextBlock, titleFontSize);
         SetPlaceholderFontSize(ArtistsTextBlock, artistFontSize);
@@ -473,6 +475,16 @@ public sealed partial class NowPlayingPage : BasePage,
 
     // 字号按组件占据的网格单元高度计算。垂直对齐不是 Stretch 时，容器高度由占位文本撑开，
     // 若再用容器 ActualHeight 推导字号，每次重新布局都会按自身字号再缩放一次，窗口反复缩放后文本越来越小。
+    /// <summary>
+    /// Title leads; artist at most 60% of it and album at most 45%, so the three lines read as one
+    /// heading with two quieter details instead of three equal headlines.
+    /// </summary>
+    private static (double Artist, double Album) SongInfoHierarchy(double title, double artist, double album)
+    {
+        if (!(title > 0)) return (artist, album);
+        return (Math.Min(artist, title * 0.6), Math.Min(album, title * 0.45));
+    }
+
     private double GetSongInfoFontSize(Grid? container)
     {
         if (container == null) return 0;

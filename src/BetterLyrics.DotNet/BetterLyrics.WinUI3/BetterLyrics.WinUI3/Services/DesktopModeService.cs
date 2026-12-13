@@ -1,4 +1,8 @@
+using BetterLyrics.Core.Enums;
+using BetterLyrics.Core.Extensions;
 using BetterLyrics.Core.Interfaces.Providers;
+using BetterLyrics.Core.Models.Domain;
+using CommunityToolkit.Mvvm.DependencyInjection;
 using BetterLyrics.Core.Interfaces.Services;
 using BetterLyrics.Core.Models.Settings;
 using BetterLyrics.WinUI3.Views;
@@ -76,7 +80,7 @@ public class DesktopModeService : IDesktopModeService
         if (mode == null) return code;
         var label = $"{mode.Code}   {mode.Name}";
         if (IsHideMode(mode)) return label + " (가사 창 모두 닫기)";
-        return mode.WindowIds.Count == 0 ? label + " · 비어 있음 (먼저 저장)" : $"{label} · 창 {mode.WindowIds.Count}개";
+        return mode.WindowIds.Count == 0 ? label + " · 기본 배치" : $"{label} · 창 {mode.WindowIds.Count}개";
     }
 
     public IReadOnlyList<string> GetWindowNames(string code)
@@ -118,12 +122,15 @@ public class DesktopModeService : IDesktopModeService
         var mode = FindMode(code);
         if (mode == null) return;
 
-        // A mode nobody has saved yet would just close every lyrics window; leave things as they are.
+        // A mode nobody has saved yet gets the layout from the approved mode mockups.
         if (mode.WindowIds.Count == 0 && !IsHideMode(mode))
         {
-            _logger.LogInformation("Desktop mode {Code} has no saved windows; nothing to apply", code);
-            StateChanged?.Invoke(this, EventArgs.Empty);
-            return;
+            mode.WindowIds = CreateDefaultLayout(mode.Code);
+            if (mode.WindowIds.Count == 0)
+            {
+                StateChanged?.Invoke(this, EventArgs.Empty);
+                return;
+            }
         }
 
         var wanted = AppSettings.WindowBoundsRecords
@@ -190,5 +197,84 @@ public class DesktopModeService : IDesktopModeService
             return true;
 
         return _monitorProvider.IsMonitorConnected(status.MonitorDevicePath, status.MonitorEdid, status.MonitorDeviceName);
+    }
+
+    // ---- Default layouts (mockups "모드 A~C") -------------------------------------------------
+
+    /// <summary>
+    /// A 감상형: lyrics as the wallpaper of the left monitor.
+    /// B 작업형: a small locked widget in the left monitor's bottom-right corner + taskbar lyrics on the right monitor.
+    /// C 게임형: a small player (standard mode, bar always shown) on the right side of the other monitor.
+    /// </summary>
+    private List<Guid> CreateDefaultLayout(string code)
+    {
+        var monitors = _monitorProvider.GetMonitors()
+            .Where(m => m.IsActive && !string.IsNullOrEmpty(m.GdiDeviceName))
+            .Select(m => (Info: m, Bounds: _monitorProvider.GetMonitorRectFromDeviceName(m.GdiDeviceName)))
+            .Where(m => !m.Bounds.IsEmpty)
+            .OrderBy(m => m.Bounds.X)
+            .ToList();
+        if (monitors.Count == 0) return [];
+        var left = monitors[0];
+        var right = monitors.Count > 1 ? monitors[^1] : monitors[0];
+
+        var created = new List<LyricsWindowStatus>();
+        switch (code.ToUpperInvariant())
+        {
+            case "A":
+            {
+                var wallpaper = New(LyricsWindowMode.Wallpaper, "A · 배경화면 가사", left.Info, left.Bounds);
+                wallpaper.WindowBounds = left.Bounds.ToCenterPart(3);
+                created.Add(wallpaper);
+                break;
+            }
+            case "B":
+            {
+                var widget = New(LyricsWindowMode.Narrow, "B · 작은 위젯", left.Info, left.Bounds);
+                var w = Math.Round(left.Bounds.Width / 4);
+                var h = Math.Round(left.Bounds.Height / 4);
+                widget.WindowBounds = new AppRect(left.Bounds.Right - w - 24, left.Bounds.Bottom - h - 72, w, h);
+                widget.IsLocked = true;
+                widget.IsAlwaysOnTop = true;
+                widget.IsShownInSwitchers = false;
+                created.Add(widget);
+
+                var taskbar = New(LyricsWindowMode.Taskbar, "B · 작업표시줄 가사", right.Info, right.Bounds);
+                taskbar.WindowBounds = taskbar.GetTaskbarDemoBounds();
+                created.Add(taskbar);
+                break;
+            }
+            case "C":
+            {
+                var player = New(LyricsWindowMode.Standard, "C · 플레이어", right.Info, right.Bounds);
+                var w = Math.Round(right.Bounds.Width / 4);
+                var h = Math.Round(right.Bounds.Height / 2.6);
+                player.WindowBounds = new AppRect(right.Bounds.Right - w - 32, right.Bounds.Y + (right.Bounds.Height - h) / 2, w, h);
+                player.IsNowPlayingBarResident = true;
+                created.Add(player);
+                break;
+            }
+        }
+
+        foreach (var status in created) AppSettings.WindowBoundsRecords.Add(status);
+        _logger.LogInformation("Desktop mode {Code}: created {Count} default window(s)", code, created.Count);
+        return created.Select(c => c.Id).ToList();
+    }
+
+    private LyricsWindowStatus New(LyricsWindowMode kind, string name, MonitorInfo monitor, AppRect bounds)
+    {
+        var status = new LyricsWindowStatus(kind)
+        {
+            Name = name,
+            MonitorDeviceName = monitor.GdiDeviceName,
+            MonitorDevicePath = monitor.DevicePath,
+            MonitorEdid = monitor.EdidId,
+            MonitorBounds = bounds,
+        };
+        var profile = AppSettings.LayoutProfiles.FirstOrDefault(x => x.Mode == status.GetDefaultLayoutProfileMode())
+            ?? AppSettings.LayoutProfiles.FirstOrDefault();
+        if (profile != null) status.LayoutProfileId = profile.Id;
+        Ioc.Default.GetService<IMonitorBindingService>()?.Normalize(status);
+        return status;
     }
 }

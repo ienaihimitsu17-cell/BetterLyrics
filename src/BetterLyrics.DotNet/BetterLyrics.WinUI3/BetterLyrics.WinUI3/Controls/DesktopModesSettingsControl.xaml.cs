@@ -73,7 +73,7 @@ public sealed partial class DesktopModesSettingsControl : UserControl
             Text = isHide
                 ? "가사 창을 모두 닫아요. 화면 공유할 때 쓰세요."
                 : windowNames.Count == 0
-                    ? "비어 있음 — 가사 창을 띄우고 '지금 배치로 저장'을 누르세요."
+                    ? "기본 배치 — 적용하면 이 모드의 기본 창이 열려요. 바꾼 뒤 '지금 배치로 저장'하면 내 배치가 돼요."
                     : $"창 {windowNames.Count}개: {string.Join(", ", windowNames)}",
             TextWrapping = TextWrapping.Wrap,
             Foreground = Resource<Brush>("TextFillColorSecondaryBrush"),
@@ -90,7 +90,7 @@ public sealed partial class DesktopModesSettingsControl : UserControl
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
 
-        var apply = new Button { Content = "적용", IsEnabled = isHide || windowNames.Count > 0 };
+        var apply = new Button { Content = "적용" };
         if (!isActive && Resource<Style>("AccentButtonStyle") is { } accent) apply.Style = accent;
         apply.Click += (_, _) => _desktopModeService.ApplyMode(code);
         buttons.Children.Add(apply);

@@ -325,7 +325,7 @@ public sealed partial class MusicPanel : UserControl
             Height = 36,
             CornerRadius = new CornerRadius(18),
             Background = B(0xFFFFFFFF),
-            TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(420) },
+            HorizontalAlignment = HorizontalAlignment.Left,
         };
         _navGrid.Children.Add(_navIndicator);
         (string Label, string Icon, Tab Tab)[] items = [("지금", "music", Tab.Now), ("둘러보기", "home", Tab.Browse), ("내 음악", "lib", Tab.Library)];
@@ -364,15 +364,9 @@ public sealed partial class MusicPanel : UserControl
         var cell = (_navGrid.ActualWidth - 8) / 3;
         _navIndicator.Width = cell;
         _navIndicator.HorizontalAlignment = HorizontalAlignment.Left;
-        var target = new Vector3((float)((cell + 4) * index), 0, 0);
-        if (animate) _navIndicator.Translation = target;
-        else
-        {
-            var transition = _navIndicator.TranslationTransition;
-            _navIndicator.TranslationTransition = null;
-            _navIndicator.Translation = target;
-            _navIndicator.TranslationTransition = transition;
-        }
+        var x = (cell + 4) * index;
+        if (animate) MoveTo(_navIndicator, x, 0, 420);
+        else Transform(_navIndicator).TranslateX = x;
         for (var i = 0; i < _navBrushes.Length; i++)
         {
             var to = i == index ? Dark : T2;
@@ -1840,10 +1834,11 @@ public sealed partial class MusicPanel : UserControl
                 MoveWindowRequested?.Invoke(this, EventArgs.Empty);
                 return;
             }
-            Frame.TranslationTransition = null;
         }
 
-        Frame.Translation = new Vector3((float)dx, (float)dy, 0);
+        var drag = Transform(Frame);
+        drag.TranslateX = dx;
+        drag.TranslateY = dy;
 
         // Out of the window: tear off.
         if (HostRect() is { } rect && (now.X < rect.left - 2 || now.X > rect.right + 2 || now.Y < rect.top - 2 || now.Y > rect.bottom + 2))
@@ -1856,7 +1851,8 @@ public sealed partial class MusicPanel : UserControl
             _dragPressed = false;
             _dragActive = false;
             Frame.ReleasePointerCaptures();
-            Frame.Translation = Vector3.Zero;
+            drag.TranslateX = 0;
+            drag.TranslateY = 0;
             TearOffRequested?.Invoke(this, info);
         }
     }
@@ -1876,8 +1872,9 @@ public sealed partial class MusicPanel : UserControl
         _dragActive = false;
         if (!wasActive) return;
 
-        var dx = Frame.Translation.X;
-        var dy = Frame.Translation.Y;
+        var t = Transform(Frame);
+        var dx = t.TranslateX;
+        var dy = t.TranslateY;
 
         // Keep the horizontal move: shift the panel within its window (drawer layout), then let the rest ease back.
         if (!cancelled && HorizontalAlignment == HorizontalAlignment.Left && Parent is FrameworkElement parent)
@@ -1885,13 +1882,9 @@ public sealed partial class MusicPanel : UserControl
             var left = Math.Clamp(Margin.Left + dx, 8, Math.Max(8, parent.ActualWidth - ActualWidth - 8));
             var applied = left - Margin.Left;
             Margin = new Thickness(left, Margin.Top, Margin.Right, Margin.Bottom);
-            Frame.Translation = new Vector3((float)(dx - applied), dy, 0);
+            t.TranslateX = dx - applied;
         }
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            Frame.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(420) };
-            Frame.Translation = Vector3.Zero;
-        });
+        MoveTo(Frame, 0, 0, 420);
     }
 
     private IntPtr HostHandle()

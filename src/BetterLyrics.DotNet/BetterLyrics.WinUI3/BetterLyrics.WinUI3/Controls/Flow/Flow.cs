@@ -314,19 +314,19 @@ internal static class Flow
     /// <summary>Makes any element act as a button: tap, and an eased hover dim and press shrink.</summary>
     public static T Click<T>(T element, Action onClick, string? tooltip = null) where T : FrameworkElement
     {
+        // Motion uses RenderTransform storyboards, never the Scale/Translation properties: those clash with
+        // the composition shadows (ElementCompositionPreview) some elements carry.
         Clickables.AddOrUpdate(element, true);
         element.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) };
-        element.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(180) };
-        element.SizeChanged += (_, e) => element.CenterPoint = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
-        float pressed() => element.ActualWidth > 200 ? 0.985f : 0.94f;
+        double pressed() => element.ActualWidth > 200 ? 0.985 : 0.94;
 
         element.Tapped += (_, e) => { e.Handled = true; onClick(); };
         element.PointerEntered += (_, _) => element.Opacity = 0.86;
-        element.PointerExited += (_, _) => { element.Opacity = 1; element.Scale = Vector3.One; };
-        element.PointerPressed += (_, _) => { var k = pressed(); element.Scale = new Vector3(k, k, 1); };
-        element.PointerReleased += (_, _) => element.Scale = Vector3.One;
-        element.PointerCanceled += (_, _) => { element.Opacity = 1; element.Scale = Vector3.One; };
-        element.PointerCaptureLost += (_, _) => { element.Opacity = 1; element.Scale = Vector3.One; };
+        element.PointerExited += (_, _) => { element.Opacity = 1; ScaleTo(element, 1); };
+        element.PointerPressed += (_, _) => ScaleTo(element, pressed());
+        element.PointerReleased += (_, _) => ScaleTo(element, 1);
+        element.PointerCanceled += (_, _) => { element.Opacity = 1; ScaleTo(element, 1); };
+        element.PointerCaptureLost += (_, _) => { element.Opacity = 1; ScaleTo(element, 1); };
         if (element is Panel { Background: null } panel) panel.Background = B(0x00000000);
         if (element is Border { Background: null } border) border.Background = B(0x00000000);
         if (tooltip != null) ToolTipService.SetToolTip(element, tooltip);
@@ -345,6 +345,43 @@ internal static class Flow
         return t;
     }
 
+    /// <summary>Eases an element's scale (press feedback).</summary>
+    public static void ScaleTo(UIElement element, double scale, int ms = 180)
+    {
+        var t = TransformOf(element);
+        if (Math.Abs(t.ScaleX - scale) < 0.001) return;
+        var sb = new Storyboard();
+        foreach (var path in new[] { "ScaleX", "ScaleY" })
+        {
+            var a = new DoubleAnimation { To = scale, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = Ease, FillBehavior = FillBehavior.Stop };
+            Storyboard.SetTarget(a, t);
+            Storyboard.SetTargetProperty(a, path);
+            sb.Children.Add(a);
+        }
+        sb.Completed += (_, _) => { t.ScaleX = scale; t.ScaleY = scale; };
+        sb.Begin();
+    }
+
+    /// <summary>Eases an element's horizontal/vertical offset to a target (sliding selection, snap back).</summary>
+    public static void MoveTo(UIElement element, double x, double y, int ms = 420)
+    {
+        var t = TransformOf(element);
+        var sb = new Storyboard();
+        void Add(string path, double to)
+        {
+            var a = new DoubleAnimation { To = to, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = Ease, FillBehavior = FillBehavior.Stop };
+            Storyboard.SetTarget(a, t);
+            Storyboard.SetTargetProperty(a, path);
+            sb.Children.Add(a);
+        }
+        Add("TranslateX", x);
+        Add("TranslateY", y);
+        sb.Completed += (_, _) => { t.TranslateX = x; t.TranslateY = y; };
+        sb.Begin();
+    }
+
+    public static CompositeTransform Transform(UIElement element) => TransformOf(element);
+
     /// <summary>Slides/scales an element in from an offset while fading it in.</summary>
     public static Storyboard Enter(UIElement element, double dx, double dy, double fromScale = 1, int ms = 320)
     {
@@ -352,7 +389,7 @@ internal static class Flow
         var sb = new Storyboard();
         void Add(DependencyObject target, string path, double from, double to)
         {
-            var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = Ease };
+            var a = new DoubleAnimation { From = from, To = to, Duration = TimeSpan.FromMilliseconds(ms), EasingFunction = Ease, FillBehavior = FillBehavior.Stop };
             Storyboard.SetTarget(a, target);
             Storyboard.SetTargetProperty(a, path);
             sb.Children.Add(a);
@@ -361,7 +398,8 @@ internal static class Flow
         if (dx != 0) Add(t, "TranslateX", dx, 0);
         if (dy != 0) Add(t, "TranslateY", dy, 0);
         if (fromScale != 1) { Add(t, "ScaleX", fromScale, 1); Add(t, "ScaleY", fromScale, 1); }
-        element.Opacity = 0;
+        element.Opacity = 1;
+        t.TranslateX = 0; t.TranslateY = 0; t.ScaleX = 1; t.ScaleY = 1;
         sb.Begin();
         return sb;
     }
@@ -385,6 +423,7 @@ internal static class Flow
         sb.Completed += (_, _) =>
         {
             done();
+            sb.Stop();
             element.Opacity = 1;
             t.TranslateX = 0; t.TranslateY = 0; t.ScaleX = 1; t.ScaleY = 1;
         };

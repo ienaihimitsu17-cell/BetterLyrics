@@ -114,6 +114,9 @@ public partial class LyricsContentParser
 
         var original = LyricsDataArr.First();
 
+        // Credit lines ("作词 : …") are never lyrics.
+        original.LyricsLines.RemoveAll(x => BetterLyrics.Core.Helpers.Lyrics.CreditLines.IsCreditLine(x.PrimaryText));
+
         // 歌词过滤
         if (rule.IsFilterEnabled)
             original.LyricsLines.RemoveAll(x =>
