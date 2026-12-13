@@ -1420,7 +1420,7 @@ public sealed partial class MusicPanel : UserControl
         _searchPlaceholder.IsHitTestVisible = false;
         var field = new Grid { Children = { _searchPlaceholder, _searchBox } };
 
-        var esc = Click(Kbd("Esc"), CloseSearch, "닫기");
+        var esc = Click(Kbd("Esc"), () => CloseSearch(), "닫기");
         var boxRow = Bar(10, Icon("search", W, 18), field, esc);
         var boxBorder = new Border
         {
