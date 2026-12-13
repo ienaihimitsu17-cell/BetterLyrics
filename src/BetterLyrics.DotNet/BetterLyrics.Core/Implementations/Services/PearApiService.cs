@@ -145,6 +145,12 @@ public class PearApiService : IPearApiService
         return response is { IsSuccessStatusCode: true };
     }
 
+    public async Task<bool> QuitAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "/api/v1/quit", null, cancellationToken).ConfigureAwait(false);
+        return response is { IsSuccessStatusCode: true };
+    }
+
     private async Task<JsonElement?> PostForJsonAsync(string path, Dictionary<string, string> body, CancellationToken cancellationToken)
     {
         using var response = await SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), cancellationToken, TimeSpan.FromSeconds(15));

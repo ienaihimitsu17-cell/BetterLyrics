@@ -15,6 +15,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
 using System;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -437,6 +438,13 @@ public class WindowManagerProvider : IWindowManagerProvider
 
             var settingsService = Ioc.Default.GetService<ISettingsService>();
             settingsService?.TryWriteImmediately();
+
+            // Personal build: Pear runs hidden as our player, so close it together with BetterLyrics.
+            if (settingsService?.AppSettings.AutoLaunchPear == true &&
+                Ioc.Default.GetService<IPearApiService>() is { } pearApiService)
+            {
+                Task.Run(() => pearApiService.QuitAsync()).Wait(TimeSpan.FromSeconds(2));
+            }
         }
         catch (Exception ex)
         {

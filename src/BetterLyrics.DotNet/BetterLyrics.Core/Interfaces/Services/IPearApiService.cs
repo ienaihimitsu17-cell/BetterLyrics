@@ -36,4 +36,7 @@ public interface IPearApiService
     Task<bool> AddToQueueAsync(string videoId, bool playNext, CancellationToken cancellationToken = default);
 
     Task<bool> PlayQueueIndexAsync(int index, CancellationToken cancellationToken = default);
+
+    /// <summary>Asks Pear to quit (personal build).</summary>
+    Task<bool> QuitAsync(CancellationToken cancellationToken = default);
 }
