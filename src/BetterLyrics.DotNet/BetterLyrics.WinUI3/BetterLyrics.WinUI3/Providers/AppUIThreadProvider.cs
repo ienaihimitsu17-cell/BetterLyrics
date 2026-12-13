@@ -17,22 +17,28 @@ public class AppUIThreadProvider : IAppUIThreadProvider
         _dispatcherQueue = obj as DispatcherQueue ?? throw new ArgumentNullException(nameof(obj));
     }
 
+    // App.OnLaunched creates the tray window before calling Initialize, so code running while that
+    // window is built (on the UI thread) can get here first; fall back to the current thread's queue.
+    private static DispatcherQueue GetQueue() =>
+        _dispatcherQueue ??= DispatcherQueue.GetForCurrentThread()
+            ?? throw new InvalidOperationException("DispatcherQueue is not initialized.");
+
     public void Execute(Action action)
     {
-        if (_dispatcherQueue == null) throw new InvalidOperationException("DispatcherQueue is not initialized.");
-        if (_dispatcherQueue.HasThreadAccess)
+        var queue = GetQueue();
+        if (queue.HasThreadAccess)
         {
             action();
             return;
         }
-        _dispatcherQueue.TryEnqueue(() => action());
+        queue.TryEnqueue(() => action());
     }
 
     public Task RunAsync(Action action)
     {
-        if (_dispatcherQueue == null) throw new InvalidOperationException("DispatcherQueue is not initialized.");
+        var queue = GetQueue();
         var tcs = new TaskCompletionSource();
-        _dispatcherQueue.TryEnqueue(() =>
+        queue.TryEnqueue(() =>
         {
             try
             {
