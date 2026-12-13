@@ -44,7 +44,14 @@ public class PearApiService : IPearApiService
         {
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
             if (doc.RootElement.TryGetProperty("state", out var state) && state.TryGetDouble(out var value))
+            {
+                var isMuted = doc.RootElement.TryGetProperty("isMuted", out var muted) && muted.ValueKind == JsonValueKind.True;
+                if (isMuted) return 0;
+                // Pear answers {state: 0} until its player has reported a volume once (e.g. the API
+                // server was switched on after launch); treat that as unknown rather than silent.
+                if (value <= 0) return null;
                 return (int)Math.Round(Math.Clamp(value, 0, 100));
+            }
         }
         catch (Exception ex)
         {

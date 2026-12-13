@@ -127,23 +127,37 @@ public partial class NowPlayingBarViewModel : ObservableRecipient, ITransientVie
             }
         }
 
-        Volume = appVolume;
+        var isPear = !isBetterLyrics && _pearApiService.IsPearProvider(provider);
+
+        // For Pear keep the last player volume instead of flashing the mixer level first.
+        if (!isPear || Volume < 0) Volume = appVolume;
         SystemVolume = _audioMixerService.GetSystemVolume();
 
         // Pear (YouTube Music app): show the player's own volume rather than its mixer level.
-        if (!isBetterLyrics && _pearApiService.IsPearProvider(provider))
-            _ = RefreshPearVolumeAsync();
+        if (isPear) _ = RefreshPearVolumeAsync();
+    }
+
+    private DateTime _ignorePearVolumeUntil = DateTime.MinValue;
+
+    /// <summary>Called periodically by the playing bar so changes made inside Pear show up here.</summary>
+    public void RefreshPearVolume()
+    {
+        if (IsBuiltInOnly || _gsmtcService.CurrentMediaSourceProviderInfo?.IsBetterLyrics == true) return;
+        if (!_pearApiService.IsPearProvider(_gsmtcService.CurrentMediaSourceProviderInfo?.Provider)) return;
+        _ = RefreshPearVolumeAsync();
     }
 
     private async Task RefreshPearVolumeAsync()
     {
         var pearVolume = await _pearApiService.GetVolumeAsync();
-        if (pearVolume is int value)
+        // Right after the user moved our slider, Pear may still report the old value.
+        if (pearVolume is int value && DateTime.UtcNow >= _ignorePearVolumeUntil)
             _appUIThreadProvider.Execute(() => Volume = value);
     }
 
     private async Task ApplyPearVolumeAsync(string? provider, int volume)
     {
+        _ignorePearVolumeUntil = DateTime.UtcNow.AddSeconds(2);
         if (await _pearApiService.SetVolumeAsync(volume)) return;
         // API server off or not allowed: fall back to the Windows mixer level.
         _audioMixerService.SetApplicationVolume(provider, volume);

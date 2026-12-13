@@ -75,6 +75,7 @@ public sealed partial class NowPlayingBar : BaseUserControl
 
     private bool _isPointerInBottomCommandGrid;
     private readonly DispatcherTimer _simulationTimer;
+    private int _pearVolumeTicks;
     private long _lastTickTicks;
 
     public NowPlayingBarViewModel ViewModel => (NowPlayingBarViewModel)DataContext;
@@ -238,6 +239,13 @@ public sealed partial class NowPlayingBar : BaseUserControl
         long currentTicks = Stopwatch.GetTimestamp();
         double elapsedSeconds = (currentTicks - _lastTickTicks) / (double)Stopwatch.Frequency;
         _lastTickTicks = currentTicks;
+
+        // Pick up volume changes made inside Pear every couple of seconds.
+        if (++_pearVolumeTicks >= 2)
+        {
+            _pearVolumeTicks = 0;
+            ViewModel.RefreshPearVolume();
+        }
 
         if (IsBuiltInOnly)
         {
