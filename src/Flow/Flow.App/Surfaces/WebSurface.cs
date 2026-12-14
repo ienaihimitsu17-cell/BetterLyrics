@@ -127,23 +127,35 @@ internal abstract partial class WebSurface : Window
         catch (Exception ex) { Log.Write($"{_page}: post failed {ex.Message}"); }
     }
 
+    int _visibilityVersion;
+
+    /// <summary>First time: plays Flow's launch intro. Afterwards: a short rise-in.</summary>
     public void Show()
     {
+        _visibilityVersion++;
+        IsShown = true;
         if (!_activatedOnce)
         {
             _activatedOnce = true;
             Activate(); // first time: lets XAML start rendering
+            Post(new { type = "visible", value = true });
+            Post(new { type = "intro" });
         }
-        else AppWindow.Show(false);
-        IsShown = true;
-        Post(new { type = "visible", value = true });
+        else
+        {
+            AppWindow.Show(false);
+            Post(new { type = "visible", value = true, animate = true });
+        }
     }
 
-    public void Hide()
+    /// <summary>The page fades out first, then the window goes away.</summary>
+    public async void Hide()
     {
-        AppWindow.Hide();
+        var version = ++_visibilityVersion;
         IsShown = false;
-        Post(new { type = "visible", value = false }); // the page stops its animation loop
+        Post(new { type = "visible", value = false, animate = true });
+        await Task.Delay(230);
+        if (version == _visibilityVersion) AppWindow.Hide(); // not shown again meanwhile
     }
 
     /// <summary>Moves the window so its bottom-right corner is at (right, bottom), size in CSS px.</summary>

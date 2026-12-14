@@ -31,7 +31,7 @@
     $$('.play').forEach(b => {
       const small = b.closest('.small');
       const s = small ? 14 : (state.size === 'large' ? 16 : 16);
-      b.innerHTML = playing ? flow.icon('pause', s, 2.4, '일시정지') : flow.icon('play', s, 0, '재생').replace('stroke="currentColor"', 'stroke="none" fill="currentColor"');
+      b.innerHTML = playing ? flow.icon('pause', s, 2.4, '일시정지') : flow.icon('play', s, 0, '재생').replace('fill="none" stroke="currentColor"', 'fill="currentColor" stroke="none"');
       b.setAttribute('aria-label', playing ? '일시정지' : '재생');
     });
   };
@@ -52,8 +52,15 @@
     if (m.size !== 'small') { state.expanded = false; card.classList.remove('expanded'); }
     setIcons();
     renderLyrics(true);
-    card.classList.add('ready');
   });
+
+  // ---- motion: 'intro' once when Flow starts, then 'visible' animates show / hide ----
+  const play = cls => {
+    card.classList.remove('intro', 'showing', 'hiding');
+    void card.offsetWidth; // restart the animation
+    card.classList.add('ready', cls);
+  };
+  flow.on('intro', () => requestAnimationFrame(() => requestAnimationFrame(() => play('intro'))));
 
   // ---- song ----
   let artFlip = 0;
@@ -179,7 +186,14 @@
   };
   const kick = () => { if (!raf && state.visible) raf = requestAnimationFrame(frame); };
 
-  flow.on('visible', m => { state.visible = m.value; if (m.value) { renderLyrics(true); kick(); } });
+  flow.on('visible', m => {
+    state.visible = m.value;
+    if (m.value) {
+      if (m.animate) play('showing');
+      renderLyrics(true);
+      kick();
+    } else if (m.animate) play('hiding');
+  });
 
   // ---- volume, like ----
   flow.on('volume', m => {
@@ -279,6 +293,7 @@
       flow.emit({ type: 'lyrics', key: 'demo', synced: true, lines: lines.map((text, i) => ({ t: 78000 + i * 4200, text })) });
       flow.emit({ type: 'volume', value: 66 });
       if (q.get('expanded') != null) flow.emit({ type: 'expanded' });
+      if (q.get('intro') === '0') card.classList.add('ready'); else flow.emit({ type: 'intro' });
     });
     flow.demoCommand = (type, data) => {
       if (type === 'expand' && data.on) flow.emit({ type: 'expanded' });

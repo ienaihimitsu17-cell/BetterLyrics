@@ -9,34 +9,45 @@
 <div class="card" id="card" data-size="normal" data-style="cover">
   <div class="bg"><div class="art"></div><div class="art"></div><div class="shade"></div></div>
 
+  <!-- shown only while Flow starts: sun rises, waves draw, then the player appears -->
+  <div class="splash" aria-hidden="true">
+    <svg class="mark" viewBox="0 0 64 64" fill="none" stroke-linecap="round">
+      <circle class="sun" cx="32" cy="26" r="11" fill="#FFD27A"/>
+      <path class="wave w1" d="M12 44h40" stroke="#fff" stroke-width="4"/>
+      <path class="wave w2" d="M16 51h32" stroke="rgba(255,255,255,.8)" stroke-width="4"/>
+      <path class="wave w3" d="M20 58h24" stroke="rgba(255,255,255,.6)" stroke-width="4"/>
+    </svg>
+    <div class="word">Flow</div>
+  </div>
+
   <!-- 작게: one row, hover opens it to 보통 -->
   <div class="layer small">
-    <div class="cover"></div>
-    <div class="meta">
+    <div class="cover rise" style="--i:0"></div>
+    <div class="meta rise" style="--i:1">
       <div class="sub"></div>
       <div class="now"></div>
     </div>
-    <button class="play" data-cmd="toggle" aria-label="재생/일시정지"></button>
+    <button class="play rise" style="--i:2" data-cmd="toggle" aria-label="재생/일시정지"></button>
   </div>
 
   <!-- 보통 / 크게 -->
   <div class="layer full">
     <div class="head">
-      <div class="cover"></div>
-      <div class="meta"><div class="title"></div><div class="artist"></div></div>
-      <div class="tools">
+      <div class="cover rise" style="--i:0"></div>
+      <div class="meta rise" style="--i:1"><div class="title"></div><div class="artist"></div></div>
+      <div class="tools rise" style="--i:2">
         <button class="heart" data-cmd="like" aria-label="좋아요"></button>
         <button class="modes" data-cmd="modes" aria-label="모드"></button>
       </div>
     </div>
-    <div class="lyr">
+    <div class="lyr rise" style="--i:3">
       <div class="dimline prev"></div>
       <div class="now"></div>
       <div class="dimline next1"></div>
       <div class="dimline next2"></div>
     </div>
-    <div class="progress"><span class="cur">0:00</span><div class="bar seek"><div class="fill"></div></div><span class="dur">0:00</span></div>
-    <div class="bottom">
+    <div class="progress rise" style="--i:4"><span class="cur">0:00</span><div class="bar seek"><div class="fill"></div></div><span class="dur">0:00</span></div>
+    <div class="bottom rise" style="--i:5">
       <div class="controls">
         <button class="prevbtn" data-cmd="prev" aria-label="이전 곡"></button>
         <button class="play" data-cmd="toggle" aria-label="재생/일시정지"></button>
