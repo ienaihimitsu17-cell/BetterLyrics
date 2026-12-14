@@ -52,6 +52,7 @@
     if (m.size !== 'small') { state.expanded = false; card.classList.remove('expanded'); }
     setIcons();
     renderLyrics(true);
+    kick();
   });
 
   // ---- motion: 'intro' once when Flow starts, then 'visible' animates show / hide ----
@@ -123,23 +124,59 @@
   const lineText = i => (i >= 0 && i < state.lines.length ? state.lines[i].text : '') || (i >= 0 && i < state.lines.length ? '♪' : '');
 
   const fit = el => {
-    // Long lines shrink a little before they get cut (never below 75%).
+    // Long lines shrink before they get cut (to 75%, or 62% on the large card).
     el.style.fontSize = '';
-    if (el.scrollWidth <= el.clientWidth || state.size === 'large') return;
+    if (el.scrollWidth <= el.clientWidth + 1) return;
     const base = parseFloat(getComputedStyle(el).fontSize);
-    el.style.fontSize = Math.max(base * .75, base * el.clientWidth / el.scrollWidth) + 'px';
+    const floor = state.size === 'large' ? .62 : .75;
+    el.style.fontSize = Math.max(base * floor, base * el.clientWidth / el.scrollWidth) + 'px';
+  };
+
+  // A karaoke line is two copies of the text: a dim one, and a lit one whose window slides open.
+  // Both moves are transforms run by the compositor (Web Animations), so the wipe stays smooth at any
+  // refresh rate (144 / 240 / 500 Hz) without running script every frame.
+  const setNow = (e, text, mode) => {
+    e.classList.toggle('plain', mode !== 'karaoke');
+    e.classList.toggle('note', mode === 'note');
+    e.replaceChildren();
+    const base = document.createElement('span');
+    base.className = 'base';
+    base.textContent = text;
+    e.append(base);
+    if (mode === 'karaoke') {
+      const lit = document.createElement('span'), inner = document.createElement('span');
+      lit.className = 'lit'; inner.className = 'in';
+      lit.setAttribute('aria-hidden', 'true');
+      inner.textContent = text;
+      lit.append(inner);
+      e.append(lit);
+    }
+    fit(e);
+  };
+
+  let lineAnims = [], progAnims = [], lineStart = 0, lineTimer = 0, clockTimer = 0;
+
+  const drive = (a, t) => {
+    // Move an animation to time t (ms) and let it run only while the song plays.
+    const playing = !!state.song?.playing && state.visible;
+    const end = a.effect.getTiming().duration;
+    if (Math.abs((a.currentTime ?? -1e9) - t) > 60) a.currentTime = Math.max(0, t);
+    if (playing && t < end) { if (a.playState !== 'running') a.play(); }
+    else if (a.playState === 'running') a.pause();
   };
 
   function renderLyrics(force) {
     const nows = $$('.now'), prevs = $$('.lyr .prev'), n1 = $$('.lyr .next1'), n2 = $$('.lyr .next2');
     if (!state.song || !state.song.title) {
-      nows.forEach(e => { e.textContent = ''; e.classList.add('plain'); });
+      lineAnims = [];
+      nows.forEach(e => setNow(e, '', 'plain'));
       prevs.concat(n1, n2).forEach(e => e.textContent = '');
       return;
     }
     if (state.loading || !state.synced || state.lines.length === 0) {
+      lineAnims = [];
       const msg = state.loading ? '가사 찾는 중…' : (state.lines.length ? state.lines[0].text : '가사를 찾지 못했어요');
-      nows.forEach(e => { e.textContent = msg; e.classList.add('plain'); e.classList.toggle('note', !state.lines.length); fit(e); });
+      nows.forEach(e => setNow(e, msg, state.lines.length ? 'plain' : 'note'));
       prevs.forEach(e => e.textContent = state.song.album || '');
       n1.forEach(e => e.textContent = state.lines[1]?.text || '');
       n2.forEach(e => e.textContent = state.lines[2]?.text || '');
@@ -149,50 +186,84 @@
     if (i === state.index && !force) return;
     const moved = i !== state.index;
     state.index = i;
-    const now = i < 0 ? (state.lines[0] ? '♪' : '') : lineText(i);
+    lineAnims.forEach(a => a.cancel());
+    lineAnims = [];
+    const text = i < 0 ? '♪' : lineText(i);
+    lineStart = i >= 0 ? state.lines[i].t : 0;
+    const next = i + 1 < state.lines.length ? state.lines[i + 1].t : (state.song.duration || lineStart + 4000);
+    // Fill over the first ~85% of the line, so it is fully lit a beat before the next one.
+    const duration = Math.max(400, (next - lineStart) * .85);
     nows.forEach(e => {
-      e.classList.remove('plain', 'note');
-      e.textContent = now;
-      fit(e);
+      setNow(e, text, i < 0 ? 'plain' : 'karaoke');
       if (moved && !force) { e.classList.remove('enter'); void e.offsetWidth; e.classList.add('enter'); }
+      const lit = e.querySelector('.lit'), inner = e.querySelector('.in');
+      if (!lit) return;
+      const opts = { duration, fill: 'both', easing: 'linear' };
+      lineAnims.push(lit.animate([{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }], opts));
+      lineAnims.push(inner.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }], opts));
     });
     prevs.forEach(e => e.textContent = i > 0 ? lineText(i - 1) : (state.song.album || ''));
     n1.forEach(e => e.textContent = lineText(i + 1));
     n2.forEach(e => e.textContent = lineText(i + 2));
   }
 
-  // ---- frame loop: runs only while visible and playing ----
-  let raf = 0;
-  const frame = () => {
-    raf = 0;
-    if (!state.visible) return;
-    const pos = position();
+  let progDuration = 0;
+  const ensureProgress = () => {
+    const d = state.song?.duration || 0;
+    if (d === progDuration && progAnims.length) return;
+    progAnims.forEach(a => a.cancel());
+    progDuration = d;
+    progAnims = d > 0 ? $$('.progress .fill').map(f => f.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: d, fill: 'both', easing: 'linear' })) : [];
+  };
+
+  // Brings every moving part to the right time. Called on each update from Flow, at each line change,
+  // and when the widget is shown again. Nothing runs per frame.
+  function sync() {
+    clearTimeout(lineTimer);
     const s = state.song;
-    if (s && s.duration > 0) {
-      const p = Math.min(1, pos / s.duration);
-      $$('.progress .fill').forEach(f => f.style.transform = `scaleX(${p})`);
-      $$('.cur').forEach(e => { const t = flow.time(pos); if (e.textContent !== t) e.textContent = t; });
-    }
+    const pos = position();
+    ensureProgress();
+    progAnims.forEach(a => drive(a, pos));
     if (state.synced && state.lines.length) {
       renderLyrics(false);
-      const i = state.index;
-      const a = i >= 0 ? state.lines[i].t : 0;
-      const b = i + 1 < state.lines.length ? state.lines[i + 1].t : (s?.duration || a + 4000);
-      // Fill the line over its first ~85%, so it is fully lit a moment before the next one.
-      const p = i < 0 ? 0 : Math.max(0, Math.min(1, (pos - a) / Math.max(400, (b - a) * .85)));
-      $$('.now').forEach(e => e.style.setProperty('--p', p.toFixed(4)));
+      lineAnims.forEach(a => drive(a, pos - lineStart));
+      // Wake up exactly when the next line begins.
+      const nextLine = state.lines[state.index + 1];
+      if (nextLine && s?.playing && state.visible) lineTimer = setTimeout(sync, Math.max(10, nextLine.t - 120 - pos));
     }
-    if (s?.playing) raf = requestAnimationFrame(frame);
+    updateClock();
+  }
+
+  const updateClock = () => {
+    const t = flow.time(position());
+    $$('.cur').forEach(e => { if (e.textContent !== t) e.textContent = t; });
   };
-  const kick = () => { if (!raf && state.visible) raf = requestAnimationFrame(frame); };
+  const startClock = () => {
+    clearInterval(clockTimer);
+    if (state.song?.playing && state.visible) clockTimer = setInterval(updateClock, 250);
+  };
+  const kick = () => { sync(); startClock(); };
 
   flow.on('visible', m => {
     state.visible = m.value;
     if (m.value) {
       if (m.animate) play('showing');
       renderLyrics(true);
-      kick();
     } else if (m.animate) play('hiding');
+    kick(); // pauses everything while hidden
+  });
+
+  // Real refresh rate the widget is drawing at (shown in the tray's 사용량).
+  flow.on('measure', () => {
+    let n = 0;
+    const t0 = performance.now();
+    const step = () => {
+      n++;
+      const t = performance.now() - t0;
+      if (t < 1000) requestAnimationFrame(step);
+      else flow.send('fps', { value: Math.round(n * 1000 / t) });
+    };
+    requestAnimationFrame(step);
   });
 
   // ---- volume, like ----
@@ -227,6 +298,8 @@
     const ms = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * s.duration;
     s.position = ms; s.at = Date.now();
     flow.send('seek', { ms });
+    state.index = -2;
+    renderLyrics(true);
     kick();
   }));
 
@@ -267,6 +340,7 @@
     state.expanded = true;
     requestAnimationFrame(() => card.classList.add('expanded'));
     renderLyrics(true);
+    kick();
   });
 
   setIcons();

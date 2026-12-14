@@ -98,7 +98,20 @@ internal sealed class WidgetSurface : WebSurface
             case "wheel": _ = _app.NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +1 : -1); break;
             case "like": _ = _app.LikeAsync(); break;
             case "modes": _app.ShowWidgetMenu(); break; // stage 2: the A B C D mode menu
+            case "fps": _fps?.TrySetResult(msg.GetProperty("value").GetInt32()); break;
         }
+    }
+
+    TaskCompletionSource<int>? _fps;
+
+    /// <summary>How many frames per second the widget really draws (counted by the page for 1 s).</summary>
+    public async Task<int?> MeasureFpsAsync()
+    {
+        if (!IsShown) return null;
+        _fps = new TaskCompletionSource<int>();
+        Post(new { type = "measure" });
+        try { return await _fps.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
+        catch (TimeoutException) { return null; }
     }
 
     void SaveAnchor()

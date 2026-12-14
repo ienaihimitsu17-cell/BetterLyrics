@@ -179,31 +179,41 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; bo
   color: var(--accent-text);
 }
 
-/* karaoke line: lit part in text colour, the rest dim, soft moving edge */
+/* karaoke line: a dim copy underneath and a lit copy whose window slides open (transforms only) */
 .now {
-  --p: 0;
+  position: relative;
+  display: inline-block;
+  align-self: flex-start;
+  max-width: 100%;
+  vertical-align: top;
   font-weight: 900;
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: clip;
-  background: linear-gradient(90deg, var(--text) calc(var(--p) * 100% - 4%), var(--dim) calc(var(--p) * 100% + 4%));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--dim);
 }
-.card[data-style="album"] .now { filter: drop-shadow(0 0 10px rgba(255,230,200,.55)); }
-.card[data-style="glass"] .now { filter: drop-shadow(0 0 8px rgba(255,220,200,.5)); }
-.now.plain { background: none; color: var(--text); }
+.now .base { display: block; overflow: hidden; text-overflow: ellipsis; }
+.now .lit {
+  position: absolute; top: 0; bottom: 0; left: 0; right: -16px; /* extra room so the soft edge ends past the last letter */
+  overflow: hidden;
+  transform: translateX(-100%);
+  will-change: transform;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+          mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+}
+.now .lit .in { display: block; color: var(--text); transform: translateX(100%); will-change: transform; }
+.card[data-style="album"] .now .in { text-shadow: 0 0 12px rgba(255,230,200,.6); }
+.card[data-style="glass"] .now .in { text-shadow: 0 0 10px rgba(255,220,200,.55); }
+.now.plain { color: var(--text); }
+.now.note { color: var(--sub); font-weight: 700; }
 .dimline { color: var(--dim); font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note { color: var(--sub); font-weight: 700; }
 
 .enter { animation: enter .36s cubic-bezier(.2, .8, .2, 1); }
 @keyframes enter { from { transform: translateY(9px); opacity: .25; } to { transform: none; opacity: 1; } }
 
 .progress { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
 .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--track); position: relative; overflow: hidden; cursor: pointer; }
-.bar .fill { position: absolute; inset: 0; background: var(--fill); border-radius: 2px; transform-origin: left; transform: scaleX(0); }
+.bar .fill { position: absolute; inset: 0; background: var(--fill); border-radius: 2px; transform-origin: left; transform: scaleX(0); will-change: transform; }
 .progress .bar:hover { height: 6px; }
 
 .bottom { display: flex; align-items: center; justify-content: space-between; }
@@ -246,7 +256,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; bo
 .card[data-size="large"] .full .cover { width: 84px; height: 84px; }
 .card[data-size="large"] .full .lyr { flex: 1; gap: 12px; justify-content: center; }
 .card[data-size="large"] .full .lyr .prev { font-size: 16px; font-weight: 900; }
-.card[data-size="large"] .full .lyr .now { font-size: 24px; white-space: normal; }
+.card[data-size="large"] .full .lyr .now { font-size: 24px; }
 .card[data-size="large"] .full .lyr .next1 { display: block; font-size: 16px; filter: blur(.5px); }
 .card[data-size="large"] .full .lyr .next2 { display: block; font-size: 16px; filter: blur(1.1px); }
 .card[data-size="large"] .full .controls { gap: 22px; }

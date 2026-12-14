@@ -257,11 +257,14 @@ public partial class App : Application
         }
     }
 
-    void ShowUsage()
+    async void ShowUsage()
     {
+        var fps = _widget == null ? null : await _widget.MeasureFpsAsync();
         var u = Meter.Sample();
         var lines = string.Join("\n", u.Parts.Select(p => $"  {p.Name}: {p.Mb:0} MB, CPU {p.Cpu:0.0}%"));
-        MessageBox($"지금 Flow가 쓰는 양 (작업 관리자 기준)\n\n전체: {u.TotalMb:0} MB, CPU {u.CpuPercent:0.0}%\n\n{lines}\n\n1분마다 로그에도 적혀요.", "Flow 사용량");
+        var frames = fps is int f ? $"위젯 화면: 초당 {f}프레임" : "위젯 화면: 숨겨져 있어서 프레임을 못 쟀어요";
+        Log.Write($"usage check {u.Short}, fps {fps?.ToString() ?? "-"}");
+        MessageBox($"지금 Flow가 쓰는 양 (작업 관리자 기준)\n\n전체: {u.TotalMb:0} MB, CPU {u.CpuPercent:0.0}%\n{frames}\n\n{lines}\n\n1분마다 로그에도 적혀요.", "Flow 사용량");
     }
 
     void Quit()
