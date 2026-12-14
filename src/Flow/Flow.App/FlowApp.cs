@@ -342,10 +342,10 @@ internal sealed class FlowApp
             var current = Pear.LastVolume ?? await Pear.GetVolumeAsync();
             if (current != null)
             {
-                var next = Math.Clamp(current.Value + direction * 4, 0, 100);
+                var next = Math.Clamp((_volumeTarget ?? current.Value) + direction * 4, 0, 100);
                 _lastVolumeMessage = new { type = "volume", value = next };
                 Broadcast(new { type = "volume", value = next, show = true });
-                await Pear.SetVolumeAsync(next);
+                await SendVolumeAsync(next);
                 return;
             }
         }
@@ -359,7 +359,35 @@ internal sealed class FlowApp
         value = Math.Clamp(value, 0, 100);
         _lastVolumeMessage = new { type = "volume", value };
         Broadcast(new { type = "volume", value, show = !final });
-        if (Media.Current.IsPear || Pear.LastVolume != null) await Pear.SetVolumeAsync(value);
+        if (Media.Current.IsPear || Pear.LastVolume != null) await SendVolumeAsync(value);
+    }
+
+    int? _volumeTarget;
+    bool _volumeSending;
+
+    /// <summary>
+    /// Sends volume changes one at a time and always ends on the newest value, so a fast drag or quick wheel
+    /// turns never leave Pear on an older value that happened to arrive last.
+    /// </summary>
+    async Task SendVolumeAsync(int value)
+    {
+        _volumeTarget = value;
+        if (_volumeSending) return;
+        _volumeSending = true;
+        try
+        {
+            int sent = -1;
+            while (_volumeTarget is int want && want != sent)
+            {
+                await Pear.SetVolumeAsync(want);
+                sent = want;
+            }
+        }
+        finally
+        {
+            _volumeSending = false;
+            _volumeTarget = null;
+        }
     }
 
     /// <summary>Playback commands shared by every screen.</summary>
@@ -491,8 +519,10 @@ internal sealed class FlowApp
             S.AutoMode = false;
             Log.Write("auto mode off (chosen by hand)");
         }
+        // A widget closed with × comes back when the mode changes or a mode is picked by hand.
+        if (!auto || mode != _applied) S.WidgetClosed = false;
+        if (!auto) S.HiddenAll = false;
         S.Mode = mode;
-        if (!auto) { S.HiddenAll = false; if (mode is "B" or "C") S.WidgetClosed = false; }
         FlowSettings.Save();
         _applied = mode;
         Log.Write($"mode {mode}{(auto ? " (auto)" : "")}");
@@ -520,7 +550,7 @@ internal sealed class FlowApp
         var cScreen = mode == "C" ? (fs != null ? Screens.All().FirstOrDefault(s => s.Device != fs.Device) ?? work : (work.Device != game.Device ? work : game)) : null;
 
         // Widget
-        var widgetOn = !hidden && (mode == "C" || (mode == "B" && !S.WidgetClosed));
+        var widgetOn = !hidden && !S.WidgetClosed && mode is ("B" or "C");
         if (widgetOn && _widget != null)
         {
             _widget.PlaceFor(cScreen);
@@ -927,7 +957,7 @@ internal sealed class FlowApp
         _tray?.SetTooltip($"Flow — {song}\n모드 {_applied} · {usage.Short}");
     }
 
-    enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit }
+    enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit, HideWidget }
 
     static string Key(string action) => FlowSettings.Current.Hotkeys.TryGetValue(action, out var k) && k.Length > 0 ? "\t" + k : "";
 
@@ -955,7 +985,8 @@ internal sealed class FlowApp
         items.Add(Services.MenuItem.Separator);
         items.Add(new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"));
         items.Add(new((int)Cmd.Home, "메인 메뉴 열기"));
-        items.Add(new((int)Cmd.ModeD, "위젯 숨기기" + Key("modeD")));
+        items.Add(new((int)Cmd.LyricsWindow, "가사 창 열기"));
+        items.Add(new((int)Cmd.HideWidget, "위젯 숨기기"));
         Run((Cmd)PopupMenu.Show(_host.Handle, items));
     }
 
@@ -1017,6 +1048,7 @@ internal sealed class FlowApp
             case Cmd.Usage: ShowUsage(); break;
             case Cmd.Logs: Shell.Open(FlowPaths.Logs); break;
             case Cmd.Quit: Quit(); break;
+            case Cmd.HideWidget: HideWidget(); break;
         }
     }
 
@@ -1027,7 +1059,7 @@ internal sealed class FlowApp
         var lines = string.Join("\n", u.Parts.Select(p => $"  {p.Name}: {p.Mb:0} MB, CPU {p.Cpu:0.0}%"));
         var frames = fps is int f ? $"위젯 화면: 초당 {f}프레임" : "위젯 화면: 숨겨져 있어서 프레임을 못 쟀어요";
         Log.Write($"usage check {u.Short}, fps {fps?.ToString() ?? "-"}");
-        MessageBox($"지금 Flow가 쓰는 양 (작업 관리자 기준)\n\n전체: {u.TotalMb:0} MB, CPU {u.CpuPercent:0.0}%\n{frames}\n\n{lines}\n\n1분마다 로그에도 적혀요.", "Flow 사용량");
+        MessageBox($"지금 Flow가 쓰는 양 (작업 관리자 기준)\n\n전체: {u.TotalMb:0} MB, CPU {u.CpuPercent:0.0}%\n{frames}\n\n{lines}", "Flow 사용량");
     }
 
     public async void Quit()
