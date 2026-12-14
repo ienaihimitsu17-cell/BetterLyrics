@@ -329,7 +329,7 @@ public class DesktopModeService : IDesktopModeService
     /// Turns a window into the mockup player widget: B = 보통 in the bottom-right corner, C = 크게 at the
     /// right edge, vertically centred. Sized in physical pixels for that monitor's scale.
     /// </summary>
-    private static void UseWidget(LyricsWindowStatus status, Windows.Foundation.Size card, AppRect monitor)
+    private static void UseWidget(LyricsWindowStatus status, global::Windows.Foundation.Size card, AppRect monitor)
     {
         var scale = MonitorDpi.ScaleAt(monitor.X + monitor.Width / 2, monitor.Y + monitor.Height / 2);
         var size = FlowWidget.WindowSizeFor(card, scale);

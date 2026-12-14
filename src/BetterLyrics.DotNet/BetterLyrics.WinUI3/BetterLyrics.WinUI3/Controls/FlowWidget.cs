@@ -218,7 +218,7 @@ public sealed partial class FlowWidget : Grid
         lyrics.VerticalAlignment = VerticalAlignment.Center;
         Place(panel, lyrics, 1);
         Place(panel, Progress(t), 2);
-        Place(panel, Controls(t, 18, 34, 90), 3);
+        Place(panel, ControlsRow(t, 18, 34, 90), 3);
         return panel;
     }
 
@@ -239,7 +239,7 @@ public sealed partial class FlowWidget : Grid
         lyrics.VerticalAlignment = VerticalAlignment.Center;
         Place(panel, lyrics, 1);
         Place(panel, Progress(t), 2);
-        Place(panel, Controls(t, 22, 40, 100), 3);
+        Place(panel, ControlsRow(t, 22, 40, 100), 3);
         return panel;
     }
 
@@ -268,7 +268,7 @@ public sealed partial class FlowWidget : Grid
         column.Children.Add(header);
         column.Children.Add(_nextLine);
         column.Children.Add(Progress(t));
-        column.Children.Add(Controls(t, 18, 34, 110));
+        column.Children.Add(ControlsRow(t, 18, 34, 110));
         if (!string.IsNullOrEmpty(_state.NextSong)) column.Children.Add(NextSongRow(t));
         return column;
     }
@@ -408,7 +408,7 @@ public sealed partial class FlowWidget : Grid
         return Bar(10, _elapsed, seek, _total);
     }
 
-    private Grid Controls(FlowTokens t, double gap, double playSize, double volumeWidth)
+    private Grid ControlsRow(FlowTokens t, double gap, double playSize, double volumeWidth)
     {
         var buttons = Row(gap,
             Click(new Grid { Children = { Icon("prev", t.Text, 20) } }, () => _ = _state.PreviousAsync(), "이전 곡"),

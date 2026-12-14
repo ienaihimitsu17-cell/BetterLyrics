@@ -212,7 +212,7 @@ internal sealed class FlowState
     public Task NextAsync() => _gsmtc.NextAsync();
     public Task SeekAsync(double seconds) => _gsmtc.ChangePositionAsync(seconds);
 
-    public System.Collections.Generic.IList<Core.Models.Lyrics.LyricsLine>? Lines => _gsmtc.CurrentLyricsData?.LyricsLines;
+    public System.Collections.Generic.IList<global::BetterLyrics.Core.Models.Lyrics.LyricsLine>? Lines => _gsmtc.CurrentLyricsData?.LyricsLines;
 
     public static string Clock(double seconds)
     {
