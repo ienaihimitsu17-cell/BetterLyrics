@@ -48,7 +48,7 @@
   .mon .sw button.g.on { background: #40C979; color: #0E2A18; }
   .single { text-align: center; font-size: 12.5px; color: rgba(255,255,255,.7); }
   .styles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .sty { height: 86px; border-radius: 14px; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 10px 12px; font-size: 13px; font-weight: 800; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: box-shadow .25s ease, transform .35s var(--spring); }
+  .sty { height: 74px; border-radius: 14px; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 10px 12px; font-size: 13px; font-weight: 800; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: box-shadow .25s ease, transform .35s var(--spring); }
   .sty:hover { transform: translateY(-2px); }
   .sty.on { box-shadow: 0 0 0 2.5px #fff; }
   .sty[data-v="minimal"] { color: #1C1C1E; }
@@ -60,6 +60,10 @@
   .back:hover { color: #fff; background: rgba(255,255,255,.08); }
   .go { font-size: 13.5px; font-weight: 800; padding: 10px 20px; border-radius: 999px; background: #fff; color: #1A1020; }
   .go:hover { box-shadow: 0 6px 18px rgba(255,255,255,.2); }
+  .boot { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding: 11px 14px; border-radius: 13px; background: rgba(255,255,255,.07); cursor: pointer; }
+  .boot span { flex: 1; line-height: 1.35; }
+  .boot b { font-size: 13px; display: block; }
+  .boot small { font-size: 11px; color: rgba(255,255,255,.62); }
   .tourchk { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgba(255,255,255,.8); margin-right: 6px; cursor: pointer; }
 </style>
 </head>
@@ -86,7 +90,9 @@
     <div class="n">3 / 3</div>
     <h1>스타일 고르기</h1>
     <p class="lead">위젯 · 가사 · 메뉴가 같이 바뀌어요. 나중에 설정에서 언제든 바꿔요.</p>
-    <div class="body"><div class="styles" id="styles"></div></div>
+    <div class="body"><div class="styles" id="styles"></div>
+      <label class="boot" id="bootRow"><span><b>윈도우를 켜면 Flow도 시작</b><small>켜 두면 부팅 후 위젯이 로고와 함께 떠요</small></span><i class="tog" id="boot"></i></label>
+    </div>
   </section>
   <div class="foot">
     <div class="dots" id="dots"><i class="on"></i><i></i><i></i></div>
@@ -113,6 +119,11 @@
   $('go').addEventListener('click', () => { if (step < 2) go(step + 1); else flow.send('finish', { tour: $('tour').classList.contains('on') }); });
   $('back').addEventListener('click', () => go(step - 1));
   $('tour').addEventListener('click', () => $('tour').classList.toggle('on'));
+  $('bootRow').addEventListener('click', () => {
+    const on = !$('boot').classList.contains('on');
+    $('boot').classList.toggle('on', on);
+    flow.send('set', { key: 'startWithWindows', value: on });
+  });
   document.addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
 
   // ---- 1: checks ----
@@ -170,6 +181,7 @@
     data = m; S = { ...(m.s || {}) };
     renderMons();
     document.querySelectorAll('.sty').forEach(x => x.classList.toggle('on', x.dataset.v === String(S.widgetStyle || 'cover').toLowerCase()));
+    $('boot').classList.toggle('on', !!S.startWithWindows);
   });
 
   const anim = cls => { card.classList.remove('intro', 'hiding'); void card.offsetWidth; card.classList.add('ready', cls); };

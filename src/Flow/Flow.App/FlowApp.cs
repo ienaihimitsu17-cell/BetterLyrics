@@ -15,6 +15,7 @@ internal sealed class FlowApp
 {
     readonly MessageWindow _host;
     readonly bool _autostart;
+    bool _introPending; // started with Windows: the widget plays the logo intro when it first appears
     Tray? _tray;
     Hotkeys? _hotkeys;
     IDisposable? _meterTimer, _modeTimer;
@@ -50,6 +51,7 @@ internal sealed class FlowApp
     {
         _host = host;
         _autostart = autostart;
+        _introPending = autostart;
     }
 
     IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow }
@@ -555,7 +557,12 @@ internal sealed class FlowApp
         {
             _widget.PlaceFor(cScreen);
             var onFsScreen = fs != null && Screens.Of(_widget.Hwnd).Device == fs.Device;
-            if (onFsScreen) _widget.HideNow(); else if (!_widget.IsShown) _widget.Show();
+            if (onFsScreen) _widget.HideNow();
+            else if (!_widget.IsShown)
+            {
+                _widget.Show(_introPending ? new { type = "intro" } : null);
+                _introPending = false;
+            }
         }
         else if (_widget is { IsShown: true }) _widget.Hide();
 
@@ -830,7 +837,7 @@ internal sealed class FlowApp
         switch (key)
         {
             // 일반
-            case "startWithWindows": S.StartWithWindows = B(); Startup.Apply(S.StartWithWindows); break;
+            case "startWithWindows": S.StartWithWindows = B(); S.StartupChosen = true; Startup.Apply(S.StartWithWindows); break;
             case "pearHidden": S.PearHidden = B(); break;
             case "hideWhenPaused": S.HideWhenPaused = B(); break;
             case "songToast": S.SongToast = B(); break;
@@ -1079,19 +1086,32 @@ internal sealed class FlowApp
         MessageBox($"지금 Flow가 쓰는 양 (작업 관리자 기준)\n\n전체: {u.TotalMb:0} MB, CPU {u.CpuPercent:0.0}%\n{frames}\n\n{lines}", "Flow 사용량");
     }
 
+    bool _quitting;
+
     public async void Quit()
     {
+        if (_quitting) return;
+        _quitting = true;
         Log.Write("quit");
+        // Whatever happens below, the process ends within a few seconds.
+        _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Environment.Exit(0); });
+
         _meterTimer?.Dispose();
         _modeTimer?.Dispose();
         _hotkeys?.Release();
         _tray?.Dispose();
-        foreach (var s in Live.ToList()) s.Close();
+        foreach (var s in Live.ToList()) s.HideNow(); // gone from the screen at once
         FlowSettings.SaveNow();
+
         if (S.PearWithFlow && PearProcess.IsRunning())
         {
+            // Ask Pear to quit; if its API isn't up (e.g. it was just started) or it doesn't listen, close it.
             try { await Pear.QuitAsync().WaitAsync(TimeSpan.FromSeconds(2)); } catch (Exception) { }
+            for (var i = 0; i < 10 && PearProcess.IsRunning(); i++) await Task.Delay(150);
+            if (PearProcess.IsRunning()) PearProcess.Kill();
         }
+
+        foreach (var s in Live.ToList()) s.Close();
         _host.Dispose();
         Program.Quit();
     }

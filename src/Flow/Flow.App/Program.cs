@@ -35,6 +35,8 @@ internal static partial class Program
             DispatchMessage(ref msg);
         }
         Log.Write("bye");
+        // End now: nothing left (browser engine, timers, COM) may keep an invisible Flow running.
+        Environment.Exit(0);
     }
 
     public static void Quit() => PostQuitMessage(0);

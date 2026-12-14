@@ -36,7 +36,10 @@ internal sealed record RecentSong(string VideoId, string Title, string Artist, s
 internal sealed class FlowSettings
 {
     // ---- 일반
-    public bool StartWithWindows { get; set; } = true;
+    /// <summary>Off until the user turns it on (설정 → 일반, or the first-run screen).</summary>
+    public bool StartWithWindows { get; set; }
+    /// <summary>The user has set 윈도우를 켜면 Flow 시작 themselves (older builds turned it on by default).</summary>
+    public bool StartupChosen { get; set; }
     public bool HideWhenPaused { get; set; } = true;
     public bool SongToast { get; set; } = true;
     public ToastCorner ToastPosition { get; set; } = ToastCorner.TopRight;
@@ -138,6 +141,7 @@ internal sealed class FlowSettings
         LyricsEnabled.Remove(LyricsSource.AppleMusic); // needs a login Flow doesn't have
         foreach (var (k, v) in Services.Hotkeys.Defaults())
             Hotkeys.TryAdd(k, v);
+        if (!StartupChosen) StartWithWindows = false; // earlier builds switched it on without asking
         if (Mode is not ("A" or "B" or "C" or "D")) Mode = "B";
         IdleMinutes = Math.Clamp(IdleMinutes, 1, 120);
         BlurPercent = Math.Clamp(BlurPercent, 0, 100);

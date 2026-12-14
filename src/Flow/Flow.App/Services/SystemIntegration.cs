@@ -31,6 +31,17 @@ internal static class PearProcess
         catch (Exception ex) { Log.Write($"could not start Pear: {ex.Message}"); }
     }
 
+    /// <summary>Ends Pear when it didn't quit on request ("Flow와 같이 켜고 끄기").</summary>
+    public static void Kill()
+    {
+        foreach (var p in Process.GetProcessesByName("YouTube Music"))
+        {
+            try { p.Kill(entireProcessTree: true); } catch (Exception) { }
+            p.Dispose();
+        }
+        Log.Write("Pear did not quit on request; closed it");
+    }
+
     /// <summary>Shows Pear's window (starting it again focuses the running one).</summary>
     public static void Show()
     {
