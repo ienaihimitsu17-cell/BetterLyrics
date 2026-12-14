@@ -5,6 +5,7 @@ on:
     branches: ["dev"]
     paths:
       - "src/**"
+      - "!src/Flow/**"
       - "tools/packaging/**"
       - ".github/workflows/build-dev.yml"
       - "Directory.Build.props"

@@ -1,0 +1,181 @@
+using System.Security.Cryptography;
+using Microsoft.UI.Dispatching;
+using Windows.Media.Control;
+using Windows.Storage.Streams;
+
+namespace Flow.Services;
+
+/// <summary>What is playing right now. Position is "PositionMs at PositionAt"; screens move it forward themselves.</summary>
+internal sealed record NowPlaying(
+    string Title,
+    string Artist,
+    string Album,
+    double DurationMs,
+    double PositionMs,
+    long PositionAt,      // unix ms when PositionMs was true
+    bool Playing,
+    string? Art,          // https://flow.art/... or null
+    string[] Palette,     // three colours from the cover (top, middle, darkened bottom)
+    string Source,
+    bool IsPear)
+{
+    public static readonly string[] DefaultPalette = ["#E2553F", "#A83273", "#4A2384"];
+    public static readonly NowPlaying Empty = new("", "", "", 0, 0, 0, false, null, DefaultPalette, "", false);
+    public string Key => $"{Title}\u0001{Artist}";
+}
+
+/// <summary>
+/// Reads the Windows media session (the same thing the volume flyout shows). Pear is preferred when it
+/// is playing; any other player still works. Raises <see cref="Changed"/> on the UI thread.
+/// </summary>
+internal sealed class MediaService
+{
+    public const string PearAppId = "com.github.th-ch.youtube-music";
+
+    readonly DispatcherQueue _ui;
+    GlobalSystemMediaTransportControlsSessionManager? _manager;
+    GlobalSystemMediaTransportControlsSession? _session;
+    string _artKey = "";
+    string? _artUrl;
+    string[] _palette = NowPlaying.DefaultPalette;
+    readonly SemaphoreSlim _refreshGate = new(1, 1);
+    int _refreshQueued;
+
+    public NowPlaying Current { get; private set; } = NowPlaying.Empty;
+    public event Action<NowPlaying>? Changed;
+
+    public static string ArtFolder { get; } = Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "art")).FullName;
+
+    public MediaService(DispatcherQueue ui) => _ui = ui;
+
+    public async Task StartAsync()
+    {
+        _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        _manager.SessionsChanged += (_, _) => QueueRefresh(pickSession: true);
+        _manager.CurrentSessionChanged += (_, _) => QueueRefresh(pickSession: true);
+        QueueRefresh(pickSession: true);
+    }
+
+    void PickSession()
+    {
+        if (_manager == null) return;
+        var sessions = _manager.GetSessions();
+        // Pear first (it is our music app), then whatever Windows calls current, then anything playing.
+        var next = sessions.FirstOrDefault(s => s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase))
+                   ?? _manager.GetCurrentSession()
+                   ?? sessions.FirstOrDefault();
+        if (ReferenceEquals(next, _session)) return;
+
+        if (_session != null)
+        {
+            _session.MediaPropertiesChanged -= OnSessionEvent;
+            _session.PlaybackInfoChanged -= OnSessionEvent;
+            _session.TimelinePropertiesChanged -= OnSessionEvent;
+        }
+        _session = next;
+        if (_session != null)
+        {
+            _session.MediaPropertiesChanged += OnSessionEvent;
+            _session.PlaybackInfoChanged += OnSessionEvent;
+            _session.TimelinePropertiesChanged += OnSessionEvent;
+            Log.Write($"media session: {_session.SourceAppUserModelId}");
+        }
+    }
+
+    void OnSessionEvent(GlobalSystemMediaTransportControlsSession sender, object args) => QueueRefresh(pickSession: false);
+
+    void QueueRefresh(bool pickSession)
+    {
+        if (pickSession) Interlocked.Exchange(ref _pickQueued, 1);
+        if (Interlocked.Exchange(ref _refreshQueued, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(40); // events arrive in bursts; read once
+            await _refreshGate.WaitAsync();
+            try
+            {
+                Interlocked.Exchange(ref _refreshQueued, 0);
+                if (Interlocked.Exchange(ref _pickQueued, 0) == 1) PickSession();
+                var now = await ReadAsync();
+                if (now != Current)
+                {
+                    Current = now;
+                    _ui.TryEnqueue(() => Changed?.Invoke(now));
+                }
+            }
+            catch (Exception ex) { Log.Write($"media read failed: {ex.Message}"); }
+            finally { _refreshGate.Release(); }
+        });
+    }
+    int _pickQueued;
+
+    async Task<NowPlaying> ReadAsync()
+    {
+        var s = _session;
+        if (s == null) return NowPlaying.Empty;
+
+        var props = await s.TryGetMediaPropertiesAsync();
+        var playback = s.GetPlaybackInfo();
+        var timeline = s.GetTimelineProperties();
+        if (props == null || string.IsNullOrWhiteSpace(props.Title)) return NowPlaying.Empty;
+
+        var playing = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        var duration = (timeline.EndTime - timeline.StartTime).TotalMilliseconds;
+        var position = (timeline.Position - timeline.StartTime).TotalMilliseconds;
+        var at = timeline.LastUpdatedTime.ToUnixTimeMilliseconds();
+        if (at <= 0) at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        var artist = string.IsNullOrWhiteSpace(props.Artist) ? props.AlbumArtist : props.Artist;
+        var key = $"{props.Title}\u0001{artist}\u0001{props.AlbumTitle}";
+        if (key != _artKey)
+        {
+            _artKey = key;
+            (_artUrl, _palette) = await SaveArtAsync(props.Thumbnail);
+        }
+
+        return new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration), Math.Max(0, position), at,
+            playing, _artUrl, _palette, s.SourceAppUserModelId, s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Writes the cover to %LocalAppData%\Flow\art so screens load it by URL instead of a huge message.</summary>
+    static async Task<(string?, string[])> SaveArtAsync(IRandomAccessStreamReference? thumb)
+    {
+        if (thumb == null) return (null, NowPlaying.DefaultPalette);
+        try
+        {
+            using var stream = await thumb.OpenReadAsync();
+            if (stream.Size == 0 || stream.Size > 8_000_000) return (null, NowPlaying.DefaultPalette);
+            var buffer = new byte[stream.Size];
+            using (var reader = new DataReader(stream))
+            {
+                await reader.LoadAsync((uint)stream.Size);
+                reader.ReadBytes(buffer);
+            }
+            var name = Convert.ToHexString(SHA1.HashData(buffer))[..16] + ".img";
+            var path = Path.Combine(ArtFolder, name);
+            if (!File.Exists(path)) await File.WriteAllBytesAsync(path, buffer);
+            CleanArtFolder();
+            return ("https://flow.art/" + name, await Palette.FromImageAsync(buffer));
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"cover read failed: {ex.Message}");
+            return (null, NowPlaying.DefaultPalette);
+        }
+    }
+
+    static void CleanArtFolder()
+    {
+        try
+        {
+            foreach (var f in new DirectoryInfo(ArtFolder).GetFiles().OrderByDescending(f => f.LastWriteTimeUtc).Skip(30))
+                f.Delete();
+        }
+        catch { }
+    }
+
+    public async Task TogglePlayAsync() { if (_session != null) await _session.TryTogglePlayPauseAsync(); }
+    public async Task NextAsync() { if (_session != null) await _session.TrySkipNextAsync(); }
+    public async Task PreviousAsync() { if (_session != null) await _session.TrySkipPreviousAsync(); }
+    public async Task SeekAsync(double ms) { if (_session != null) await _session.TryChangePlaybackPositionAsync(TimeSpan.FromMilliseconds(ms).Ticks); }
+}

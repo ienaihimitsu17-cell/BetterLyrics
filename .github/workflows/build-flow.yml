@@ -1,0 +1,58 @@
+name: Flow build
+
+on:
+  push:
+    branches: ["dev"]
+    paths:
+      - "src/Flow/**"
+      - ".github/workflows/build-flow.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: flow-build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.x"
+
+      - name: Publish Flow (x64, self-contained)
+        shell: pwsh
+        run: |
+          dotnet publish src/Flow/Flow.App/Flow.App.csproj `
+            -c Release -r win-x64 -p:Platform=x64 `
+            -o out/Flow
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $size = (Get-ChildItem out/Flow -Recurse | Measure-Object Length -Sum).Sum / 1MB
+          "Flow folder: {0:N0} MB" -f $size | Tee-Object -FilePath out/size.txt
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Flow-x64-${{ github.sha }}
+          path: out/Flow/**
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Summary
+        shell: pwsh
+        run: |
+          $lines = @(
+            "### Flow build",
+            "",
+            "- Commit: ${{ github.sha }}",
+            "- $(Get-Content out/size.txt)",
+            "- Download the artifact, unzip anywhere, run Flow.exe. No install or certificate needed."
+          )
+          $lines -join "`n" >> $env:GITHUB_STEP_SUMMARY

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 위젯</title>
+<link rel="stylesheet" href="widget.css">
+</head>
+<body>
+<div class="card" id="card" data-size="normal" data-style="cover">
+  <div class="bg"><div class="art"></div><div class="art"></div><div class="shade"></div></div>
+
+  <!-- 작게: one row, hover opens it to 보통 -->
+  <div class="layer small">
+    <div class="cover"></div>
+    <div class="meta">
+      <div class="sub"></div>
+      <div class="now"></div>
+    </div>
+    <button class="play" data-cmd="toggle" aria-label="재생/일시정지"></button>
+  </div>
+
+  <!-- 보통 / 크게 -->
+  <div class="layer full">
+    <div class="head">
+      <div class="cover"></div>
+      <div class="meta"><div class="title"></div><div class="artist"></div></div>
+      <div class="tools">
+        <button class="heart" data-cmd="like" aria-label="좋아요"></button>
+        <button class="modes" data-cmd="modes" aria-label="모드"></button>
+      </div>
+    </div>
+    <div class="lyr">
+      <div class="dimline prev"></div>
+      <div class="now"></div>
+      <div class="dimline next1"></div>
+      <div class="dimline next2"></div>
+    </div>
+    <div class="progress"><span class="cur">0:00</span><div class="bar seek"><div class="fill"></div></div><span class="dur">0:00</span></div>
+    <div class="bottom">
+      <div class="controls">
+        <button class="prevbtn" data-cmd="prev" aria-label="이전 곡"></button>
+        <button class="play" data-cmd="toggle" aria-label="재생/일시정지"></button>
+        <button class="nextbtn" data-cmd="next" aria-label="다음 곡"></button>
+      </div>
+      <div class="vol"><span class="volicon"></span><div class="bar"><div class="fill"></div></div></div>
+    </div>
+  </div>
+</div>
+<script src="flow.js"></script>
+<script src="widget.js"></script>
+</body>
+</html>

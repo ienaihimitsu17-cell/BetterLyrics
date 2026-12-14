@@ -20,6 +20,13 @@
             <Deploy />
         </Project>
     </Folder>
+    <Folder Name="/Flow/">
+        <Project Path="../Flow/Flow.App/Flow.App.csproj">
+            <Platform Solution="*|ARM64" Project="ARM64" />
+            <Platform Solution="*|x64" Project="x64" />
+            <Platform Solution="*|x86" Project="x64" />
+        </Project>
+    </Folder>
     <Project Path="BetterLyrics.Core/BetterLyrics.Core.csproj" />
     <Project Path="BetterLyrics.Core.Tests/BetterLyrics.Core.Tests.csproj" />
     <Project Path="BetterLyrics.Sdk/BetterLyrics.Sdk.csproj" Id="3ef420c2-f617-4ad4-9f40-483e9b7fe27c" />

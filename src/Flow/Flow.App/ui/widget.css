@@ -1,0 +1,219 @@
+@font-face {
+  font-family: 'Noto Sans KR';
+  src: url('NotoSansKR.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: block;
+}
+
+:root { --pad: 28px; }
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: 'Noto Sans KR', 'Malgun Gothic', 'Yu Gothic UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+button {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  cursor: pointer;
+  transition: transform .15s ease, opacity .15s ease, background-color .2s ease;
+}
+button:hover { opacity: .85; }
+button:active { transform: scale(.92); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+/* ---------- card: sits in the bottom-right corner of the window ---------- */
+
+.card {
+  position: absolute;
+  right: var(--pad);
+  bottom: var(--pad);
+  width: var(--w);
+  height: var(--h);
+  border-radius: var(--r);
+  overflow: hidden;
+  color: var(--text);
+  isolation: isolate;
+  transition: width .32s cubic-bezier(.2, .8, .2, 1), height .32s cubic-bezier(.2, .8, .2, 1),
+              border-radius .32s ease, box-shadow .4s ease, opacity .25s ease;
+  contain: layout paint;
+  opacity: 0;
+}
+.card.ready { opacity: 1; }
+
+.card[data-size="small"]  { --w: 340px; --h: 84px; }
+.card[data-size="normal"] { --w: 400px; --h: 236px; }
+.card[data-size="large"]  { --w: 420px; --h: 520px; }
+.card.expanded { --w: 400px; --h: 236px; }
+
+/* ---------- looks (mockup styles) ---------- */
+
+.card[data-style="cover"] {
+  --text: #FFFFFF; --sub: rgba(255,255,255,.72); --dim: rgba(255,255,255,.42);
+  --accent: #FFFFFF; --accent-text: #2A1020; --track: rgba(255,255,255,.25); --fill: #FFFFFF;
+  --r: 26px; --cover-r: 12px; --btn-r: 999px;
+  box-shadow: 0 16px 34px rgba(0,0,0,.42), inset 0 0 0 1px rgba(255,255,255,.12);
+}
+.card[data-style="album"] {
+  --text: #FFFFFF; --sub: rgba(255,255,255,.75); --dim: rgba(255,255,255,.45);
+  --accent: var(--tint); --accent-text: #3A1224; --track: rgba(255,255,255,.28); --fill: var(--tint);
+  --r: 22px; --cover-r: 16px; --btn-r: 999px;
+  box-shadow: 0 0 26px color-mix(in srgb, var(--p0) 55%, transparent), 0 12px 28px rgba(0,0,0,.3);
+}
+.card[data-style="minimal"] {
+  --text: #1C1C1E; --sub: #6E6E73; --dim: #B0B0B5;
+  --accent: var(--p0); --accent-text: #FFFFFF; --track: #E2E0DA; --fill: #1C1C1E;
+  --r: 10px; --cover-r: 6px; --btn-r: 6px;
+  box-shadow: 0 10px 26px rgba(0,0,0,.16), inset 0 0 0 1px #DEDCD6;
+}
+.card[data-style="glass"] {
+  --text: #FFFFFF; --sub: rgba(255,255,255,.62); --dim: rgba(255,255,255,.35);
+  --accent: #FFFFFF; --accent-text: #1A1020; --track: rgba(255,255,255,.22); --fill: #FFFFFF;
+  --r: 18px; --cover-r: 12px; --btn-r: 999px;
+  box-shadow: 0 10px 34px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.22);
+}
+
+/* backgrounds: two art layers cross-fade when the song changes */
+.bg { position: absolute; inset: 0; z-index: -1; transition: background .6s ease; }
+.bg .art {
+  position: absolute; inset: -30%;
+  background-position: center; background-size: cover;
+  filter: blur(26px) saturate(1.2);
+  opacity: 0; transition: opacity .7s ease;
+}
+.bg .art.on { opacity: 1; }
+.bg .shade { position: absolute; inset: 0; }
+
+.card[data-style="cover"] .bg {
+  background: radial-gradient(circle at 50% 62%, rgba(255,210,122,.95) 0, transparent 30%),
+              radial-gradient(circle at 20% 20%, var(--p0) 0, transparent 55%),
+              radial-gradient(circle at 85% 85%, var(--p2) 0, transparent 60%), var(--p1);
+}
+.card[data-style="cover"] .shade { background: linear-gradient(rgba(16,8,20,.36), rgba(16,8,20,.6)); }
+.card[data-style="album"] .bg { background: linear-gradient(150deg, var(--p0) 0%, var(--p1) 55%, var(--p2) 100%); }
+.card[data-style="minimal"] .bg { background: #FBFAF8; }
+.card[data-style="glass"] .bg { background: linear-gradient(150deg, color-mix(in srgb, var(--p0) 30%, rgba(30,22,40,.72)), rgba(24,18,32,.72)); }
+.card:not([data-style="cover"]) .bg .art { display: none; }
+
+/* ---------- shared pieces ---------- */
+
+.cover {
+  flex: none;
+  border-radius: var(--cover-r);
+  background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2));
+  background-size: cover; background-position: center;
+  box-shadow: 0 6px 16px rgba(0,0,0,.3);
+  transition: border-radius .3s ease;
+}
+.card[data-style="minimal"] .cover { box-shadow: none; }
+
+.title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.artist { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.tools { display: flex; gap: 10px; align-items: center; flex: none; }
+.tools .heart { color: var(--accent); }
+.tools .heart.liked { color: #FF5A7A; }
+.tools .heart.liked svg { fill: #FF5A7A; }
+.tools .heart.off { opacity: .35; pointer-events: none; }
+.tools .modes { color: var(--sub); }
+
+.play {
+  flex: none;
+  border-radius: var(--btn-r);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+/* karaoke line: lit part in text colour, the rest dim, soft moving edge */
+.now {
+  --p: 0;
+  font-weight: 900;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+  background: linear-gradient(90deg, var(--text) calc(var(--p) * 100% - 4%), var(--dim) calc(var(--p) * 100% + 4%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.card[data-style="album"] .now { filter: drop-shadow(0 0 10px rgba(255,230,200,.55)); }
+.card[data-style="glass"] .now { filter: drop-shadow(0 0 8px rgba(255,220,200,.5)); }
+.now.plain { background: none; color: var(--text); }
+.dimline { color: var(--dim); font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note { color: var(--sub); font-weight: 700; }
+
+.enter { animation: enter .36s cubic-bezier(.2, .8, .2, 1); }
+@keyframes enter { from { transform: translateY(9px); opacity: .25; } to { transform: none; opacity: 1; } }
+
+.progress { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.bar { flex: 1; height: 4px; border-radius: 2px; background: var(--track); position: relative; overflow: hidden; cursor: pointer; }
+.bar .fill { position: absolute; inset: 0; background: var(--fill); border-radius: 2px; transform-origin: left; transform: scaleX(0); }
+.progress .bar:hover { height: 6px; }
+
+.bottom { display: flex; align-items: center; justify-content: space-between; }
+.controls { display: flex; align-items: center; }
+.vol { display: flex; gap: 8px; align-items: center; color: var(--sub); }
+.vol .bar { flex: none; cursor: default; }
+.vol .bar .fill { transition: transform .18s ease; }
+.vol.flash .bar .fill { background: var(--text); }
+
+/* ---------- layer: small (340 × 84) ---------- */
+
+.layer { position: absolute; right: 0; bottom: 0; transition: opacity .22s ease; }
+
+.small {
+  width: 340px; height: 84px;
+  padding: 12px 14px;
+  display: flex; gap: 12px; align-items: center;
+}
+.small .cover { width: 58px; height: 58px; }
+.small .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.small .sub { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.small .now { font-size: 14px; }
+.small .play { width: 34px; height: 34px; }
+
+/* ---------- layer: full (normal 400 × 236, large 420 × 520) ---------- */
+
+.full { width: 400px; height: 236px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.full .head { display: flex; gap: 14px; align-items: center; }
+.full .cover { width: 64px; height: 64px; }
+.full .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.full .lyr { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.full .lyr .prev { font-size: 12px; font-weight: 400; }
+.full .lyr .now { font-size: 18px; }
+.full .lyr .next1, .full .lyr .next2 { display: none; }
+.full .controls { gap: 18px; }
+.full .play { width: 34px; height: 34px; }
+.full .vol .bar { width: 90px; }
+
+.card[data-size="large"] .full { width: 420px; height: 520px; padding: 22px; gap: 16px; }
+.card[data-size="large"] .full .cover { width: 84px; height: 84px; }
+.card[data-size="large"] .full .lyr { flex: 1; gap: 12px; justify-content: center; }
+.card[data-size="large"] .full .lyr .prev { font-size: 16px; font-weight: 900; }
+.card[data-size="large"] .full .lyr .now { font-size: 24px; white-space: normal; }
+.card[data-size="large"] .full .lyr .next1 { display: block; font-size: 16px; filter: blur(.5px); }
+.card[data-size="large"] .full .lyr .next2 { display: block; font-size: 16px; filter: blur(1.1px); }
+.card[data-size="large"] .full .controls { gap: 22px; }
+.card[data-size="large"] .full .play { width: 40px; height: 40px; }
+.card[data-size="large"] .full .vol .bar { width: 100px; }
+
+/* which layer shows */
+.card[data-size="small"]:not(.expanded) .full { opacity: 0; pointer-events: none; }
+.card[data-size="small"].expanded .small,
+.card:not([data-size="small"]) .small { opacity: 0; pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .card, .layer, .bg .art, .enter { transition: none !important; animation: none !important; }
+}
