@@ -170,12 +170,23 @@ internal abstract partial class WebSurface
     /// <summary>Shows the window. The first time, <paramref name="firstMessage"/> (e.g. the launch intro) is sent once it is really on screen.</summary>
     public async void Show(object? firstMessage = null)
     {
+        try { await ShowCore(firstMessage); }
+        catch (Exception ex)
+        {
+            Log.Write($"{_page}: show failed {ex}");
+            Post(new { type = "visible", value = true }); // at least make the page visible
+        }
+    }
+
+    async Task ShowCore(object? firstMessage)
+    {
         var version = ++_visibilityVersion;
         IsShown = true;
+        if (Core is { IsSuspended: true } core) core.Resume();
         if (_cc != null) _cc.IsVisible = true;
         Composition.Commit();
         ShowWindow(Hwnd, _noActivate ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
-        if (!_noActivate) { Native.SetForegroundWindow(Hwnd); _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); }
+        if (!_noActivate) { Native.SetForegroundWindow(Hwnd); FocusPage(); }
 
         if (!_shownOnce)
         {
@@ -200,6 +211,11 @@ internal abstract partial class WebSurface
         if (version != _visibilityVersion) return; // shown again meanwhile
         ShowWindow(Hwnd, Native.SW_HIDE);
         if (_cc != null) _cc.IsVisible = false; // the engine stops drawing while hidden
+        // The main menu sleeps completely while it is closed (frees CPU and some memory); widgets stay awake for updates.
+        if (!_noActivate && Core != null)
+        {
+            try { await Core.TrySuspendAsync(); } catch (Exception) { }
+        }
     }
 
     public void Toggle() { if (IsShown) Hide(); else Show(); }
@@ -284,7 +300,7 @@ internal abstract partial class WebSurface
                 if (_noActivate) { result = 3; /* MA_NOACTIVATE */ return true; }
                 return false;
             case 0x0006: // WM_ACTIVATE
-                if ((wParam & 0xFFFF) != 0) _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+                if ((wParam & 0xFFFF) != 0) FocusPage();
                 return false;
             case 0x0084: // WM_NCHITTEST
                 result = HitTest(lParam);
@@ -335,6 +351,13 @@ internal abstract partial class WebSurface
             return true;
         }
         return false;
+    }
+
+    /// <summary>Gives keyboard focus to the page. The engine can refuse while it is still starting; that's fine.</summary>
+    void FocusPage()
+    {
+        try { _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); }
+        catch (Exception) { UiThread.After(TimeSpan.FromMilliseconds(300), () => { try { _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); } catch (Exception) { } }); }
     }
 
     void SendMouse(CoreWebView2MouseEventKind kind, CoreWebView2MouseEventVirtualKeys keys, uint data, Point pt)
