@@ -211,10 +211,13 @@ internal sealed class StageSurface : WebSurface
 
     public void ShowOn(Screen screen)
     {
-        if (!EmbedInWallpaper(true)) Log.Write("A: wallpaper layer missing, showing as a normal window");
+        var embedded = EmbedInWallpaper(true);
+        if (!embedded) Log.Write("A: wallpaper layer missing, showing behind every window instead");
         var b = screen.Bounds;
         SetBounds(b.Left, b.Top, b.Width, b.Height);
         Show(new { type = "intro" });
+        // Without the wallpaper layer it must still never cover the apps in use: keep it at the very bottom.
+        if (!embedded) Native.SetWindowPos(Hwnd, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     }
 
     protected override void OnMessage(string type, JsonElement msg) => _app.HandlePlayback(type, msg);

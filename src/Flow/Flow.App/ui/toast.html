@@ -66,6 +66,8 @@
   $('x').addEventListener('click', e => { e.stopPropagation(); flow.send('dismiss'); });
   if (flow.demo) {
     document.body.style.background = '#3a3f4a';
+    window.__sent = [];
+    flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
     flow.emit({ type: 'song', title: 'Supernova', artist: 'aespa', duration: 180000, position: 0, at: Date.now(), playing: true, isPear: true, palette: ['#3F7BE2', '#5A32A8', '#1A2384'] });
     flow.emit({ type: 'visible', value: true });
   }

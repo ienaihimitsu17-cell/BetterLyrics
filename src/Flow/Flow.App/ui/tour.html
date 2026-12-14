@@ -118,6 +118,8 @@
   if (flow.demo) {
     document.body.style.background = 'linear-gradient(135deg, #1d2433, #3a2a55)';
     const q = new URLSearchParams(location.search);
+    window.__sent = [];
+    flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
     flow.emit({ type: 'targets', scale: 1, value: { widgetWindow: [1130, 560, 456, 292], widget: { card: [28, 28, 400, 236], cover: [46, 46, 64, 64], modes: [380, 70, 18, 18], edge: [148, 28, 160, 10], volume: [324, 230, 104, 16] }, strip: [200, 852, 436, 48] } });
     flow.emit({ type: 'start' });
     if (q.get('step')) setTimeout(() => show(+q.get('step')), 50);
