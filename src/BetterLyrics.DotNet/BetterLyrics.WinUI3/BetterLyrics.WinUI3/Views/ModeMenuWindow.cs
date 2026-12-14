@@ -193,7 +193,7 @@ public sealed partial class ModeMenuWindow : BaseWindow
                 Margin = new Thickness(4, 0, 4, 6),
                 Padding = new Thickness(10, 7, 10, 7),
                 CornerRadius = new CornerRadius(10),
-                Background = B(t.IsDark ? 0x1AFFFFFF : 0x0D000000),
+                Background = B(t.IsDark ? 0x1AFFFFFFu : 0x0D000000u),
                 Child = next,
             });
         }
@@ -225,7 +225,7 @@ public sealed partial class ModeMenuWindow : BaseWindow
             {
                 Padding = new Thickness(10, 6, 10, 6),
                 CornerRadius = new CornerRadius(12),
-                Background = B(on ? selected : 0x00000000),
+                Background = B(on ? selected : 0x00000000u),
                 Child = row,
             };
             var c = code;

@@ -292,7 +292,7 @@ public sealed partial class FlowWidget : Grid
     private Grid Header(FlowTokens t, double coverSize, double gap)
     {
         var cover = CoverButton(t, coverSize);
-        if (_size != WidgetSize.Small) DropShadow(cover, 6, 16, 0x4D000000, t.CoverRadius);
+        if (_size != WidgetSize.Small) DropShadow(cover, 6, 16, 0x4D000000u, t.CoverRadius);
 
         var title = Text(string.IsNullOrEmpty(_state.Title) ? "재생 중인 곡 없음" : _state.Title, 16, 700, t.Text);
         var sub = _modeOpen
@@ -323,8 +323,8 @@ public sealed partial class FlowWidget : Grid
                 activeBack: dark ? 0xFF1C1C1E : W,
                 activeText: dark ? W : t.AccentText,
                 idleText: t.Sub,
-                trackBack: dark ? 0x0F000000 : 0x47000000,
-                trackBorder: dark ? 0xFFDEDCD6 : 0x24FFFFFF));
+                trackBack: dark ? 0x0F000000u : 0x47000000u,
+                trackBorder: dark ? 0xFFDEDCD6 : 0x24FFFFFFu));
             return;
         }
 
@@ -394,7 +394,7 @@ public sealed partial class FlowWidget : Grid
             Child = _progressFill,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var seek = new Grid { Background = B(0x00000000), Padding = new Thickness(0, 6, 0, 6), Margin = new Thickness(0, -6, 0, -6) };
+        var seek = new Grid { Background = B(0x00000000u), Padding = new Thickness(0, 6, 0, 6), Margin = new Thickness(0, -6, 0, -6) };
         seek.Children.Add(_progressTrack);
         var track = _progressTrack;
         seek.Tapped += (_, e) =>
@@ -433,7 +433,7 @@ public sealed partial class FlowWidget : Grid
             Child = _volumeFill,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var volumeHit = new Grid { Background = B(0x00000000), Padding = new Thickness(0, 8, 0, 8), Margin = new Thickness(0, -8, 0, -8) };
+        var volumeHit = new Grid { Background = B(0x00000000u), Padding = new Thickness(0, 8, 0, 8), Margin = new Thickness(0, -8, 0, -8) };
         volumeHit.Children.Add(volumeTrack);
         volumeHit.Tapped += (_, e) =>
         {
@@ -479,7 +479,7 @@ public sealed partial class FlowWidget : Grid
         {
             Padding = new Thickness(10, 7, 10, 7),
             CornerRadius = new CornerRadius(10),
-            Background = B(t.IsDark ? 0x1AFFFFFF : 0x0D000000),
+            Background = B(t.IsDark ? 0x1AFFFFFFu : 0x0D000000u),
             Child = row,
         };
     }

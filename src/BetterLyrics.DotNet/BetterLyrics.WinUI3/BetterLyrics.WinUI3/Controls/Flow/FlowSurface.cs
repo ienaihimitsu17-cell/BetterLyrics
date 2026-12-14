@@ -52,7 +52,7 @@ internal sealed class FlowSurface : Grid
         if (kind == FlowStyleKind.Glass)
         {
             // WinUI 3 cannot blur what is behind a window, so the glass gets a soft dark base to stay readable.
-            _background.Children.Add(new Border { Background = B(0x73201828), Opacity = opacity });
+            _background.Children.Add(new Border { Background = B(0x73201828u), Opacity = opacity });
         }
         foreach (var layer in FlowStyles.Background(kind, palette, blurredArt, opacity)) _background.Children.Add(layer);
         _border.BorderBrush = tokens.Border is uint border ? B(border) : null;
@@ -64,10 +64,10 @@ internal sealed class FlowSurface : Grid
     {
         switch (kind)
         {
-            case FlowStyleKind.Glass: DropShadow(host, 10, 40, 0x40000000, radius); break;
-            case FlowStyleKind.AlbumColor: DropShadow(host, 0, 60, (palette.C1 & 0x00FFFFFF) | 0x73000000, radius); break;
-            case FlowStyleKind.Minimal: DropShadow(host, 8, 24, 0x2E000000, radius); break;
-            default: DropShadow(host, 20, 50, 0x73000000, radius); break;
+            case FlowStyleKind.Glass: DropShadow(host, 10, 40, 0x40000000u, radius); break;
+            case FlowStyleKind.AlbumColor: DropShadow(host, 0, 60, (palette.C1 & 0x00FFFFFFu) | 0x73000000u, radius); break;
+            case FlowStyleKind.Minimal: DropShadow(host, 8, 24, 0x2E000000u, radius); break;
+            default: DropShadow(host, 20, 50, 0x73000000u, radius); break;
         }
     }
 }
@@ -101,7 +101,7 @@ internal static class FlowModes
     /// The segmented A B C D control: the active mode is a white circle. Clicking applies the mode at once.
     /// </summary>
     public static Border Segment(double size, Action<string>? picked = null, uint activeBack = W, uint activeText = 0xFF2A1020,
-        uint idleText = 0xB8FFFFFF, uint trackBack = 0x47000000, uint trackBorder = 0x24FFFFFF)
+        uint idleText = 0xB8FFFFFF, uint trackBack = 0x47000000u, uint trackBorder = 0x24FFFFFFu)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         var active = ActiveCode;
@@ -116,7 +116,7 @@ internal static class FlowModes
                 Width = size,
                 Height = size,
                 CornerRadius = new CornerRadius(size / 2),
-                Background = B(on ? activeBack : 0x00000000),
+                Background = B(on ? activeBack : 0x00000000u),
                 Child = label,
             };
             var c = code;

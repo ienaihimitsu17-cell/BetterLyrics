@@ -156,10 +156,10 @@ internal static class FlowStyles
 
     public static FlowTokens Tokens(FlowStyleKind kind, AlbumPalette p) => kind switch
     {
-        FlowStyleKind.Glass => new(W, 0x9EFFFFFF, 0x59FFFFFF, 0x38FFFFFF, W, W, 0xFF1A1020, W, 12, 18, 0x38FFFFFF, true),
-        FlowStyleKind.AlbumColor => new(W, 0xBFFFFFFF, 0x73FFFFFF, 0x47FFFFFF, p.Tint, p.Tint, p.Deep, p.Tint, 16, 22, null, true),
+        FlowStyleKind.Glass => new(W, 0x9EFFFFFF, 0x59FFFFFFu, 0x38FFFFFFu, W, W, 0xFF1A1020, W, 12, 18, 0x38FFFFFFu, true),
+        FlowStyleKind.AlbumColor => new(W, 0xBFFFFFFF, 0x73FFFFFFu, 0x47FFFFFFu, p.Tint, p.Tint, p.Deep, p.Tint, 16, 22, null, true),
         FlowStyleKind.Minimal => new(0xFF1C1C1E, 0xFF6E6E73, 0xFFB0B0B5, 0xFFE2E0DA, 0xFF1C1C1E, p.C1, W, p.C1, 6, 10, 0xFFDEDCD6, false),
-        _ => new(W, 0xB8FFFFFF, 0x6BFFFFFF, 0x40FFFFFF, W, W, 0xFF2A1020, W, 12, 26, 0x1FFFFFFF, true),
+        _ => new(W, 0xB8FFFFFF, 0x6BFFFFFFu, 0x40FFFFFFu, W, W, 0xFF2A1020, W, 12, 26, 0x1FFFFFFFu, true),
     };
 
     /// <summary>
@@ -172,7 +172,7 @@ internal static class FlowStyles
         {
             case FlowStyleKind.Glass:
                 // The window's acrylic blurs what is behind; this is the white glass tint on top.
-                yield return new Border { Background = B(0x1AFFFFFF), Opacity = opacity };
+                yield return new Border { Background = B(0x1AFFFFFFu), Opacity = opacity };
                 break;
 
             case FlowStyleKind.AlbumColor:

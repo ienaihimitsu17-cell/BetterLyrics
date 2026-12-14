@@ -63,7 +63,7 @@ public sealed partial class DisplaySettingsControl : UserControl
         page.Children.Add(LayoutSection());
 
         // Mockup: dark wash over the album colours, radius 22.
-        var panel = new Grid { CornerRadius = new CornerRadius(22), BorderBrush = B(0x1AFFFFFF), BorderThickness = new Thickness(1) };
+        var panel = new Grid { CornerRadius = new CornerRadius(22), BorderBrush = B(0x1AFFFFFFu), BorderThickness = new Thickness(1) };
         panel.Children.Add(new Border { Background = Linear(180, 1, 1, (0xFFFF7A59, 0), (0xFFC23B6F, 0.55), (0xFF3B1E6E, 1)) });
         panel.Children.Add(new Border { Background = Linear(180, 1, 1, (0xD10E0A12, 0), (0xE60E0A12, 1)) });
         panel.Children.Add(page);
@@ -90,7 +90,7 @@ public sealed partial class DisplaySettingsControl : UserControl
         sliders.Children.Add(SliderRow("배경 흐림 정도", App.FlowBlurPercent, 0, 100, "%", v => App.FlowBlurPercent = v));
         sliders.Children.Add(SliderRow("위젯 투명도", App.FlowTransparencyPercent, 0, 90, "%", v => App.FlowTransparencyPercent = v));
         sliders.Children.Add(SliderRow("모서리 둥글기", App.FlowCornerRadius, 0, 36, "px", v => App.FlowCornerRadius = v));
-        var sliderPanel = new Border { Background = B(0x0DFFFFFF), CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 16, 18, 16), Child = sliders };
+        var sliderPanel = new Border { Background = B(0x0DFFFFFFu), CornerRadius = new CornerRadius(14), Padding = new Thickness(18, 16, 18, 16), Child = sliders };
 
         return Column(12, Text("스타일", 14, 700), grid, sliderPanel);
     }
@@ -129,7 +129,7 @@ public sealed partial class DisplaySettingsControl : UserControl
             Background = B(0xFF1C1A22),
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(10),
-            BorderBrush = B(selected ? W : 0x24FFFFFF),
+            BorderBrush = B(selected ? W : 0x24FFFFFFu),
             BorderThickness = new Thickness(selected ? 2 : 1),
             Child = Column(8, preview, label),
         };
@@ -168,9 +168,9 @@ public sealed partial class DisplaySettingsControl : UserControl
         valueText.TextAlignment = TextAlignment.Right;
 
         var fill = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = B(W), HorizontalAlignment = HorizontalAlignment.Left };
-        var track = new Grid { Height = 4, CornerRadius = new CornerRadius(2), Background = B(0x2EFFFFFF), VerticalAlignment = VerticalAlignment.Center };
+        var track = new Grid { Height = 4, CornerRadius = new CornerRadius(2), Background = B(0x2EFFFFFFu), VerticalAlignment = VerticalAlignment.Center };
         track.Children.Add(fill);
-        var hit = new Grid { Background = B(0x00000000), Height = 22 };
+        var hit = new Grid { Background = B(0x00000000u), Height = 22 };
         hit.Children.Add(track);
 
         var current = value;
@@ -209,7 +209,7 @@ public sealed partial class DisplaySettingsControl : UserControl
             var chip = new Border
             {
                 Padding = new Thickness(12, 6, 12, 6),
-                Background = B(on ? W : 0x14FFFFFF),
+                Background = B(on ? W : 0x14FFFFFFu),
                 Child = Text(FlowModes.Label(code), 12, 700, on ? 0xFF1A1020 : 0xB3FFFFFF),
             };
             Pill(chip);
@@ -231,7 +231,7 @@ public sealed partial class DisplaySettingsControl : UserControl
         }
         var picture = new Border
         {
-            Background = B(0x0DFFFFFF),
+            Background = B(0x0DFFFFFFu),
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(18),
             Child = records.Count == 0
@@ -290,7 +290,7 @@ public sealed partial class DisplaySettingsControl : UserControl
                 Width = w,
                 Height = h,
                 CornerRadius = new CornerRadius(4),
-                Background = B(accent ? 0xD9FF7A59 : 0x1AFFFFFF),
+                Background = B(accent ? 0xD9FF7A59 : 0x1AFFFFFFu),
                 Child = h >= 10 ? label : null,
             };
             ToolTipService.SetToolTip(box, record.Name);
