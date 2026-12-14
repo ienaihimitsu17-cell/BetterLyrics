@@ -199,13 +199,13 @@ public partial class App : Application
         yield return new((int)Cmd.Normal, "보통", s.WidgetSize == WidgetSize.Normal);
         yield return new((int)Cmd.Large, "크게", s.WidgetSize == WidgetSize.Large);
         yield return Services.MenuItem.Separator;
-        yield return new(0, "스타일", Children:
-        [
+        yield return new(0, "스타일", Children: new Services.MenuItem[]
+        {
             new((int)Cmd.StyleCover, "앨범 배경", s.WidgetStyle == WidgetStyle.Cover),
             new((int)Cmd.StyleAlbum, "앨범 색", s.WidgetStyle == WidgetStyle.Album),
             new((int)Cmd.StyleMinimal, "미니멀", s.WidgetStyle == WidgetStyle.Minimal),
             new((int)Cmd.StyleGlass, "글래스", s.WidgetStyle == WidgetStyle.Glass),
-        ]);
+        });
         yield return new((int)Cmd.Reset, "제자리로 (오른쪽 아래)");
     }
 
