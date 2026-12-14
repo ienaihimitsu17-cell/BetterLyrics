@@ -596,7 +596,13 @@ public sealed partial class NowPlayingWindow : BaseWindow,
 
     private void LyricsWindowStatus_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LyricsWindowStatus.UseFlowWidget)) DispatcherQueue.TryEnqueue(ApplyFlowWidget);
+        if (e.PropertyName == nameof(LyricsWindowStatus.UseFlowWidget)) DispatcherQueue.TryEnqueue(() =>
+        {
+            ApplyFlowWidget();
+            // Switched on while open (e.g. a mode's old default window being upgraded): take the widget's size.
+            if (LyricsWindowStatus.UseFlowWidget && !LyricsWindowStatus.IsWallpaper && !LyricsWindowStatus.IsPinToTaskbar)
+                _windowManagerProvider.MoveAndResize(this, LyricsWindowStatus.WindowBounds);
+        });
     }
 
     /// <summary>Shows the player widget instead of the lyrics page (or back), per <see cref="LyricsWindowStatus.UseFlowWidget"/>.</summary>
