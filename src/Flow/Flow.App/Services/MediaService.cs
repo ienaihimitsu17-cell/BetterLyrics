@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Microsoft.UI.Dispatching;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -32,7 +31,6 @@ internal sealed class MediaService
 {
     public const string PearAppId = "com.github.th-ch.youtube-music";
 
-    readonly DispatcherQueue _ui;
     GlobalSystemMediaTransportControlsSessionManager? _manager;
     GlobalSystemMediaTransportControlsSession? _session;
     string _artKey = "";
@@ -46,7 +44,7 @@ internal sealed class MediaService
 
     public static string ArtFolder { get; } = Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "art")).FullName;
 
-    public MediaService(DispatcherQueue ui) => _ui = ui;
+    public MediaService() { }
 
     public async Task StartAsync()
     {
@@ -100,7 +98,7 @@ internal sealed class MediaService
                 if (now != Current)
                 {
                     Current = now;
-                    _ui.TryEnqueue(() => Changed?.Invoke(now));
+                    UiThread.Run(() => Changed?.Invoke(now));
                 }
             }
             catch (Exception ex) { Log.Write($"media read failed: {ex.Message}"); }

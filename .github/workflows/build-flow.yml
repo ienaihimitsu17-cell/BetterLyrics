@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet publish src/Flow/Flow.App/Flow.App.csproj `
-            -c Release -r win-x64 -p:Platform=x64 `
+            -c Release -r win-x64 -p:Platform=x64 --self-contained true `
             -o out/Flow
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $size = (Get-ChildItem out/Flow -Recurse | Measure-Object Length -Sum).Sum / 1MB

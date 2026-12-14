@@ -21,6 +21,8 @@ internal static class FlowPaths
 
 internal enum WidgetSize { Small, Normal, Large }
 
+internal sealed record RecentSong(string VideoId, string Title, string Artist, string? Image);
+
 /// <summary>Widget looks from the mockup: 앨범 배경 / 앨범 색 / 미니멀 / 글래스.</summary>
 internal enum WidgetStyle { Cover, Album, Minimal, Glass }
 
@@ -36,6 +38,14 @@ internal sealed class FlowSettings
     public int? WidgetBottom { get; set; }
 
     public int PearPort { get; set; } = 26538;
+
+    /// <summary>The last Pear song Flow saw, for "이어서 듣기" on the main menu.</summary>
+    public RecentSong? LastSong { get; set; }
+
+    /// <summary>Switch A/B/C/D by itself (game → C, away → A). Saved now, used when modes arrive.</summary>
+    public bool AutoMode { get; set; } = true;
+
+    public string Mode { get; set; } = "B";
 
     /// <summary>Access token Pear hands out after the user allows Flow once. Local to this PC.</summary>
     public string PearToken { get; set; } = "";

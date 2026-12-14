@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Flow: our own music + lyrics app. Screens are the approved mockup HTML (ui/), shown in WebView2.
-       Stage 1: tray, the player widget with live song info, and a usage meter. -->
+  <!-- Flow: our own music + lyrics app. Screens are the approved mockup HTML (ui/), drawn by WebView2 into
+       plain Win32 windows through DirectComposition (real transparency, no XAML layer). -->
   <PropertyGroup>
     <Version>0.1.0</Version>
     <Product>Flow</Product>
@@ -14,11 +14,8 @@
     <ApplicationIcon>Assets\Flow.ico</ApplicationIcon>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
-    <UseWinUI>true</UseWinUI>
-    <!-- Unpackaged + self-contained: Flow.exe runs from any folder, no certificate or install step. -->
-    <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <SelfContained>true</SelfContained>
+    <!-- Plain .NET Windows app: Flow.exe runs from any folder, no certificate or install step.
+         The cloud build publishes it self-contained; a local build uses the installed .NET. -->
     <SatelliteResourceLanguages>en;ko</SatelliteResourceLanguages>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
@@ -33,9 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
-    <PackageReference Include="WinUIEx" Version="2.9.3" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
 
 </Project>

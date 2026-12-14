@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Flow.Music;
 
 namespace Flow.Services;
 
@@ -12,7 +13,7 @@ namespace Flow.Services;
 internal sealed class PearClient
 {
     const string ClientId = "Flow";
-    readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     readonly SemaphoreSlim _authLock = new(1, 1);
     DateTime _unreachableUntil;
 
@@ -61,7 +62,63 @@ internal sealed class PearClient
         return r is { IsSuccessStatusCode: true };
     }
 
-    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json)
+    // ---- music: what's playing, what's next, search, browse, play ----
+
+    public sealed record SongRef(string VideoId, string Title, string Artist, string? Image, string? PlaylistId);
+
+    static SongRef? ReadSong(JsonElement r)
+    {
+        string? S(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        var id = S("videoId");
+        if (string.IsNullOrEmpty(id)) return null;
+        return new SongRef(id, S("alternativeTitle") ?? S("title") ?? "", S("artist") ?? "", S("imageSrc"), S("playlistId"));
+    }
+
+    public async Task<SongRef?> CurrentSongAsync() => await GetJsonAsync("/api/v1/song-info") is { } r ? ReadSong(r) : null;
+    public async Task<SongRef?> NextSongAsync() => await GetJsonAsync("/api/v1/queue/next") is { } r ? ReadSong(r) : null;
+
+    public async Task<MusicPage?> SearchAsync(string query, string? filterParams = null)
+    {
+        var body = new Dictionary<string, string> { ["query"] = query.Trim() };
+        if (!string.IsNullOrEmpty(filterParams)) body["params"] = filterParams;
+        return await PostJsonAsync("/api/v1/search", body) is { } r ? YtMusicParser.ParsePage(r) : null;
+    }
+
+    public async Task<MusicPage?> BrowseAsync(string browseId, string? browseParams = null)
+    {
+        var body = new Dictionary<string, string> { ["browseId"] = browseId };
+        if (!string.IsNullOrEmpty(browseParams)) body["params"] = browseParams;
+        return await PostJsonAsync("/api/v1/browse", body) is { } r ? YtMusicParser.ParsePage(r) : null;
+    }
+
+    /// <summary>Plays a song (with its radio) or a whole playlist/album, like clicking it in YouTube Music.</summary>
+    public async Task<bool> PlayAsync(string? videoId, string? playlistId)
+    {
+        var body = new Dictionary<string, string>();
+        if (!string.IsNullOrEmpty(videoId)) body["videoId"] = videoId;
+        if (!string.IsNullOrEmpty(playlistId)) body["playlistId"] = playlistId;
+        if (body.Count == 0) return false;
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/play-item", JsonSerializer.Serialize(body), 10);
+        return r is { IsSuccessStatusCode: true };
+    }
+
+    async Task<JsonElement?> GetJsonAsync(string path)
+    {
+        using var r = await SendAsync(HttpMethod.Get, path, null, 5);
+        if (r is not { IsSuccessStatusCode: true } || r.StatusCode == HttpStatusCode.NoContent) return null;
+        try { using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); return doc.RootElement.Clone(); }
+        catch (JsonException) { return null; }
+    }
+
+    async Task<JsonElement?> PostJsonAsync(string path, Dictionary<string, string> body)
+    {
+        using var r = await SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), 15);
+        if (r is not { IsSuccessStatusCode: true }) return null;
+        try { using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); return doc.RootElement.Clone(); }
+        catch (JsonException) { return null; }
+    }
+
+    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3)
     {
         if (DateTime.UtcNow < _unreachableUntil) return null;
         for (var attempt = 0; attempt < 2; attempt++)
@@ -73,7 +130,8 @@ internal sealed class PearClient
                 using var req = new HttpRequestMessage(method, BaseUrl + path);
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 if (json != null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
-                var res = await _http.SendAsync(req);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+                var res = await _http.SendAsync(req, cts.Token);
                 if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                 {
                     res.Dispose();

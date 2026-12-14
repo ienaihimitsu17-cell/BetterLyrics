@@ -1,0 +1,50 @@
+using System.Runtime.InteropServices;
+using Flow.Services;
+
+namespace Flow;
+
+internal static partial class Program
+{
+    /// <summary>Sent to an already running Flow when Flow.exe is started again: "show the main menu".</summary>
+    public const uint WM_SHOW_HOME = Native.WM_APP + 7;
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        using var single = new Mutex(true, @"Local\Flow.SingleInstance", out var first);
+        if (!first)
+        {
+            var other = FindWindow("FlowHost", "Flow");
+            if (other != 0) Native.PostMessage(other, WM_SHOW_HOME, 0, 0);
+            return;
+        }
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write($"crash: {e.ExceptionObject}");
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write($"task: {e.Exception}"); e.SetObserved(); };
+
+        var host = new MessageWindow();
+        var ui = new UiThread(host);
+        SynchronizationContext.SetSynchronizationContext(ui);
+
+        var app = new FlowApp(host, autostart: args.Contains("--autostart"));
+        UiThread.Run(app.Start);
+
+        while (GetMessage(out var msg, 0, 0, 0) > 0)
+        {
+            TranslateMessage(ref msg);
+            DispatchMessage(ref msg);
+        }
+        Log.Write("bye");
+    }
+
+    public static void Quit() => PostQuitMessage(0);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MSG { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public Native.POINT pt; public uint lPrivate; }
+
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, nint hWnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern nint DispatchMessage(ref MSG msg);
+    [DllImport("user32.dll")] static extern void PostQuitMessage(int code);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint FindWindow(string cls, string? title);
+}
