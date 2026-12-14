@@ -85,6 +85,20 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty]
     public partial int FlowCornerRadius { get; set; } = 26;
 
+    /// <summary>
+    /// Automatic mode switching (mockup 전체 구조): fullscreen game → C, away → A, otherwise B.
+    /// Picking a mode by hand turns it off until "자동으로 돌아가기".
+    /// </summary>
+    [ObservableProperty]
+    public partial bool AutoModeEnabled { get; set; } = true;
+
+    /// <summary>Minutes without mouse/keyboard input before the automatic mode treats you as away.</summary>
+    [ObservableProperty]
+    public partial int AutoModeIdleMinutes { get; set; } = 5;
+
+    /// <summary>Set once the Flow song-change notification has been switched on by default.</summary>
+    public bool FlowNotificationDefaultApplied { get; set; }
+
     /// <summary>Recent searches of the music panel, newest first.</summary>
     [ObservableProperty]
     public partial List<string> MusicRecentSearches { get; set; } = [];

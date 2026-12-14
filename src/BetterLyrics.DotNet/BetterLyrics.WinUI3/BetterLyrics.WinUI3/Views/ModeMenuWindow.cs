@@ -146,6 +146,7 @@ public sealed partial class ModeMenuWindow : BaseWindow
         _state.Changed += OnChanged;
         _state.StyleChanged += OnChanged;
         _modes.StateChanged += OnChanged;
+        Services.AutoModeService.Instance.Changed += OnChanged;
     }
 
     private void Detach()
@@ -156,6 +157,7 @@ public sealed partial class ModeMenuWindow : BaseWindow
         _state.Changed -= OnChanged;
         _state.StyleChanged -= OnChanged;
         _modes.StateChanged -= OnChanged;
+        Services.AutoModeService.Instance.Changed -= OnChanged;
     }
 
     private void OnChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(Build);
@@ -198,8 +200,62 @@ public sealed partial class ModeMenuWindow : BaseWindow
             });
         }
 
-        // Modes
+        // Automatic switching (mockup: "자동일 때" / "직접 고른 뒤")
+        var auto = Services.AutoModeService.Instance;
         var active = FlowModes.ActiveCode;
+        var activeLabel = active == null ? "모드" : FlowModes.Label(active);
+        var autoIcon = new Grid { Width = 26, Height = 26, Children = { Icon("auto", t.Text, 18) }, VerticalAlignment = VerticalAlignment.Center };
+        if (auto.Enabled)
+        {
+            var now = auto.Desired switch
+            {
+                "C" => "지금: C 게임형 · 게임 끄면 B",
+                "A" => "지금: A 감상형 · 돌아오면 B",
+                _ => "지금: B 작업형 · 게임 켜면 C",
+            };
+            var texts = Column(1, Text("자동", 13, 700, t.Text), Text(now, 11, 500, t.Sub));
+            texts.VerticalAlignment = VerticalAlignment.Center;
+            column.Children.Add(new Border
+            {
+                Padding = new Thickness(10, 6, 10, 6),
+                CornerRadius = new CornerRadius(12),
+                Background = B(selected),
+                Child = Bar(10, autoIcon, texts, Icon("check", t.Text, 16)),
+            });
+        }
+        else
+        {
+            column.Children.Add(new Border
+            {
+                Margin = new Thickness(4, 2, 4, 6),
+                Padding = new Thickness(10, 8, 10, 8),
+                CornerRadius = new CornerRadius(10),
+                Background = B(t.IsDark ? 0x24FFFFFFu : 0x0F000000u),
+                Child = new TextBlock
+                {
+                    Text = $"게임을 켜도 {activeLabel} 유지 · 자동으로 돌아가려면 아래를 누르세요",
+                    FontSize = 11,
+                    FontFamily = Font(500),
+                    LineHeight = 16,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = B(t.Text),
+                },
+            });
+            var texts = Column(1, Text("자동으로 돌아가기", 13, 700, t.Text), Text($"지금은 직접 고른 {activeLabel} 사용 중", 11, 500, t.Sub));
+            texts.VerticalAlignment = VerticalAlignment.Center;
+            column.Children.Add(Click(new Border
+            {
+                Padding = new Thickness(10, 6, 10, 6),
+                CornerRadius = new CornerRadius(12),
+                Child = Bar(10, autoIcon, texts, null),
+            }, () =>
+            {
+                HideMenu();
+                auto.Resume();
+            }));
+        }
+
+        // Modes
         foreach (var code in FlowModes.Codes)
         {
             var mode = FlowModes.Mode(code);
@@ -217,15 +273,17 @@ public sealed partial class ModeMenuWindow : BaseWindow
                 Child = letter,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            var description = code == "D" ? "Ctrl+Alt+H" : mode?.Description ?? string.Empty;
-            var texts = Column(1, Text(mode?.Name ?? code, 13, 700, t.Text), Text(description, 11, 500, t.Sub));
-            texts.VerticalAlignment = VerticalAlignment.Center;
-            var row = Bar(10, box, texts, on ? Icon("check", t.Text, 16) : null);
+            var description = on ? (auto.Enabled ? "자동이 고른 모드" : "직접 선택")
+                : code == "D" ? "Ctrl+Alt+H" : mode?.Description ?? string.Empty;
+            var modeTexts = Column(1, Text(mode?.Name ?? code, 13, 700, t.Text), Text(description, 11, 500, t.Sub));
+            modeTexts.VerticalAlignment = VerticalAlignment.Center;
+            FrameworkElement? mark = !on ? null : auto.Enabled ? Text("지금", 11, 500, t.Sub) : Icon("check", t.Text, 16);
+            var row = Bar(10, box, modeTexts, mark);
             var item = new Border
             {
                 Padding = new Thickness(10, 6, 10, 6),
                 CornerRadius = new CornerRadius(12),
-                Background = B(on ? selected : 0x00000000u),
+                Background = B(on && !auto.Enabled ? selected : 0x00000000u),
                 Child = row,
             };
             var c = code;

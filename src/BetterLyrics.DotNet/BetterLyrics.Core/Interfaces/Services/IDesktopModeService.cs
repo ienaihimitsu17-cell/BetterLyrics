@@ -13,7 +13,11 @@ public interface IDesktopModeService
     /// <summary>True when every open lyrics window is locked (and at least one is open).</summary>
     bool AreWindowsLocked { get; }
 
+    /// <summary>Applies a mode picked by hand (this also stops the automatic mode switching).</summary>
     void ApplyMode(string code);
+
+    /// <summary>Applies a mode chosen by the automatic switcher (keeps it running).</summary>
+    void ApplyModeAutomatically(string code);
 
     /// <summary>Stores the lyrics windows that are open right now as the given mode.</summary>
     void SaveOpenWindowsAsMode(string code);

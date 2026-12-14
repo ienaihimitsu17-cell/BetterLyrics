@@ -609,14 +609,21 @@ public sealed partial class NowPlayingWindow : BaseWindow,
     private void ApplyFlowWidget()
     {
         var use = LyricsWindowStatus.UseFlowWidget;
-        if (use && _flowWidget == null)
+        if (use && FlowWidgetHost.Children.Count == 0)
         {
-            _flowWidget = new Controls.FlowWidget(this, LyricsWindowStatus);
-            FlowWidgetHost.Children.Add(_flowWidget);
+            if (LyricsWindowStatus.IsPinToTaskbar)
+            {
+                FlowWidgetHost.Children.Add(new Controls.FlowTaskbarStrip()); // mockup 작업표시줄 가사
+            }
+            else
+            {
+                _flowWidget = new Controls.FlowWidget(this, LyricsWindowStatus);
+                FlowWidgetHost.Children.Add(_flowWidget);
+            }
         }
-        else if (!use && _flowWidget != null)
+        else if (!use && FlowWidgetHost.Children.Count > 0)
         {
-            FlowWidgetHost.Children.Remove(_flowWidget);
+            FlowWidgetHost.Children.Clear();
             _flowWidget = null;
         }
 

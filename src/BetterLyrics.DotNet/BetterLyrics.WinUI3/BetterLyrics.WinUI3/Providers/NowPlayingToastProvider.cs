@@ -17,62 +17,62 @@ public class NowPlayingToastProvider : INowPlayingToastProvider
     private readonly ISettingsService _settingsService = Ioc.Default.GetRequiredService<ISettingsService>();
     private readonly IAppUIThreadProvider _appUIThreadProvider = Ioc.Default.GetRequiredService<IAppUIThreadProvider>();
 
-    private readonly List<NowPlayingToastWindow> _overlayWindows = [];
     private bool _isInitialized;
 
     public void Initialize()
     {
-        if (_isInitialized) return;
-
-        var displayAreas = DisplayArea.FindAll();
-
-        for (var i = 0; i < displayAreas.Count; i++)
-        {
-            var display = displayAreas[i];
-            if (display == null) continue;
-
-            var window = new NowPlayingToastWindow();
-            // Position gets updated in ShowAsync based on current settings
-            _overlayWindows.Add(window);
-        }
-
+        // Flow cards are created on first use (see ShowAsync).
         _isInitialized = true;
     }
 
+    private readonly List<FlowToastWindow> _flowWindows = [];
+
+    /// <summary>
+    /// Shows the Flow song card (mockup 상세 2). During a fullscreen game it goes to another monitor's corner.
+    /// </summary>
     public async Task ShowAsync(SongInfo song, byte[]? albumArtBytes)
     {
-        if (!_isInitialized) Initialize();
-
-        var showOnAll = _settingsService.AppSettings.GeneralSettings.NowPlayingNotificationAllMonitors;
-        var corner = _settingsService.AppSettings.GeneralSettings.NowPlayingNotificationCorner;
-        var primaryDisplay = DisplayArea.Primary;
-
-        var displayAreas = DisplayArea.FindAll();
-
-        // Ensure we have enough windows if display count changed
-        if (displayAreas.Count > _overlayWindows.Count)
+        var art = await FlowArtAsync(albumArtBytes);
+        _appUIThreadProvider.Execute(() =>
         {
-            for (var i = _overlayWindows.Count; i < displayAreas.Count; i++)
+            var general = _settingsService.AppSettings.GeneralSettings;
+            var corner = general.NowPlayingNotificationCorner;
+            var displays = DisplayArea.FindAll();
+            var targets = new List<DisplayArea>();
+            var game = Services.AutoModeService.Instance.FullscreenMonitor;
+            if (game is { } g)
             {
-                _overlayWindows.Add(new NowPlayingToastWindow());
+                for (var i = 0; i < displays.Count; i++)
+                {
+                    var b = displays[i].OuterBounds;
+                    var overlaps = b.X < g.X + g.Width && g.X < b.X + b.Width && b.Y < g.Y + g.Height && g.Y < b.Y + b.Height;
+                    if (!overlaps) { targets.Add(displays[i]); break; }
+                }
+                if (targets.Count == 0) return; // single monitor with a game on it: stay out of the way
             }
-        }
+            else if (general.NowPlayingNotificationAllMonitors)
+            {
+                for (var i = 0; i < displays.Count; i++) targets.Add(displays[i]);
+            }
+            else
+            {
+                targets.Add(DisplayArea.Primary);
+            }
 
-        for (var i = 0; i < displayAreas.Count; i++)
+            while (_flowWindows.Count < targets.Count) _flowWindows.Add(new FlowToastWindow());
+            for (var i = 0; i < targets.Count; i++)
+                _flowWindows[i].ShowCard(targets[i].WorkArea, corner, song.Title, song.Artist, art);
+        });
+    }
+
+    private static async Task<Microsoft.UI.Xaml.Media.ImageSource?> FlowArtAsync(byte[]? bytes)
+    {
+        var tcs = new TaskCompletionSource<Microsoft.UI.Xaml.Media.ImageSource?>();
+        Ioc.Default.GetRequiredService<IAppUIThreadProvider>().Execute(async () =>
         {
-            var display = displayAreas[i];
-            var window = _overlayWindows[i];
-
-            if (!showOnAll && display.DisplayId.Value != primaryDisplay.DisplayId.Value)
-            {
-                continue;
-            }
-
-            _appUIThreadProvider.Execute(() =>
-            {
-                window.Init(display, corner);
-                _ = window.ShowAsync(song, albumArtBytes);
-            });
-        }
+            try { tcs.TrySetResult(await Controls.Flow.FlowStyles.ArtAsync(bytes, 96)); }
+            catch (System.Exception) { tcs.TrySetResult(null); }
+        });
+        return await tcs.Task;
     }
 }

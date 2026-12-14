@@ -260,6 +260,10 @@ public partial class App : Application
         _ = Ioc.Default.GetRequiredService<IGlobalShortcutService>();
         RegisterModeShortcuts();
 
+        // 모드 자동 전환 (게임 전체화면 → C, 자리 비움 → A, 평소 → B)
+        Services.AutoModeService.Instance.Start();
+        EnableFlowNotificationOnce(settingsService);
+
         // 初始化 Wallpaper Engine 联动所需的配置读取
         await Ioc.Default.GetRequiredService<IWallpaperEngineService>().InitializeAsync();
 
@@ -279,6 +283,15 @@ public partial class App : Application
             var code = codes[i];
             provider.UpdateHotKey(900 + i, ["Ctrl", "Alt", $"Number{i + 1}"], () => Controls.Flow.FlowModes.Apply(code));
         }
+    }
+
+    /// <summary>The Flow song-change notification is part of the approved design, so it is switched on once.</summary>
+    private static void EnableFlowNotificationOnce(ISettingsService settingsService)
+    {
+        var app = settingsService.AppSettings;
+        if (app.FlowNotificationDefaultApplied) return;
+        app.FlowNotificationDefaultApplied = true;
+        app.GeneralSettings.ShowNowPlayingNotification = true;
     }
 
     private static void EnsureLyricsSearchProvidersInfo()

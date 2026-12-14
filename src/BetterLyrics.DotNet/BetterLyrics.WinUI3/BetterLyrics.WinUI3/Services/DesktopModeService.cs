@@ -122,6 +122,14 @@ public class DesktopModeService : IDesktopModeService
 
     public void ApplyMode(string code)
     {
+        AppSettings.AutoModeEnabled = false;
+        ApplyModeCore(code);
+    }
+
+    public void ApplyModeAutomatically(string code) => ApplyModeCore(code);
+
+    private void ApplyModeCore(string code)
+    {
         var mode = FindMode(code);
         if (mode == null) return;
 
@@ -304,8 +312,9 @@ public class DesktopModeService : IDesktopModeService
                 UseWidget(widget, FlowWidget.NormalSize, left.Bounds);
                 created.Add(widget);
 
-                var taskbar = New(LyricsWindowMode.Taskbar, "B · 작업표시줄 가사", right.Info, right.Bounds);
+                var taskbar = New(LyricsWindowMode.Taskbar, TaskbarName, right.Info, right.Bounds);
                 taskbar.WindowBounds = taskbar.GetTaskbarDemoBounds();
+                taskbar.UseFlowWidget = true; // mockup 작업표시줄 가사: cover + karaoke line + time
                 created.Add(taskbar);
                 break;
             }
@@ -323,7 +332,7 @@ public class DesktopModeService : IDesktopModeService
         return created.Select(c => c.Id).ToList();
     }
 
-    private const string WidgetName = "B · 작은 위젯", PlayerName = "C · 플레이어";
+    private const string WidgetName = "B · 작은 위젯", PlayerName = "C · 플레이어", TaskbarName = "B · 작업표시줄 가사";
 
     /// <summary>
     /// Turns a window into the mockup player widget: B = 보통 in the bottom-right corner, C = 크게 at the
@@ -352,6 +361,7 @@ public class DesktopModeService : IDesktopModeService
         {
             if (record.Name == WidgetName) UseWidget(record, FlowWidget.NormalSize, record.MonitorBounds);
             else if (record.Name == PlayerName) UseWidget(record, FlowWidget.LargeSize, record.MonitorBounds);
+            else if (record.Name == TaskbarName) record.UseFlowWidget = true;
         }
     }
 
