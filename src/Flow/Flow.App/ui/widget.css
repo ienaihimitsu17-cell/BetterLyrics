@@ -179,34 +179,46 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; bo
   color: var(--accent-text);
 }
 
-/* karaoke line: a dim copy underneath and a lit copy whose window slides open (transforms only) */
-.now {
-  position: relative;
-  display: inline-block;
-  align-self: flex-start;
-  max-width: 100%;
-  vertical-align: top;
+/* lyrics stack (lyrics.js): lines are placed with transforms; words light up one by one */
+.stack { position: relative; overflow: hidden; min-width: 0; }
+.stack .ln {
+  position: absolute; left: 0; top: 0;
+  width: max-content;
+  white-space: nowrap;
+  transform-origin: 0 0;
+  font-size: var(--size);
   font-weight: 900;
   line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  color: var(--dim);
+  will-change: transform, opacity;
 }
-.now .base { display: block; overflow: hidden; text-overflow: ellipsis; }
-.now .lit {
-  position: absolute; top: 0; bottom: 0; left: 0; right: -16px; /* extra room so the soft edge ends past the last letter */
-  overflow: hidden;
-  transform: translateX(-100%);
-  will-change: transform;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
-          mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+.ln .w { position: relative; display: inline-block; }
+.ln .w .b { color: var(--dim); }
+.ln .w .l { position: absolute; left: 0; top: 0; color: var(--text); opacity: 0; will-change: opacity, transform; }
+.ln.done .w .l { opacity: 1; }
+.ln.note .w .b { color: var(--sub); font-weight: 700; }
+.ln.note .w .l { display: none; }
+.card[data-style="cover"] .ln .w .l { text-shadow: 0 0 14px rgba(255,255,255,.28); }
+.card[data-style="album"] .ln .w .l { text-shadow: 0 0 14px rgba(255,230,200,.6); }
+.card[data-style="glass"] .ln .w .l { text-shadow: 0 0 12px rgba(255,220,200,.5); }
+
+/* hover bar above the card */
+.bar-top {
+  position: absolute; right: calc(var(--pad) + 8px); top: 2px;
+  height: 22px; padding: 0 4px 0 10px;
+  display: flex; align-items: center; gap: 2px;
+  border-radius: 999px;
+  background: rgba(20, 16, 26, .78);
+  box-shadow: 0 4px 14px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.12);
+  color: rgba(255,255,255,.85);
+  opacity: 0; transform: translateY(6px) scale(.96);
+  transition: opacity .22s ease, transform .32s cubic-bezier(.19, 1, .22, 1);
+  pointer-events: none;
 }
-.now .lit .in { display: block; color: var(--text); transform: translateX(100%); will-change: transform; }
-.card[data-style="album"] .now .in { text-shadow: 0 0 12px rgba(255,230,200,.6); }
-.card[data-style="glass"] .now .in { text-shadow: 0 0 10px rgba(255,220,200,.55); }
-.now.plain { color: var(--text); }
-.now.note { color: var(--sub); font-weight: 700; }
-.dimline { color: var(--dim); font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.hover .bar-top { opacity: 1; transform: none; pointer-events: auto; }
+.bar-top .grip { width: 18px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.45); margin-right: 6px; }
+.bar-top .tb { width: 20px; height: 20px; border-radius: 10px; }
+.bar-top .tb:hover { background: rgba(255,255,255,.14); opacity: 1; }
+.card[data-size="small"]:not(.expanded) ~ .bar-top, body.small-collapsed .bar-top { opacity: 0; pointer-events: none; }
 
 .enter { animation: enter .36s cubic-bezier(.2, .8, .2, 1); }
 @keyframes enter { from { transform: translateY(9px); opacity: .25; } to { transform: none; opacity: 1; } }
@@ -235,7 +247,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; bo
 .small .cover { width: 58px; height: 58px; }
 .small .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .small .sub { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.small .now { font-size: 14px; }
+.small .stack { height: 19px; }
 .small .play { width: 34px; height: 34px; }
 
 /* ---------- layer: full (normal 400 × 236, large 420 × 520) ---------- */
@@ -244,21 +256,16 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; bo
 .full .head { display: flex; gap: 14px; align-items: center; }
 .full .cover { width: 64px; height: 64px; }
 .full .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.full .lyr { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.full .lyr .prev { font-size: 12px; font-weight: 400; }
-.full .lyr .now { font-size: 18px; }
-.full .lyr .next1, .full .lyr .next2 { display: none; }
+.full .lyr { min-width: 0; }
+.full .lyr .stack { height: 44px; }
 .full .controls { gap: 18px; }
 .full .play { width: 34px; height: 34px; }
 .full .vol .bar { width: 90px; }
 
 .card[data-size="large"] .full { width: 420px; height: 520px; padding: 22px; gap: 16px; }
 .card[data-size="large"] .full .cover { width: 84px; height: 84px; }
-.card[data-size="large"] .full .lyr { flex: 1; gap: 12px; justify-content: center; }
-.card[data-size="large"] .full .lyr .prev { font-size: 16px; font-weight: 900; }
-.card[data-size="large"] .full .lyr .now { font-size: 24px; }
-.card[data-size="large"] .full .lyr .next1 { display: block; font-size: 16px; filter: blur(.5px); }
-.card[data-size="large"] .full .lyr .next2 { display: block; font-size: 16px; filter: blur(1.1px); }
+.card[data-size="large"] .full .lyr { flex: 1; display: flex; }
+.card[data-size="large"] .full .lyr .stack { flex: 1; height: auto; }
 .card[data-size="large"] .full .controls { gap: 22px; }
 .card[data-size="large"] .full .play { width: 40px; height: 40px; }
 .card[data-size="large"] .full .vol .bar { width: 100px; }

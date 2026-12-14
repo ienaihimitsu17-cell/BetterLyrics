@@ -10,7 +10,7 @@ namespace Flow.Surfaces;
 internal sealed class HomeSurface : WebSurface
 {
     public const double Width = 1240, Height = 812;
-    const double Pad = 24; // shadow room around the window card; must match --pad in home.css
+    const double Pad = 28; // shadow room around the window card; must match --pad in home.css
 
     readonly FlowApp _app;
     bool _placed;

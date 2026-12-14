@@ -6,6 +6,12 @@
 <link rel="stylesheet" href="widget.css">
 </head>
 <body>
+<!-- hover bar above the card: grab handle, menu, hide -->
+<div class="bar-top" id="bartop">
+  <span class="grip" aria-hidden="true"></span>
+  <button class="tb" data-cmd="menu" aria-label="메뉴" title="크기 · 스타일"></button>
+  <button class="tb" data-cmd="hide" aria-label="숨기기" title="숨기기 (Ctrl+Alt+2)"></button>
+</div>
 <div class="card" id="card" data-size="normal" data-style="cover">
   <div class="bg"><div class="art"></div><div class="art"></div><div class="shade"></div></div>
 
@@ -25,7 +31,7 @@
     <div class="cover rise" style="--i:0"></div>
     <div class="meta rise" style="--i:1">
       <div class="sub"></div>
-      <div class="now"></div>
+      <div class="stack s-small"></div>
     </div>
     <button class="play rise" style="--i:2" data-cmd="toggle" aria-label="재생/일시정지"></button>
   </div>
@@ -40,12 +46,7 @@
         <button class="modes" data-cmd="modes" aria-label="모드"></button>
       </div>
     </div>
-    <div class="lyr rise" style="--i:3">
-      <div class="dimline prev"></div>
-      <div class="now"></div>
-      <div class="dimline next1"></div>
-      <div class="dimline next2"></div>
-    </div>
+    <div class="lyr rise" style="--i:3"><div class="stack s-full"></div></div>
     <div class="progress rise" style="--i:4"><span class="cur">0:00</span><div class="bar seek"><div class="fill"></div></div><span class="dur">0:00</span></div>
     <div class="bottom rise" style="--i:5">
       <div class="controls">
@@ -58,6 +59,7 @@
   </div>
 </div>
 <script src="flow.js"></script>
+<script src="lyrics.js"></script>
 <script src="widget.js"></script>
 </body>
 </html>

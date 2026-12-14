@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow</title>
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<div class="win" id="win">
+
+  <!-- launch intro: sun rises, waves draw, then the menu arrives piece by piece -->
+  <div class="splash" aria-hidden="true">
+    <svg class="mark" viewBox="0 0 64 64" fill="none" stroke-linecap="round">
+      <circle class="sun" cx="32" cy="26" r="11" fill="#FFD27A"/>
+      <path class="wave w1" d="M12 44h40" stroke="#fff" stroke-width="4"/>
+      <path class="wave w2" d="M16 51h32" stroke="rgba(255,255,255,.8)" stroke-width="4"/>
+      <path class="wave w3" d="M20 58h24" stroke="rgba(255,255,255,.6)" stroke-width="4"/>
+    </svg>
+    <div class="word">Flow</div>
+  </div>
+
+  <header class="top rise" style="--i:0" id="top">
+    <div class="brand">
+      <img src="logo.svg" alt="" width="34" height="34">
+      <div><b>Flow</b><span id="greet">반가워요</span></div>
+    </div>
+    <div class="searchwrap">
+      <label class="search" id="searchbox">
+        <span class="ic" data-icon="search"></span>
+        <input id="q" type="text" placeholder="Pear에서 노래, 가수, 앨범 찾기" autocomplete="off" spellcheck="false">
+        <kbd>Ctrl K</kbd>
+      </label>
+      <div class="results" id="results" hidden></div>
+    </div>
+    <div class="status" id="pearStatus"><i></i><span>Pear 연결 중</span></div>
+    <button class="iconbtn" data-cmd="settings" title="설정"><span class="ic" data-icon="gear"></span></button>
+    <button class="iconbtn" data-cmd="minimize" title="트레이로 숨기기"><span class="ic" data-icon="min"></span></button>
+  </header>
+
+  <main>
+    <section class="left">
+      <article class="hero rise" style="--i:1" id="hero">
+        <div class="hbg"><div class="art"></div><div class="art"></div></div>
+        <div class="hshade"></div>
+        <div class="hin">
+          <div class="hcover" id="hcover"></div>
+          <div class="hmain">
+            <div class="kicker">지금 재생 중</div>
+            <h1 id="htitle">재생 중인 곡 없음</h1>
+            <div class="hsub" id="hsub">Pear에서 노래를 틀어 보세요</div>
+            <div class="stack hlyr" id="hlyr"></div>
+            <div class="hbottom">
+              <div class="progress"><span class="cur">0:00</span><div class="bar seek"><div class="fill"></div><div class="knob"></div></div><span class="dur">0:00</span></div>
+              <div class="ctrl">
+                <button class="heart" data-cmd="like" title="좋아요"><span class="ic" data-icon="heart"></span></button>
+                <button data-cmd="prev" title="이전 곡"><span class="ic" data-icon="prev"></span></button>
+                <button class="play" data-cmd="toggle" title="재생/일시정지"></button>
+                <button data-cmd="next" title="다음 곡"><span class="ic" data-icon="next"></span></button>
+                <div class="vol"><span class="ic" data-icon="vol"></span><div class="bar volbar"><div class="fill"></div></div></div>
+                <div class="upnext" id="upnext" hidden><div class="ucover"></div><div><span>다음 곡</span><b></b></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <section class="quick rise" style="--i:2">
+        <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="panel">음악 패널 열기 ›</button></div>
+        <div class="cards" id="cards"></div>
+      </section>
+    </section>
+
+    <aside class="right">
+      <section class="modes rise" style="--i:3">
+        <div class="shead"><h2><i class="dot" style="--c:#FF7A59"></i>화면 모드</h2>
+          <button class="auto" id="auto" title="상황에 따라 알아서 바꾸기"><span class="ic" data-icon="auto"></span>자동<i class="tog"><i></i></i></button></div>
+        <div class="mgrid" id="mgrid"></div>
+        <p class="hint">자동이 켜져 있으면 게임을 켜면 C, 5분 쉬면 A로 알아서 바뀌어요.</p>
+      </section>
+
+      <section class="deco rise" style="--i:4">
+        <div class="shead"><h2><i class="dot" style="--c:#FF6FB1"></i>위젯 꾸미기</h2></div>
+        <div class="swatches" id="swatches"></div>
+        <div class="seg" id="sizes"></div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="rise" style="--i:5">
+    <div class="tiles" id="tiles"></div>
+    <p class="foot">창을 닫아도 Flow는 트레이(오른쪽 아래 해 아이콘)에서 계속 돌아가요 · 트레이 아이콘을 누르면 이 화면이 다시 열려요</p>
+  </footer>
+
+  <div class="toast" id="toast"></div>
+</div>
+<script src="flow.js"></script>
+<script src="lyrics.js"></script>
+<script src="art.js"></script>
+<script src="home.js"></script>
+</body>
+</html>
