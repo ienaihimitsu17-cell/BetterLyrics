@@ -10,6 +10,7 @@
   flow.mood($('bg'), { blurScale: .7 });
 
   // ---------- icons ----------
+  $('homeBtn').innerHTML = flow.icon('home', 12, 2.4, '메인 메뉴') + '메인 메뉴';
   $('menuBtn').innerHTML = flow.icon('dots', 14, 2.6, '메뉴');
   $('hideBtn').innerHTML = flow.icon('close', 12, 2.4, '숨기기');
   $('modesBtn').innerHTML = flow.icon('layers', 18, 2, '모드');
@@ -17,11 +18,37 @@
   P.bind(document);
 
   // ---------- lyrics ----------
-  const small = P.addEngine(new flow.Lyrics($('lyrSmall'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: 1, extra: false }));
-  const full = P.addEngine(new flow.Lyrics($('lyrFull'), { size: 15, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false }));
-  const fullConfig = size => size === 'large'
-    ? { size: 22, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: 10, minFit: .62, extra: true }
-    : { size: 15, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false };
+  // Lyrics size follows the card: measured from the room the lyrics get, times 설정 → 화면 → 글자 크기.
+  const TEXT = { small: .88, normal: 1, large: 1.14 };
+  const small = P.addEngine(new flow.Lyrics($('lyrSmall'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: 1, extra: false, seek: true }));
+  const full = P.addEngine(new flow.Lyrics($('lyrFull'), { size: 18, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false, seek: true }));
+  let lastFit = '';
+  const fitLyrics = () => {
+    const f = TEXT[P.theme?.textSize] || 1;
+    const sh = $('lyrSmall').clientHeight || 22;
+    const smallCfg = { size: Math.max(12, Math.min(Math.round(14 * f), Math.floor(sh / 1.32))) };
+    const h = $('lyrFull').clientHeight;
+    let fullCfg;
+    if (look.size === 'large' && !expanded) {
+      const size = Math.round(Math.max(20, Math.min(30, h / 10.5)) * f);
+      fullCfg = { size, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: Math.round(size * .45), minFit: .62, extra: true };
+    } else {
+      // current line + the next one, as big as the space allows
+      const size = Math.round(Math.max(14, Math.min(21, (h - 4) / 2.42)) * f);
+      const two = size * 1.3 * 1.86 + 4 <= h + 1;
+      fullCfg = two
+        ? { size, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false }
+        : { size: Math.min(size, Math.floor(h / 1.32)), before: 0, after: 0, dim: .86, above: [], below: [], align: 'center', centerAt: .5, gap: 4, minFit: .72, extra: false };
+    }
+    if (!h) return;
+    const key = JSON.stringify([smallCfg, fullCfg]);
+    if (key === lastFit) { full.relayout(); small.relayout(); return; }
+    lastFit = key;
+    small.configure(smallCfg);
+    full.configure(fullCfg);
+    P.sync();
+  };
+  P.on('theme', () => setTimeout(fitLyrics, 0));
 
   // ---------- song ----------
   P.on('song', (m, changed) => {
@@ -47,9 +74,8 @@
     if (sizeChanged) {
       expanded = false;
       card.classList.remove('expanded');
-      full.configure(fullConfig(look.size));
-      setTimeout(() => { full.relayout(); small.relayout(); P.sync(); reportRegions(); }, 360);
-    }
+      setTimeout(() => { fitLyrics(); reportRegions(); }, 360);
+    } else setTimeout(fitLyrics, 0);
     reportRegions();
   };
   flow.on('look', m => { look = { ...look, ...m }; applyLook(); });
@@ -61,9 +87,7 @@
     // The window has grown; now animate the card open.
     if (!expanded) return;
     card.classList.add('expanded');
-    full.relayout();
-    P.sync();
-    setTimeout(reportRegions, 360);
+    setTimeout(() => { fitLyrics(); reportRegions(); }, 360);
   });
 
   // ---------- hover bar ----------
@@ -92,6 +116,7 @@
   });
   document.documentElement.addEventListener('mouseleave', () => { setHover(false); scheduleCollapse(); });
 
+  $('homeBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('cover'); });
   $('menuBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('menu'); });
   $('hideBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('hide'); });
   const rectOf = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
@@ -108,14 +133,20 @@
     e.preventDefault();
     e.stopPropagation();
     const start = axis === 'y' ? e.clientY : e.clientX;
-    let done = false;
+    let done = false, moved = 0;
     el.classList.add('active');
     const mm = ev => {
       if (done) return;
       const d = start - (axis === 'y' ? ev.clientY : ev.clientX);
+      moved = Math.max(moved, Math.abs(d));
       if (Math.abs(d) >= 36) { done = true; flow.send('resize', { dir: d > 0 ? 1 : -1 }); }
     };
-    const mu = () => { el.classList.remove('active'); window.removeEventListener('mousemove', mm, true); window.removeEventListener('mouseup', mu, true); };
+    const mu = () => {
+      el.classList.remove('active');
+      window.removeEventListener('mousemove', mm, true);
+      window.removeEventListener('mouseup', mu, true);
+      if (!done && moved < 5 && axis === 'y') flow.send('menu'); // a plain click on the top bar opens the menu
+    };
     window.addEventListener('mousemove', mm, true);
     window.addEventListener('mouseup', mu, true);
   });
@@ -130,7 +161,7 @@
     card.classList.add('ready');
     if (first) { first = false; restart(m.intro ? 'intro' : 'showing'); }
     else if (m.animate) restart('showing');
-    setTimeout(() => { full.relayout(); small.relayout(); P.sync(); reportRegions(); }, 30);
+    setTimeout(() => { fitLyrics(); reportRegions(); }, 30);
   });
   flow.on('intro', () => { card.classList.add('ready'); first = false; restart('intro'); });
   card.addEventListener('animationend', e => { if (e.target === card) card.classList.remove('intro', 'showing'); });
@@ -138,15 +169,16 @@
   // ---------- grab areas ----------
   function reportRegions() {
     const buttons = [...document.querySelectorAll('button, .seek, .volbar, .cover, .edge, .lyr-hit')];
-    const drag = look.locked || look.modeC ? [] : [card, $('grip')];
+    const drag = look.locked || look.modeC ? [] : [card];
     P.regions(drag, look.locked ? [card, $('bartop')] : [...buttons, $('bartop')]);
   }
-  window.addEventListener('resize', () => { full.relayout(); small.relayout(); reportRegions(); });
+  window.addEventListener('resize', () => { fitLyrics(); reportRegions(); });
 
   // For the tour: where things are.
   flow.on('reportRects', () => flow.send('rects', {
     card: rectOf(card), cover: rectOf(card.querySelector(look.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
     modes: rectOf($('modesBtn')), edge: rectOf($('edgeTop')), volume: rectOf($('vol')),
+    lyrics: rectOf(look.size === 'small' && !expanded ? $('lyrSmall') : $('lyrFull')),
   }));
 
   applyLook();

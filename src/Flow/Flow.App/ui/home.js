@@ -11,6 +11,7 @@
   // ---- static pieces ----
   $$('[data-icon]').forEach(e => e.innerHTML = flow.icon(e.dataset.icon, e.closest('.ctrl') ? 22 : (e.closest('.iconbtn') ? 17 : 16), 2));
   P.bind(document);
+  P.enableKeys();
   const greet = () => {
     const h = new Date().getHours();
     $('#greet').textContent = h < 5 ? '좋은 새벽이에요' : h < 11 ? '좋은 아침이에요' : h < 17 ? '좋은 오후예요' : h < 21 ? '좋은 저녁이에요' : '좋은 밤이에요';
@@ -115,7 +116,7 @@
   });
 
   // ---- lyrics (same engine as the widget) ----
-  const lyrics = P.addEngine(new flow.Lyrics($('#hlyr'), { size: 25, before: 1, after: 0, dim: .56, above: [.55], below: [], align: 'top', gap: 5, minFit: .7, extra: false }));
+  const lyrics = P.addEngine(new flow.Lyrics($('#hlyr'), { size: 25, before: 1, after: 0, dim: .56, above: [.55], below: [], align: 'top', gap: 5, minFit: .7, extra: false, seek: true }));
   $('#hlyr').classList.add('lyr-hit');
   $('#hlyr').addEventListener('mouseup', e => { if (e.button === 2) flow.send('openFix'); });
 

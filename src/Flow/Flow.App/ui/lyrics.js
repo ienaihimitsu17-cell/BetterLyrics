@@ -42,6 +42,16 @@
       this.offset = 0;
       this.showTr = true;
       this.showRo = false;
+      // cfg.seek: clicking a line jumps the song to it
+      stack.addEventListener('click', e => {
+        if (!this.cfg.seek || this.plain || e.button !== 0) return;
+        const el = e.target.closest('.ln');
+        const i = el ? this.els.indexOf(el) : -1;
+        const line = this.lines[i];
+        if (!line || !(line.t >= 0)) return;
+        e.stopPropagation();
+        flow.player?.seekTo(Math.max(0, line.t - this.offset));
+      });
     }
 
     configure(cfg) { this.cfg = { ...this.cfg, ...cfg }; this.build(); }
@@ -76,6 +86,7 @@
       else items = this.lines.map(l => ({ ...l, text: l.text || '♪' }));
       this.plain = !this.synced || !!this.status;
       s.classList.toggle('plain', this.plain && !this.status);
+      s.classList.toggle('seekable', !!this.cfg.seek && !this.plain);
       this.els = items.map(item => {
         const el = document.createElement('div');
         el.className = 'ln' + (item.note ? ' note' : '');
@@ -164,6 +175,7 @@
           : 'none';
         el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
         el.style.opacity = op;
+        el.style.pointerEvents = op > 0 ? '' : 'none';
         el.style.filter = blur ? `blur(${blur}px)` : '';
         if (!this.plain) {
           el.classList.toggle('done', i < idx);

@@ -948,6 +948,8 @@ internal sealed class FlowApp
             case "toggle": _ = Media.TogglePlayAsync(); break;
             case "next": _ = Media.NextAsync(); break;
             case "prev": _ = Media.PreviousAsync(); break;
+            case "volUp": _ = NudgeVolumeAsync(+1); break;
+            case "volDown": _ = NudgeVolumeAsync(-1); break;
         }
     }
 
@@ -978,14 +980,29 @@ internal sealed class FlowApp
         yield return new((int)Cmd.Reset, "제자리로 (오른쪽 아래)");
     }
 
-    /// <summary>Right-click on the widget: size, style, lock, lyrics fix.</summary>
+    /// <summary>The widget's menu (⋯, the top bar, right-click): main menu, modes, look, hide.</summary>
     public void ShowWidgetMenu()
     {
-        var items = SizeAndStyleItems().ToList();
+        var items = new List<Services.MenuItem>
+        {
+            new((int)Cmd.Home, "메인 메뉴 열기"),
+            new((int)Cmd.LyricsWindow, "가사 창 열기"),
+            new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"),
+            Services.MenuItem.Separator,
+            new(0, "모드", Children: new Services.MenuItem[]
+            {
+                new((int)Cmd.Auto, "자동", S.AutoMode),
+                Services.MenuItem.Separator,
+                new((int)Cmd.ModeA, "A 감상형" + Key("modeA"), _applied == "A"),
+                new((int)Cmd.ModeB, "B 작업형" + Key("modeB"), _applied == "B"),
+                new((int)Cmd.ModeC, "C 게임형" + Key("modeC"), _applied == "C"),
+                new((int)Cmd.ModeD, "D 숨김" + Key("modeD"), _applied == "D"),
+            }),
+            Services.MenuItem.Separator,
+        };
+        items.AddRange(SizeAndStyleItems());
         items.Add(Services.MenuItem.Separator);
-        items.Add(new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"));
-        items.Add(new((int)Cmd.Home, "메인 메뉴 열기"));
-        items.Add(new((int)Cmd.LyricsWindow, "가사 창 열기"));
+        items.Add(new((int)Cmd.Settings, "설정"));
         items.Add(new((int)Cmd.HideWidget, "위젯 숨기기"));
         Run((Cmd)PopupMenu.Show(_host.Handle, items));
     }

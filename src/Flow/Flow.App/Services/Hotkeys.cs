@@ -16,6 +16,8 @@ internal sealed class Hotkeys
         ("toggle", "재생 · 일시정지"),
         ("next", "다음 곡"),
         ("prev", "이전 곡"),
+        ("volUp", "볼륨 올리기"),
+        ("volDown", "볼륨 내리기"),
     ];
 
     public static Dictionary<string, string> Defaults() => new()
@@ -28,6 +30,8 @@ internal sealed class Hotkeys
         ["toggle"] = "Ctrl+Alt+Space",
         ["next"] = "Ctrl+Alt+Right",
         ["prev"] = "Ctrl+Alt+Left",
+        ["volUp"] = "Ctrl+Alt+Up",
+        ["volDown"] = "Ctrl+Alt+Down",
     };
 
     readonly nint _hwnd;

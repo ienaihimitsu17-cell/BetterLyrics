@@ -85,6 +85,9 @@ button.off, button:disabled { opacity: .35; pointer-events: none; }
 .ln.done .w .l { opacity: 1; }
 .ln.note .w .b { color: var(--sub); font-weight: 700; }
 .ln.note .w .l { display: none; }
+.stack.seekable .ln { cursor: pointer; }
+.stack.seekable .ln:not(.on):hover .w .b { color: var(--sub); }
+.stack.seekable .ln.on:hover .w .b { color: color-mix(in srgb, var(--dim) 60%, var(--text)); }
 
 /* moods (mood.js): album / gradient / time / calm */
 .mood { position: absolute; inset: 0; overflow: hidden; z-index: 0; background: #17111F; }

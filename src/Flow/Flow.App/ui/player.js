@@ -125,6 +125,17 @@
     requestAnimationFrame(step);
   });
 
+  /** Jumps the song to `ms` (lyric click). The lyrics glide to the new line. */
+  P.seekTo = ms => {
+    const s = P.song;
+    if (!s) return;
+    if (s.duration > 0) ms = Math.min(ms, s.duration - 500);
+    ms = Math.max(0, ms);
+    s.position = ms; s.at = Date.now();
+    flow.send('seek', { ms });
+    P.kick();
+  };
+
   // ---- controls ----
   function setPlayIcon(btn) {
     const size = +(btn.dataset.size || 16);
@@ -134,15 +145,15 @@
     btn.title = playing ? '일시정지' : '재생';
   }
 
-  /** Wires every control inside `root`: [data-play] [data-prev] [data-next] [data-like] .seek .volbar [data-wheel]. */
+  /** Wires every control inside `root`: [data-play] [data-prev] [data-next] [data-like] .seek .volbar. */
   P.bind = root => {
+    root.querySelectorAll?.('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
     root.querySelectorAll('[data-play]').forEach(b => { setPlayIcon(b); b.addEventListener('click', e => { e.stopPropagation(); flow.send('toggle'); }); });
     root.querySelectorAll('[data-prev]').forEach(b => { b.innerHTML = flow.icon('prev', +(b.dataset.size || 18), 2, '이전 곡'); b.title = '이전 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('prev'); }); });
     root.querySelectorAll('[data-next]').forEach(b => { b.innerHTML = flow.icon('next', +(b.dataset.size || 18), 2, '다음 곡'); b.title = '다음 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('next'); }); });
     root.querySelectorAll('[data-like]').forEach(b => { b.innerHTML = flow.icon('heart', +(b.dataset.size || 18), 2, '좋아요'); b.title = '좋아요'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('like'); }); });
     root.querySelectorAll('.seek').forEach(bindSeek);
     root.querySelectorAll('.volbar').forEach(bindVolume);
-    root.querySelectorAll('[data-wheel]').forEach(bindWheel);
   };
 
   // Drag along a bar: calls move(fraction) while dragging and end(fraction) on release.
@@ -201,18 +212,31 @@
     });
   }
 
-  function bindWheel(el) {
-    let acc = 0;
-    el.addEventListener('wheel', e => {
-      e.preventDefault();
-      acc += e.deltaY;
-      while (Math.abs(acc) >= 50) {
-        flow.send('wheel', { dy: Math.sign(acc) });
-        acc -= Math.sign(acc) * 100;
-        if (Math.abs(acc) < 50) acc = 0;
-      }
-    }, { passive: false });
-  }
+  /**
+   * Keys like the usual music apps, in screens that take the keyboard (main menu, lyrics window):
+   * Space = play/pause, ←/→ = 5 s back/forward, Ctrl or Shift + ←/→ = previous/next song,
+   * ↑/↓ = volume ±5, L = like.
+   */
+  P.enableKeys = () => document.addEventListener('keydown', e => {
+    if (e.target.closest?.('input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
+    const k = e.key;
+    let done = true;
+    if (k === ' ' || k === 'Spacebar') { if (!e.repeat) flow.send('toggle'); }
+    else if (k === 'ArrowLeft') { if (e.ctrlKey || e.shiftKey) { if (!e.repeat) flow.send('prev'); } else P.seekTo(P.position() - 5000); }
+    else if (k === 'ArrowRight') { if (e.ctrlKey || e.shiftKey) { if (!e.repeat) flow.send('next'); } else P.seekTo(P.position() + 5000); }
+    else if (k === 'ArrowUp' && !e.ctrlKey) P.volumeBy(5);
+    else if (k === 'ArrowDown' && !e.ctrlKey) P.volumeBy(-5);
+    else if (e.code === 'KeyL' && !e.ctrlKey && !e.repeat) flow.send('like');
+    else done = false;
+    if (done) e.preventDefault(); // also stops Space from pressing a focused button again
+  }, true);
+
+  P.volumeBy = d => {
+    const v = Math.max(0, Math.min(100, Math.round((P.volume ?? 50) + d)));
+    P.volume = v;
+    document.querySelectorAll('.vfill').forEach(x => x.style.transform = `scaleX(${v / 100})`);
+    flow.send('volume', { value: v });
+  };
 
   // ---- grab areas ----
   /** Tells Flow which parts move the window (drag) and which are buttons (nodrag). Rects in CSS px. */

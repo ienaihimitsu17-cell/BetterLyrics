@@ -87,7 +87,7 @@
 .small .cover { width: 58px; height: 58px; }
 .small .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .small .sub { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.small .stack { height: 19px; }
+.small .stack { height: 22px; }
 .small .play { width: 34px; height: 34px; }
 
 /* ---------- layer: full (normal 400 × 236, large 420 × 520) ---------- */
@@ -95,15 +95,13 @@
 .full .head { display: flex; gap: 14px; align-items: center; }
 .full .cover { width: 64px; height: 64px; }
 .full .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.full .lyr { min-width: 0; }
-.full .lyr .stack { height: 44px; }
+.full .lyr { min-width: 0; flex: 1; min-height: 0; display: flex; }
+.full .lyr .stack { flex: 1; height: auto; }
 .full .controls { gap: 18px; }
 .full .play { width: 34px; height: 34px; }
 .full .vol .bar { width: 90px; }
 .card[data-size="large"] .full { width: 420px; height: 520px; padding: 22px; gap: 16px; }
 .card[data-size="large"] .full .cover { width: 84px; height: 84px; }
-.card[data-size="large"] .full .lyr { flex: 1; display: flex; }
-.card[data-size="large"] .full .lyr .stack { flex: 1; height: auto; }
 .card[data-size="large"] .full .controls { gap: 22px; }
 .card[data-size="large"] .full .play { width: 40px; height: 40px; }
 .card[data-size="large"] .full .vol .bar { width: 100px; }
@@ -114,7 +112,7 @@
 /* ---------- hover bar above the card ---------- */
 .bar-top {
   position: absolute; right: calc(var(--pad) + 10px); top: 2px;
-  height: 22px; padding: 0 4px 0 10px;
+  height: 22px; padding: 0 3px;
   display: flex; align-items: center; gap: 2px;
   border-radius: 999px;
   background: rgba(20, 16, 26, .82);
@@ -126,15 +124,15 @@
 }
 body.hover .bar-top { opacity: 1; transform: none; pointer-events: auto; }
 body.small-closed .bar-top { opacity: 0 !important; pointer-events: none !important; }
-.bar-top .grip { width: 18px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.5); margin-right: 6px; cursor: grab; }
-body.locked .bar-top .grip { display: none; }
 .bar-top .tb { width: 20px; height: 20px; border-radius: 10px; }
+.bar-top .tb.wide { width: auto; padding: 0 8px 0 6px; gap: 4px; font-size: 11px; font-weight: 700; }
 .bar-top .tb:hover { background: rgba(255,255,255,.16); }
 
 /* ---------- edge handles ---------- */
 .edge { position: absolute; z-index: 4; opacity: 0; transition: opacity .2s ease; }
 .edge::after { content: ''; position: absolute; border-radius: 3px; background: rgba(255,255,255,.85); box-shadow: 0 1px 4px rgba(0,0,0,.4); }
-.edge.top { left: 30%; right: 30%; top: 0; height: 10px; cursor: ns-resize; }
+.edge.top { left: 30%; right: 30%; top: 0; height: 12px; cursor: pointer; }
+.edge.top:hover::after { background: #fff; width: 48px; left: calc(50% - 24px); }
 .edge.top::after { left: calc(50% - 18px); width: 36px; top: 3px; height: 4px; }
 .edge.left { top: 25%; bottom: 25%; left: 0; width: 10px; cursor: ew-resize; }
 .edge.left::after { top: calc(50% - 14px); height: 28px; left: 3px; width: 4px; }

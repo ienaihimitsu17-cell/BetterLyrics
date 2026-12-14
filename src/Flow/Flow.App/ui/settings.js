@@ -203,7 +203,8 @@
   const CAP = { Left: '←', Right: '→', Up: '↑', Down: '↓' };
   const caps = text => text ? text.split('+').map(k => `<kbd>${flow.esc(CAP[k] || k)}</kbd>`).join('') : '<span class="none">없음</span>';
   const renderKeys = () => {
-    const fixed = `<div class="krow"><span>음악 검색 <em>· 메인 메뉴 안에서</em></span><span class="keybtn fixed">${caps('Ctrl+K')}</span></div>`;
+    const inApp = [['음악 검색', 'Ctrl+K', '메인 메뉴'], ['재생 · 일시정지', 'Space'], ['5초 뒤로 · 앞으로', 'Left+Right'], ['이전 곡 · 다음 곡', 'Ctrl+Left+Right'], ['볼륨', 'Up+Down'], ['좋아요', 'L']];
+    const fixed = inApp.map(([n, k, where]) => `<div class="krow"><span>${n} <em>· ${where || '메인 메뉴 · 가사 창'} 안에서</em></span><span class="keybtn fixed">${caps(k)}</span></div>`).join('');
     $('#keys').innerHTML = hotkeys.map(h => `<div class="krow"><span>${flow.esc(h.label)}${h.failed ? '<span class="fail">다른 앱이 쓰는 중</span>' : ''}</span>
       <button class="keybtn${recording === h.id ? ' rec' : ''}" data-hk="${h.id}">${recording === h.id ? '<span class="wait">새 키를 누르세요…</span>' : caps(h.keys)}</button></div>`).join('') + fixed;
     setTimeout(regions, 0);
@@ -272,10 +273,10 @@
 
   // ---------- help ----------
   const HELPS = [
-    ['#5B7BD9', 'mouse', '위젯 위에서 휠 = 볼륨', 'Pear 소리만 커지고 작아져요. 볼륨 막대를 끌어도 돼요.'],
-    ['#C2407A', 'music', '커버를 누르면 메인 메뉴', '노래 찾기 · 바로 듣기. 메인 메뉴에서 Ctrl+K.'],
+    ['#5B7BD9', 'mouse', '가사를 누르면 그 부분으로', '보고 싶은 줄을 누르면 노래가 거기로 이동해요.'],
+    ['#C2407A', 'home', '커버 · 메인 메뉴 버튼', '위젯 위에 마우스를 올리면 나와요. 노래 찾기는 Ctrl+K.'],
     ['#E2553F', 'layers', '겹친 사각형 = 모드', '누르면 A B C D 모드 메뉴가 열려요.'],
-    ['#2F9E5B', 'sliders', '가장자리를 끌어 크기 조절', '위젯 · 작업표시줄 가사 · 가사 창 모두.'],
+    ['#2F9E5B', 'sliders', '위쪽 막대: 누르면 메뉴, 끌면 크기', '작업표시줄 가사와 가사 창은 가장자리를 끌어요.'],
     ['#E39A1C', 'text', '가사가 안 맞으면 오른쪽 클릭', '싱크를 맞추거나 다른 가사를 골라요.'],
     ['#9B4DCA', 'auto', '모드는 알아서 바뀌어요', '게임 → C, 자리 비움 → A. 직접 고르면 그게 우선.'],
   ];

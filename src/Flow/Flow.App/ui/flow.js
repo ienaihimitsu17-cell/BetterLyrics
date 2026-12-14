@@ -48,6 +48,7 @@
     minus: '<path d="M6 12h12"/>',
     plus: '<path d="M12 6v12M6 12h12"/>',
     drag: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
+    home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
     window: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/>',
   };
   flow.icon = (name, size = 16, width = 2, label = name) =>

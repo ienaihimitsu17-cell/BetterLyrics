@@ -85,8 +85,6 @@
   const strip = $('strip');
   let level = 0, width = 420;
   P.bind(document);
-  // Mouse wheel anywhere on the strip = volume.
-  (() => { let acc = 0; strip.addEventListener('wheel', e => { e.preventDefault(); acc += e.deltaY; if (Math.abs(acc) >= 50) { flow.send('wheel', { dy: Math.sign(acc) }); acc = 0; } }, { passive: false }); })();
 
   const one = P.addEngine(new flow.Lyrics($('one'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: .8, extra: false }));
   const three = P.addEngine(new flow.Lyrics($('three'), { size: 15, before: 1, after: 1, dim: .82, above: [.5], below: [.45], blur: [0], align: 'center', centerAt: .5, gap: 5, minFit: .7, extra: false }));

@@ -7,18 +7,18 @@
 <link rel="stylesheet" href="widget.css">
 </head>
 <body>
-<!-- hover bar above the card: grab handle, menu, hide -->
+<!-- hover bar above the card: main menu, more, hide -->
 <div class="bar-top" id="bartop">
-  <span class="grip" id="grip" title="끌어서 옮기기"></span>
-  <button class="tb" id="menuBtn" title="크기 · 스타일 · 잠금"></button>
+  <button class="tb wide" id="homeBtn" title="메인 메뉴 열기"></button>
+  <button class="tb" id="menuBtn" title="메뉴 (모드 · 크기 · 스타일 · 잠금)"></button>
   <button class="tb" id="hideBtn" title="위젯 숨기기"></button>
 </div>
 
-<div class="card" id="card" data-size="normal" data-style="cover" data-wheel>
+<div class="card" id="card" data-size="normal" data-style="cover">
   <div class="bg" id="bg"></div>
 
   <!-- edges: drag up/left for a bigger card, down/right for a smaller one -->
-  <div class="edge top" id="edgeTop" title="끌어서 크기 바꾸기"></div>
+  <div class="edge top" id="edgeTop" title="누르면 메뉴 · 위아래로 끌면 크기 바꾸기"></div>
   <div class="edge left" id="edgeLeft" title="끌어서 크기 바꾸기"></div>
 
   <!-- launch intro (widget-only start with Windows) -->
