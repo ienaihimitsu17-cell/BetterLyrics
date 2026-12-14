@@ -1,0 +1,224 @@
+// Shared by every Flow screen: song state, the clock, progress bars, lyrics timing, and the controls
+// (play, prev/next, like, seek bar, volume bar, mouse wheel). Screens only decide how things look.
+//
+// Nothing runs every frame: progress bars and lyrics are compositor animations; script wakes up when Flow sends
+// an update, at each new lyric line, and four times a second for the clock text.
+(() => {
+  const P = {
+    song: null,         // {title, artist, album, art, duration, position, at, playing, isPear, palette}
+    lyrics: null,       // last 'lyrics' message
+    theme: {},          // last 'theme' message
+    modes: {},          // last 'modes' message
+    volume: null,
+    liked: false,
+    visible: true,
+    engines: [],
+    hooks: { song: [], lyrics: [], theme: [], modes: [], volume: [], liked: [], visible: [], next: [] },
+  };
+  flow.player = P;
+
+  P.on = (what, fn) => P.hooks[what].push(fn);
+  const fire = (what, ...a) => P.hooks[what].forEach(fn => { try { fn(...a); } catch (e) { console.error(e); } });
+
+  P.position = () => {
+    const s = P.song;
+    if (!s) return 0;
+    const p = s.playing ? s.position + (Date.now() - s.at) : s.position;
+    return Math.max(0, s.duration > 0 ? Math.min(p, s.duration) : p);
+  };
+
+  // ---- lyrics engines ----
+  P.addEngine = engine => {
+    P.engines.push(engine);
+    if (P.lyrics) engine.set(P.lyrics);
+    engine.setExtras(P.theme.translation !== false, !!P.theme.romanization);
+    return engine;
+  };
+
+  // ---- progress bars (.pfill inside a bar) ----
+  let progAnims = [], progDuration = -1;
+  const ensureProgress = () => {
+    const d = P.song?.duration || 0;
+    const fills = [...document.querySelectorAll('.pfill')];
+    if (d === progDuration && progAnims.length === fills.length) return;
+    progAnims.forEach(a => a.cancel());
+    progDuration = d;
+    progAnims = d > 0 ? fills.map(f => f.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: d, fill: 'both', easing: 'linear' })) : [];
+    if (!(d > 0)) fills.forEach(f => f.style.transform = 'scaleX(0)');
+  };
+  const drive = (a, t, playing) => {
+    const end = a.effect.getComputedTiming().endTime;
+    if (Math.abs((a.currentTime ?? -1e9) - t) > 60) a.currentTime = Math.max(0, Math.min(t, end));
+    if (playing && t < end) { if (a.playState !== 'running') a.play(); }
+    else if (a.playState === 'running') a.pause();
+  };
+  P.refreshBars = () => { progDuration = -1; sync(); };
+
+  // ---- the one timer: wakes at the next lyric line ----
+  let lineTimer = 0, clockTimer = 0;
+  function sync() {
+    clearTimeout(lineTimer);
+    const pos = P.position();
+    const playing = !!P.song?.playing && P.visible;
+    ensureProgress();
+    progAnims.forEach(a => drive(a, pos, playing));
+    let wait = null;
+    for (const e of P.engines) { const w = e.sync(pos, playing); if (w != null) wait = wait == null ? w : Math.min(wait, w); }
+    if (wait != null && playing) lineTimer = setTimeout(sync, Math.max(10, wait));
+    updateClock();
+  }
+  P.sync = sync;
+  const updateClock = () => {
+    const t = flow.time(P.position());
+    document.querySelectorAll('.pcur').forEach(e => { if (e.textContent !== t) e.textContent = t; });
+  };
+  P.kick = () => {
+    sync();
+    clearInterval(clockTimer);
+    if (P.song?.playing && P.visible) clockTimer = setInterval(updateClock, 250);
+  };
+
+  // ---- messages ----
+  flow.on('song', m => {
+    const prev = P.song;
+    const changed = !prev || prev.title !== m.title || prev.artist !== m.artist;
+    P.song = m;
+    document.querySelectorAll('.pdur').forEach(e => e.textContent = flow.time(m.duration));
+    document.querySelectorAll('[data-play]').forEach(setPlayIcon);
+    document.querySelectorAll('[data-like]').forEach(b => b.classList.toggle('off', !m.isPear));
+    if (changed) { P.liked = false; document.querySelectorAll('[data-like]').forEach(b => b.classList.remove('liked')); }
+    fire('song', m, changed, prev);
+    P.kick();
+  });
+  flow.on('lyrics', m => {
+    P.lyrics = m;
+    P.engines.forEach(e => e.set(m));
+    fire('lyrics', m);
+    P.kick();
+  });
+  flow.on('theme', m => {
+    P.theme = m;
+    P.engines.forEach(e => e.setExtras(m.translation !== false, !!m.romanization));
+    fire('theme', m);
+    P.kick();
+  });
+  flow.on('modes', m => { P.modes = m; fire('modes', m); });
+  flow.on('volume', m => {
+    P.volume = m.value;
+    if (!volDragging) document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${m.value / 100})`);
+    fire('volume', m);
+  });
+  flow.on('liked', m => { P.liked = !!m.value; document.querySelectorAll('[data-like]').forEach(b => b.classList.toggle('liked', P.liked)); fire('liked', m); });
+  flow.on('next', m => fire('next', m));
+  flow.on('visible', m => { P.visible = m.value; fire('visible', m); P.kick(); });
+
+  // Real refresh rate (tray → 사용량).
+  flow.on('measure', () => {
+    let n = 0;
+    const t0 = performance.now();
+    const step = () => {
+      n++;
+      const t = performance.now() - t0;
+      if (t < 1000) requestAnimationFrame(step);
+      else flow.send('fps', { value: Math.round(n * 1000 / t) });
+    };
+    requestAnimationFrame(step);
+  });
+
+  // ---- controls ----
+  function setPlayIcon(btn) {
+    const size = +(btn.dataset.size || 16);
+    const playing = !!P.song?.playing;
+    btn.innerHTML = playing ? flow.icon('pause', size, 2.4, '일시정지') : flow.iconFilled('play', size, '재생');
+    btn.setAttribute('aria-label', playing ? '일시정지' : '재생');
+    btn.title = playing ? '일시정지' : '재생';
+  }
+
+  /** Wires every control inside `root`: [data-play] [data-prev] [data-next] [data-like] .seek .volbar [data-wheel]. */
+  P.bind = root => {
+    root.querySelectorAll('[data-play]').forEach(b => { setPlayIcon(b); b.addEventListener('click', e => { e.stopPropagation(); flow.send('toggle'); }); });
+    root.querySelectorAll('[data-prev]').forEach(b => { b.innerHTML = flow.icon('prev', +(b.dataset.size || 18), 2, '이전 곡'); b.title = '이전 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('prev'); }); });
+    root.querySelectorAll('[data-next]').forEach(b => { b.innerHTML = flow.icon('next', +(b.dataset.size || 18), 2, '다음 곡'); b.title = '다음 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('next'); }); });
+    root.querySelectorAll('[data-like]').forEach(b => { b.innerHTML = flow.icon('heart', +(b.dataset.size || 18), 2, '좋아요'); b.title = '좋아요'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('like'); }); });
+    root.querySelectorAll('.seek').forEach(bindSeek);
+    root.querySelectorAll('.volbar').forEach(bindVolume);
+    root.querySelectorAll('[data-wheel]').forEach(bindWheel);
+  };
+
+  // Drag along a bar: calls move(fraction) while dragging and end(fraction) on release.
+  const dragBar = (bar, move, end) => {
+    bar.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = bar.getBoundingClientRect();
+      const frac = x => Math.max(0, Math.min(1, (x - r.left) / r.width));
+      bar.classList.add('dragging');
+      move(frac(e.clientX));
+      const mm = ev => move(frac(ev.clientX));
+      const mu = ev => {
+        window.removeEventListener('mousemove', mm, true);
+        window.removeEventListener('mouseup', mu, true);
+        bar.classList.remove('dragging');
+        end(frac(ev.clientX));
+      };
+      window.addEventListener('mousemove', mm, true);
+      window.addEventListener('mouseup', mu, true);
+    });
+  };
+
+  function bindSeek(bar) {
+    dragBar(bar, f => {
+      const s = P.song;
+      if (!s?.duration) return;
+      progAnims.forEach(a => { a.pause(); a.currentTime = f * s.duration; });
+      document.querySelectorAll('.pcur').forEach(e => e.textContent = flow.time(f * s.duration));
+    }, f => {
+      const s = P.song;
+      if (!s?.duration) return;
+      const ms = f * s.duration;
+      s.position = ms; s.at = Date.now();
+      flow.send('seek', { ms });
+      P.engines.forEach(e => { e.index = -2; });
+      P.kick();
+    });
+  }
+
+  let volDragging = false, volSendTimer = 0;
+  function bindVolume(bar) {
+    dragBar(bar, f => {
+      volDragging = true;
+      const v = Math.round(f * 100);
+      document.querySelectorAll('.vfill').forEach(x => x.style.transform = `scaleX(${v / 100})`);
+      clearTimeout(volSendTimer);
+      volSendTimer = setTimeout(() => flow.send('volume', { value: v, live: true }), 40);
+    }, f => {
+      volDragging = false;
+      clearTimeout(volSendTimer);
+      const v = Math.round(f * 100);
+      P.volume = v;
+      flow.send('volume', { value: v });
+    });
+  }
+
+  function bindWheel(el) {
+    let acc = 0;
+    el.addEventListener('wheel', e => {
+      e.preventDefault();
+      acc += e.deltaY;
+      while (Math.abs(acc) >= 50) {
+        flow.send('wheel', { dy: Math.sign(acc) });
+        acc -= Math.sign(acc) * 100;
+        if (Math.abs(acc) < 50) acc = 0;
+      }
+    }, { passive: false });
+  }
+
+  // ---- grab areas ----
+  /** Tells Flow which parts move the window (drag) and which are buttons (nodrag). Rects in CSS px. */
+  P.regions = (drag, nodrag) => {
+    const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+    const shown = el => { if (!el || !el.getClientRects().length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.pointerEvents !== 'none' && cs.display !== 'none'; };
+    flow.send('regions', { drag: drag.filter(shown).map(rect), nodrag: nodrag.filter(shown).map(rect) });
+  };
+})();

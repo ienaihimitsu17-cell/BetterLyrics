@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 감상형</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body { background: #120D18; }
+  #bg { z-index: 0; }
+  .stage { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; gap: 6vw; padding: 0 7vw 0 8vw; opacity: 0; }
+  .stage.ready { opacity: 1; transition: opacity .9s ease; }
+  .stage.intro { animation: stIn 1.2s var(--spring) both; }
+  @keyframes stIn { from { opacity: 0; transform: scale(1.03); filter: blur(14px); } to { opacity: 1; transform: none; filter: none; } }
+
+  .left { flex: none; width: 30vw; max-width: 520px; display: flex; flex-direction: column; gap: 26px; }
+  .art { width: 100%; aspect-ratio: 1; border-radius: 22px; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover;
+    box-shadow: 0 40px 80px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08); transition: border-radius .4s ease; }
+  body[data-cover="framed"] .art { border-radius: 4px; box-shadow: 0 0 0 14px #F4F0E8, 0 0 0 15px rgba(0,0,0,.2), 0 40px 80px rgba(0,0,0,.5); width: calc(100% - 28px); margin: 14px; }
+  .clock { display: none; flex-direction: column; gap: 4px; }
+  .clock b { font-size: clamp(64px, 8vw, 132px); font-weight: 900; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .clock span { font-size: clamp(16px, 1.4vw, 24px); color: var(--sub); font-weight: 600; }
+  body[data-cover="clock"] .art { display: none; }
+  body[data-cover="clock"] .clock { display: flex; }
+  body[data-cover="hidden"] .left { display: none; }
+  body[data-cover="hidden"] .stage { justify-content: center; }
+  .meta b { display: block; font-size: clamp(24px, 2.2vw, 38px); font-weight: 900; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta span { display: block; margin-top: 6px; font-size: clamp(15px, 1.2vw, 20px); color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .progress { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; }
+  .progress .bar { height: 4px; }
+  body[data-cover="clock"] .meta, body[data-cover="clock"] .progress { display: block; }
+  body[data-cover="clock"] .progress { display: flex; }
+
+  .right { flex: 1; min-width: 0; height: 78vh; display: flex; }
+  .stack.big { flex: 1; --glow: 0 0 28px rgba(255,255,255,.35); }
+  body[data-cover="hidden"] .right { flex: 0 1 70vw; }
+  .ln .sub { color: rgba(255,255,255,.7); }
+</style>
+</head>
+<body data-cover="cover">
+<div id="bg"></div>
+<div class="stage" id="stage">
+  <div class="left">
+    <div class="art" id="art"></div>
+    <div class="clock"><b id="clk">0:00</b><span id="date"></span></div>
+    <div class="meta"><b id="title">재생 중인 곡 없음</b><span id="artist">Pear에서 노래를 틀어 보세요</span></div>
+    <div class="progress"><span class="pcur">0:00</span><div class="bar"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
+  </div>
+  <div class="right"><div class="stack big" id="lyr"></div></div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script src="lyrics.js"></script>
+<script src="mood.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = flow.player;
+  flow.mood($('bg'));
+  const SIZES = { small: 34, normal: 44, large: 56 };
+  const cfg = () => {
+    const t = P.theme || {};
+    const vh = innerHeight / 1080;
+    const size = Math.round((SIZES[t.textSize] || 44) * Math.max(.7, Math.min(1.4, vh)));
+    const center = t.align !== 'left'; // 자동: 배경화면은 가운데
+    return { size, before: 3, after: 4, dim: .62, above: [.42, .26, .14], below: [.5, .34, .22, .12], blur: [0, 1, 2, 3], align: 'center', centerAt: .42, hAlign: center ? 'center' : 'left', gap: Math.round(size * .42), minFit: .55, extra: true };
+  };
+  const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
+  P.on('theme', t => { document.body.dataset.cover = (t.cover || 'cover').toLowerCase(); lyr.configure(cfg()); P.sync(); });
+  P.on('song', m => {
+    $('art').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    $('title').textContent = m.title || '재생 중인 곡 없음';
+    $('artist').textContent = m.title ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Pear에서 노래를 틀어 보세요';
+  });
+  const tick = () => {
+    const d = new Date();
+    $('clk').textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    $('date').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 ${'일월화수목금토'[d.getDay()]}요일 · ${flow.timeOfDay().name}`;
+  };
+  tick();
+  setInterval(tick, 10000);
+  window.addEventListener('resize', () => { lyr.configure(cfg()); P.sync(); });
+  const stage = $('stage');
+  P.on('visible', m => { if (m.value) stage.classList.add('ready'); });
+  flow.on('intro', () => { stage.classList.add('ready', 'intro'); });
+
+  if (flow.demo) {
+    const q = new URLSearchParams(location.search);
+    flow.emit({ type: 'theme', mood: q.get('mood') || 'album', cover: q.get('cover') || 'cover', align: 'auto', textSize: 'normal', translation: true, blur: 60 });
+    flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', album: '밤양갱', duration: 146000, position: 20000, at: Date.now(), playing: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
+    flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [
+      { t: 11000, e: 15000, text: '아 그러니까 내 말은' },
+      { t: 15000, e: 19000, text: '떠나는 길에 니가 내게 말했지', tr: 'On your way out, you told me' },
+      { t: 19000, e: 23000, text: '너는 바라는 게 너무나 많아', tr: 'You want way too much' },
+      { t: 23000, e: 27000, text: '잠깐 내 얘기 좀 들어볼래', tr: 'Just listen to me for a second' },
+      { t: 27000, e: 31000, text: '달디달고 달디달고 달디단 밤양갱', tr: 'Sweet, sweet, so sweet bam-yang-gang' },
+      { t: 31000, e: 35000, text: '내가 먹고 싶었던 건' }] });
+    flow.emit({ type: 'visible', value: true });
+  }
+})();
+</script>
+</body>
+</html>

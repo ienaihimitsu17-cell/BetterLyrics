@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 설정</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<div class="win" id="win">
+  <nav class="side" id="side">
+    <div class="brand" id="brand"><img src="logo.svg" alt="" width="28" height="28"><b>Flow</b></div>
+    <div id="nav"></div>
+    <div class="first">
+      <b>처음이세요?</b>
+      <span>1분 둘러보기로 쓰는 법을 봐요</span>
+      <button class="wbtn sm" data-act="tour">둘러보기</button>
+    </div>
+  </nav>
+  <main class="main" id="main">
+    <div class="topbar" id="bar"><button class="x" id="close" title="닫기"></button></div>
+
+    <!-- 일반 -->
+    <section class="page" data-page="general">
+      <h1>일반</h1>
+      <div class="group"><h3>시작</h3>
+        <div class="row"><span>윈도우를 켜면 Flow 시작</span><i class="tog" data-key="startWithWindows"></i></div>
+        <div class="row"><span>Pear도 같이 숨겨서 시작</span><i class="tog" data-key="pearHidden"></i></div>
+      </div>
+      <div class="group"><h3>재생</h3>
+        <div class="row"><span>일시정지하면 위젯 숨기기 <em>· 5초 뒤</em></span><i class="tog" data-key="hideWhenPaused"></i></div>
+        <div class="row"><span>곡이 바뀌면 알림</span><i class="tog" data-key="songToast"></i></div>
+        <div class="row"><span>알림 위치</span><div class="pills" data-key="toastPosition" data-options="topRight:오른쪽 위,bottomRight:오른쪽 아래,bottomLeft:왼쪽 아래"></div></div>
+      </div>
+      <div class="group"><h3>앱</h3>
+        <div class="row"><span>언어</span><span class="static">한국어</span></div>
+        <div class="row"><span>업데이트 자동 확인 <em>· 개인용 빌드는 GitHub에서 받아요</em></span><i class="tog" data-key="checkUpdates"></i></div>
+      </div>
+    </section>
+
+    <!-- 모드 · 배치 -->
+    <section class="page" data-page="modes">
+      <div class="h1row"><h1>모드 · 배치</h1><div class="btns"><button class="gbtn" data-act="resetLayout">기본 배치로</button><button class="wbtn" data-act="saveLayoutB">지금 창을 B에 저장</button></div></div>
+      <div class="mcards" id="mcards"></div>
+      <div class="group pad">
+        <h3 class="inline">B 작업형 배치 <em>· 위젯은 끌어서 옮기고, 가장자리를 끌면 크기가 바뀌어요</em></h3>
+        <div class="screens" id="screens"></div>
+        <div class="row"><span>위젯을 둘 모니터 <em>· 작업용</em></span><div class="pills" id="workPick"></div></div>
+        <div class="row"><span>게임하는 모니터 <em>· C에서 위젯은 다른 모니터로</em></span><div class="pills" id="gamePick"></div></div>
+      </div>
+      <div class="group"><h3>자동 전환</h3>
+        <div class="row"><span>게임 · 전체화면이 켜지면 → C 게임형</span><i class="tog" data-key="autoGame"></i></div>
+        <div class="row"><span>입력이 없으면 → A 감상형 <em>· <span id="idleLabel">5분</span></em></span>
+          <div class="right"><div class="stepper"><button data-step="-1" title="1분 줄이기">−</button><b id="idleVal">5</b><button data-step="1" title="1분 늘리기">+</button></div><i class="tog" data-key="autoIdle"></i></div></div>
+        <div class="row dis"><span>화면 공유를 시작하면 → D 숨김 <em>· 나중에</em></span><i class="tog disabled"></i></div>
+        <div class="row"><span>자동 전환 켜기</span><i class="tog" data-key="autoMode"></i></div>
+        <p class="note">A B C D를 직접 누르면 자동이 멈춰요. 여기서나 모드 메뉴의 "자동"으로 다시 켜요.</p>
+      </div>
+    </section>
+
+    <!-- 화면 -->
+    <section class="page" data-page="screen">
+      <h1>화면</h1>
+      <h3 class="label">스타일 <em>· 위젯 · 가사 · 메뉴 · 알림이 같이 바뀌어요</em></h3>
+      <div class="styles" id="styles"></div>
+      <div class="group sliders">
+        <div class="srow"><span>배경 흐림 정도</span><div class="slider" data-key="blur" data-max="100"><div class="track"></div><div class="val"></div><div class="knob"></div></div><b data-out="blur">60%</b></div>
+        <div class="srow"><span>위젯 투명도</span><div class="slider" data-key="opacity" data-max="80"><div class="track"></div><div class="val"></div><div class="knob"></div></div><b data-out="opacity">15%</b></div>
+        <div class="srow"><span>모서리 둥글기</span><div class="slider" data-key="radius" data-max="40"><div class="track"></div><div class="val"></div><div class="knob"></div></div><b data-out="radius">26px</b></div>
+      </div>
+      <div class="group"><h3>배경 무드 <em>· 모든 화면에 같이</em></h3>
+        <div class="row"><span>무드</span><div class="pills" data-key="mood" data-options="album:앨범,gradient:그라데이션,time:시간대,calm:단색"></div></div>
+        <div class="row"><span>커버 자리 <em>· 감상형 화면</em></span><div class="pills" data-key="coverSlot" data-options="cover:커버,framed:액자 커버,clock:시계,hidden:숨기기"></div></div>
+      </div>
+      <div class="group"><h3>가사 화면</h3>
+        <div class="row"><span>정렬</span><div class="pills" data-key="lyricsAlign" data-options="auto:배경화면은 가운데 · 창은 왼쪽,center:모두 가운데,left:모두 왼쪽"></div></div>
+        <div class="row"><span>글자 크기</span><div class="pills" data-key="lyricsTextSize" data-options="small:작게,normal:보통,large:크게"></div></div>
+        <div class="row"><span>위젯 크기</span><div class="pills" data-key="widgetSize" data-options="small:작게,normal:보통,large:크게"></div></div>
+      </div>
+    </section>
+
+    <!-- 가사 -->
+    <section class="page" data-page="lyrics">
+      <h1>가사</h1>
+      <div class="cols">
+        <div class="col">
+          <h3 class="label">찾는 순서 <em>· 끌어서 바꾸기</em></h3>
+          <div class="sources" id="sources"></div>
+        </div>
+        <div class="col">
+          <div class="group"><h3>표시</h3>
+            <div class="row"><span>번역 보기</span><i class="tog" data-key="showTranslation"></i></div>
+            <div class="row"><span>발음 표기 (로마자)</span><i class="tog" data-key="showRomanization"></i></div>
+            <div class="row"><span>작사 · 작곡 줄 숨기기</span><i class="tog" data-key="hideCredits" data-field="lyricsHideCredits"></i></div>
+          </div>
+          <div class="group"><h3>저장</h3>
+            <div class="row"><span>찾은 가사 저장해 두기</span><i class="tog" data-key="lyricsCache"></i></div>
+            <div class="row"><span>저장된 가사 <em>· <span id="cached">0</span>곡</em></span><button class="tbtn" data-act="clearCache">비우기</button></div>
+          </div>
+          <div class="group"><h3>지금 곡</h3>
+            <div class="row"><span>가사가 틀리거나 싱크가 안 맞으면</span><button class="tbtn" data-act="fix">가사 고치기</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 단축키 -->
+    <section class="page" data-page="keys">
+      <div class="h1row"><h1>단축키</h1><div class="btns"><span class="hint">누르고 새 키를 입력해서 바꾸기</span><button class="gbtn" data-act="hotkeysDefault">기본값으로</button></div></div>
+      <div class="group" id="keys"></div>
+      <p class="note" id="keyNote">Ctrl · Alt · Shift · Win 중 하나 이상과 같이 눌러 주세요. Esc는 취소, Backspace는 지우기.</p>
+    </section>
+
+    <!-- 연결 -->
+    <section class="page" data-page="connect">
+      <h1>연결</h1>
+      <div class="pear" id="pear">
+        <span class="pic" id="pearIc"></span>
+        <div class="ptx"><b id="pearTitle">Pear 확인 중…</b><span id="pearSub"></span></div>
+        <button class="gbtn" data-act="pearReconnect">다시 연결</button>
+        <button class="wbtn" data-act="pearShow">Pear 창 열기</button>
+      </div>
+      <div class="group"><h3>Pear</h3>
+        <div class="row"><span>Flow와 같이 켜고 끄기</span><i class="tog" data-key="pearWithFlow"></i></div>
+        <div class="row"><span>Pear 창 숨기기</span><i class="tog" data-key="pearHidden"></i></div>
+        <div class="row"><span>주소 <em>· 이 PC 안에서만</em></span><span class="addr">127.0.0.1:<input id="port" inputmode="numeric" maxlength="5" spellcheck="false"></span></div>
+      </div>
+      <div class="group"><h3>재생 정보</h3>
+        <div class="row"><span>Pear만 읽기 <em>· 크롬 유튜브 등은 무시</em></span><i class="tog" data-key="pearOnly"></i></div>
+      </div>
+    </section>
+
+    <!-- 도움말 -->
+    <section class="page" data-page="help">
+      <h1>도움말</h1>
+      <div class="tourcard"><div><b>1분 둘러보기</b><span>실제 화면 위에서 하나씩 짚어 드려요. 언제든 건너뛸 수 있어요.</span></div><button class="wbtn" data-act="tour">시작</button></div>
+      <div class="helps" id="helps"></div>
+      <div class="group">
+        <div class="row"><span>처음 쓰는 기능엔 작은 힌트 보여 주기</span><i class="tog" data-key="hints"></i></div>
+        <div class="row"><span>문제가 생기면 <em>· 최근 로그 3개를 바탕화면에 묶어요</em></span><button class="tbtn" data-act="zipLogs">로그 보내기 준비</button></div>
+      </div>
+    </section>
+
+    <!-- 정보 -->
+    <section class="page" data-page="about">
+      <div class="about">
+        <img src="logo.svg" alt="" width="84" height="84">
+        <h1>Flow</h1>
+        <span id="ver">버전 0.1.0</span>
+        <div class="btns"><button class="gbtn" data-act="checkUpdate">업데이트 확인</button><button class="gbtn" data-act="openLogs">로그 폴더 열기</button></div>
+      </div>
+      <div class="group"><h3>오픈소스</h3>
+        <div class="row"><span>BetterLyrics <em>· 가사 엔진 · GPL-3.0</em></span><button class="tbtn" data-url="https://github.com/jayfunc/BetterLyrics">보기</button></div>
+        <div class="row"><span>Pear Desktop <em>· 재생 엔진 · MIT</em></span><button class="tbtn" data-url="https://github.com/pear-devs/pear-desktop">보기</button></div>
+        <div class="row"><span>Lyricify Lyrics Helper <em>· 가사 출처 · Apache-2.0</em></span><button class="tbtn" data-url="https://github.com/jayfunc/Lyricify-Lyrics-Helper">보기</button></div>
+        <div class="row"><span>Noto Sans KR <em>· 글꼴 · OFL</em></span><button class="tbtn" data-url="https://fonts.google.com/noto/specimen/Noto+Sans+KR">보기</button></div>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="toast"></div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>

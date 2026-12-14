@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 둘러보기</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  /* Dims the monitor except a soft spotlight on the real widget / taskbar lyrics. */
+  .dim { position: absolute; inset: 0; opacity: 0; transition: opacity .5s ease; }
+  .dim.on { opacity: 1; }
+  .hole {
+    position: absolute; border-radius: 22px;
+    box-shadow: 0 0 0 200vmax rgba(8, 6, 14, .62), 0 0 0 3px rgba(255,255,255,.85), 0 0 34px 6px rgba(255,190,150,.45);
+    transition: left .6s var(--spring), top .6s var(--spring), width .6s var(--spring), height .6s var(--spring), border-radius .4s ease;
+    pointer-events: none;
+  }
+  .bubble {
+    position: absolute; width: 366px; padding: 16px 18px 14px; border-radius: 16px;
+    background: #FFF7F2; color: #2A1020; box-shadow: 0 18px 44px rgba(0,0,0,.45);
+    opacity: 0; transform: translateY(10px) scale(.96);
+    transition: left .6s var(--spring), top .6s var(--spring), opacity .3s ease, transform .5s var(--spring);
+  }
+  .bubble.on { opacity: 1; transform: none; }
+  .bubble::after { content: ''; position: absolute; width: 14px; height: 14px; background: #FFF7F2; transform: rotate(45deg); left: var(--ax, 40px); border-radius: 2px; }
+  .bubble.below::after { top: -6px; }
+  .bubble.above::after { bottom: -6px; }
+  .bubble.center::after { display: none; }
+  .bubble .t { display: flex; align-items: center; gap: 10px; }
+  .bubble .ic { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #FF7A59, #C23B6F); color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
+  .bubble b { font-size: 16px; font-weight: 900; }
+  .bubble p { font-size: 13px; color: #5A4650; margin: 8px 0 14px; line-height: 1.55; }
+  .bubble .f { display: flex; align-items: center; gap: 10px; }
+  .dots { display: flex; gap: 5px; flex: 1; }
+  .dots i { width: 6px; height: 6px; border-radius: 3px; background: #D9C9CF; transition: width .35s var(--spring), background .3s ease; }
+  .dots i.on { width: 16px; background: #2A1020; }
+  .skip { font-size: 12.5px; color: #7A6470; padding: 6px 8px; border-radius: 8px; }
+  .skip:hover { background: rgba(42,16,32,.06); color: #2A1020; }
+  .next { font-size: 13px; font-weight: 800; padding: 8px 15px; border-radius: 999px; background: #2A1020; color: #fff; }
+  .next:hover { box-shadow: 0 4px 14px rgba(42,16,32,.35); }
+</style>
+</head>
+<body>
+<div class="dim" id="dim"><div class="hole" id="hole"></div></div>
+<div class="bubble center" id="bubble">
+  <div class="t"><span class="ic" id="ic"></span><b id="bt"></b></div>
+  <p id="bp"></p>
+  <div class="f"><div class="dots" id="dots"></div><button class="skip" id="skip">건너뛰기</button><button class="next" id="next">다음</button></div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const STEPS = [
+    { target: 'volume', icon: 'mouse', title: '휠을 굴리면 볼륨', text: '위젯 위에서 마우스 휠을 위아래로. Pear 소리만 바뀌어요. 볼륨 막대를 끌어도 돼요.' },
+    { target: 'cover', icon: 'music', title: '커버를 누르면 메인 메뉴', text: '노래 찾기와 바로 듣기가 있어요. 메인 메뉴에서 Ctrl+K로 바로 검색해요.' },
+    { target: 'modes', icon: 'layers', title: '겹친 사각형 = 모드', text: '누르면 A 감상형 · B 작업형 · C 게임형 · D 숨김을 골라요. Ctrl+Alt+1~4도 돼요.' },
+    { target: 'edge', icon: 'sliders', title: '가장자리를 끌면 크기 조절', text: '위젯 위쪽이나 왼쪽 가장자리를 끌면 작게 · 보통 · 크게로 바뀌어요. 가사를 오른쪽 클릭하면 가사 고치기.' },
+    { target: 'strip', icon: 'text', title: '작업표시줄에도 가사', text: '양옆을 끌면 길이가, 위쪽을 끌어 올리면 세 줄로 커져요. 끌어서 옮길 수도 있어요.' },
+  ];
+  $('dots').innerHTML = STEPS.map(() => '<i></i>').join('');
+  let T = {}, scale = 1, i = 0;
+
+  // Targets: widgetWindow / strip in physical px relative to the monitor; widget.* in CSS px inside the widget window.
+  const rectFor = key => {
+    const px = r => r && r.length === 4 ? r.map(v => v / scale) : null;
+    if (key === 'strip') return px(T.strip);
+    const win = px(T.widgetWindow), w = T.widget && T.widget[key];
+    if (!win) return null;
+    if (!w) return T.widget && T.widget.card ? [win[0] + T.widget.card[0], win[1] + T.widget.card[1], T.widget.card[2], T.widget.card[3]] : win;
+    return [win[0] + w[0], win[1] + w[1], w[2], w[3]];
+  };
+
+  const show = n => {
+    i = n;
+    const s = STEPS[i];
+    $('ic').innerHTML = flow.icon(s.icon, 16, 2.2);
+    $('bt').textContent = s.title;
+    $('bp').textContent = s.text;
+    $('next').textContent = i === STEPS.length - 1 ? '끝' : '다음';
+    [...$('dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
+    const b = $('bubble'), hole = $('hole');
+    let r = rectFor(s.target);
+    const pad = s.target === 'strip' ? 6 : 10;
+    const W = innerWidth, H = innerHeight;
+    if (r) {
+      // a target the size of the whole card gets a hole around the card; small ones a rounded spot
+      const [x, y, w, h] = [r[0] - pad, r[1] - pad, r[2] + pad * 2, r[3] + pad * 2];
+      Object.assign(hole.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', borderRadius: Math.min(26, h / 2) + 'px', display: '' });
+      const bw = b.offsetWidth || 366, bh = b.offsetHeight || 170;
+      const above = y - bh - 18 > 10;
+      const top = above ? y - bh - 18 : Math.min(H - bh - 10, y + h + 18);
+      const left = Math.max(12, Math.min(W - bw - 12, x + w / 2 - bw / 2));
+      b.className = 'bubble on ' + (above ? 'above' : 'below');
+      b.style.left = left + 'px';
+      b.style.top = top + 'px';
+      b.style.setProperty('--ax', Math.max(18, Math.min(bw - 32, x + w / 2 - left - 7)) + 'px');
+    } else {
+      hole.style.display = 'none';
+      b.className = 'bubble on center';
+      b.style.left = (W - (b.offsetWidth || 366)) / 2 + 'px';
+      b.style.top = (H - (b.offsetHeight || 170)) / 2 + 'px';
+    }
+  };
+  const next = () => { if (i < STEPS.length - 1) show(i + 1); else flow.send('done'); };
+  $('next').addEventListener('click', next);
+  $('skip').addEventListener('click', () => flow.send('skip'));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') flow.send('skip');
+    if (e.key === 'Enter' || e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
+    if (e.key === 'ArrowLeft' && i > 0) show(i - 1);
+  });
+  flow.on('targets', m => { T = m.value || {}; scale = m.scale || 1; });
+  flow.on('start', () => { $('dim').classList.add('on'); requestAnimationFrame(() => show(0)); });
+  flow.player.on('visible', m => { if (!m.value) { $('dim').classList.remove('on'); $('bubble').classList.remove('on'); } });
+  window.addEventListener('resize', () => show(i));
+
+  if (flow.demo) {
+    document.body.style.background = 'linear-gradient(135deg, #1d2433, #3a2a55)';
+    const q = new URLSearchParams(location.search);
+    flow.emit({ type: 'targets', scale: 1, value: { widgetWindow: [1130, 560, 456, 292], widget: { card: [28, 28, 400, 236], cover: [46, 46, 64, 64], modes: [380, 70, 18, 18], edge: [148, 28, 160, 10], volume: [324, 230, 104, 16] }, strip: [200, 852, 436, 48] } });
+    flow.emit({ type: 'start' });
+    if (q.get('step')) setTimeout(() => show(+q.get('step')), 50);
+  }
+})();
+</script>
+</body>
+</html>

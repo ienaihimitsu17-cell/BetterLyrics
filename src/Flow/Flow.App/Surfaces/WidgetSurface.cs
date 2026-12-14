@@ -4,13 +4,14 @@ using Flow.Services;
 namespace Flow.Surfaces;
 
 /// <summary>
-/// The player widget (mockup "위젯 4스타일 × 3크기"). The card sits in the bottom-right of the window with
-/// a margin for its shadow, so it grows up and to the left when the small size expands on hover.
+/// The player widget (mockup "위젯 4스타일 × 3크기"). The card sits in the bottom-right of the window with a margin for
+/// its shadow and the hover bar, so it grows up and to the left when it gets bigger.
+/// In B it is where the user put it, in the size they chose. In C it is large, on the monitor without the game.
 /// </summary>
 internal sealed class WidgetSurface : WebSurface
 {
-    /// <summary>Space around the card for its shadow, in CSS px. Must match --pad in widget.css.</summary>
-    const double Pad = 28;
+    /// <summary>Room around the card for its shadow and the hover bar, in CSS px. Must match --pad in widget.css.</summary>
+    public const double Pad = 28;
 
     public static (double W, double H) CardSize(WidgetSize size) => size switch
     {
@@ -21,10 +22,14 @@ internal sealed class WidgetSurface : WebSurface
 
     readonly FlowApp _app;
     bool _expanded;
+    Screen? _cScreen; // set while placed for mode C
 
-    public WidgetSurface(FlowApp app) : base("widget.html", topmost: true, appWindow: false) => _app = app;
+    public WidgetSurface(FlowApp app) : base("widget.html", new SurfaceOptions { Topmost = true }) => _app = app;
 
     static FlowSettings S => FlowSettings.Current;
+
+    /// <summary>The size shown right now (C always shows the large card).</summary>
+    public WidgetSize EffectiveSize => _cScreen != null ? WidgetSize.Large : S.WidgetSize;
 
     protected override void OnPageReady()
     {
@@ -33,36 +38,68 @@ internal sealed class WidgetSurface : WebSurface
         _app.Replay(this);
     }
 
-    /// <summary>Bottom-right corner of the card in physical px (saved, or 28px in from the work area corner).</summary>
-    (int Right, int Bottom) Anchor()
+    // ---------------------------------------------------------------- placement
+
+    /// <summary>B: where the user put it. C: large, right-middle of <paramref name="cScreen"/>.</summary>
+    public void PlaceFor(Screen? cScreen)
     {
+        _cScreen = cScreen;
+        _expanded = false;
+        PushLook();
+        Place();
+    }
+
+    /// <summary>Bottom-right corner of the card in physical px (saved, or 28 px in from the work monitor's corner).</summary>
+    (int Right, int Bottom, double Scale) Anchor()
+    {
+        if (_cScreen is { } c)
+        {
+            var sc = c.Scale;
+            var (w, h) = CardSize(WidgetSize.Large);
+            return (c.Work.Right - (int)Math.Round(40 * sc), c.Work.Top + (c.Work.Height + (int)Math.Round(h * sc)) / 2, sc);
+        }
         if (S.WidgetRight is int r && S.WidgetBottom is int b)
         {
-            // Keep it on a screen that still exists.
-            var info = new Native.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.MONITORINFO>() };
-            if (Native.GetMonitorInfo(Native.MonitorFromPoint(new Native.POINT { X = r - 10, Y = b - 10 }, 0), ref info)) return (r, b);
+            var at = Screens.All().FirstOrDefault(x => r - 10 >= x.Bounds.Left && r - 10 < x.Bounds.Right && b - 10 >= x.Bounds.Top && b - 10 < x.Bounds.Bottom);
+            if (at != null) return (r, b, at.Scale); // still on a monitor that exists
         }
-        var (_, work) = Native.PrimaryMonitor();
-        var inset = (int)Math.Round(28 * Scale);
-        return (work.Right - inset, work.Bottom - inset);
+        var work = Screens.Roles().Work;
+        var s = work.Scale;
+        var inset = (int)Math.Round(28 * s);
+        return (work.Work.Right - inset, work.Work.Bottom - inset, s);
     }
 
     public void Place()
     {
-        var (r, b) = Anchor();
-        var (w, h) = CardSize(_expanded ? WidgetSize.Normal : S.WidgetSize);
-        var pad = (int)Math.Round(Pad * Scale);
-        PlaceBottomRight(r + pad, b + pad, w + Pad * 2, h + Pad * 2);
+        var (r, b, sc) = Anchor();
+        var (w, h) = CardSize(_expanded ? WidgetSize.Normal : EffectiveSize);
+        var pad = (int)Math.Round(Pad * sc);
+        PlaceBottomRight(r + pad, b + pad, w + Pad * 2, h + Pad * 2, sc);
     }
 
-    public void PushLook() => Post(new { type = "look", size = S.WidgetSize, style = S.WidgetStyle });
+    protected override void OnDpiChanged() => Place();
+
+    public void PushLook() => Post(new
+    {
+        type = "look",
+        size = EffectiveSize,
+        style = S.WidgetStyle,
+        locked = S.WidgetLocked,
+        modeC = _cScreen != null,
+        blur = S.BlurPercent,
+        opacity = S.OpacityPercent,
+        radius = S.CornerRadius,
+        mood = S.Mood,
+    });
 
     public void SetSize(WidgetSize size)
     {
-        var before = CardSize(_expanded ? WidgetSize.Normal : S.WidgetSize);
+        if (size == S.WidgetSize) return;
+        var before = CardSize(_expanded ? WidgetSize.Normal : EffectiveSize);
         S.WidgetSize = size;
         FlowSettings.Save();
         _expanded = false;
+        if (_cScreen != null) { PushLook(); return; } // C keeps the large card; the choice applies in B
         // Grow the window first (so nothing is clipped), or shrink it after the page's animation.
         if (CardSize(size).H >= before.H) { Place(); PushLook(); }
         else { PushLook(); UiThread.After(TimeSpan.FromMilliseconds(380), Place); }
@@ -75,6 +112,8 @@ internal sealed class WidgetSurface : WebSurface
         PushLook();
     }
 
+    // ---------------------------------------------------------------- page messages
+
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (_app.HandlePlayback(type, msg)) return;
@@ -82,26 +121,55 @@ internal sealed class WidgetSurface : WebSurface
         {
             case "expand": // small size: hover opens it like a dynamic island
                 var on = msg.GetProperty("on").GetBoolean();
-                if (S.WidgetSize != WidgetSize.Small || on == _expanded) break;
+                if (EffectiveSize != WidgetSize.Small || on == _expanded) break;
                 _expanded = on;
                 Place();
                 if (on) Post(new { type = "expanded", value = true });
                 break;
             case "menu": _app.ShowWidgetMenu(); break;
-            case "modes":
+            case "modes": _app.ShowModeMenu(ElementRect(msg)); break;
+            case "fix": _app.ShowLyricsFix(ElementRect(msg)); break;
+            case "hide": _app.HideWidget(); break;
             case "cover": _app.ShowHome(); break;
-            case "hide":
-                Hide();
-                S.WidgetVisible = false;
-                S.Mode = "D";
-                FlowSettings.Save();
-                _app.PushModes();
+            case "resize": // dragging the card's edge: +1 bigger, -1 smaller
+                if (S.WidgetLocked || _cScreen != null) break;
+                var dir = msg.GetProperty("dir").GetInt32();
+                var next = (int)S.WidgetSize + Math.Sign(dir);
+                if (next is >= 0 and <= 2) { SetSize((WidgetSize)next); _app.PushLook(); }
                 break;
+            case "rects": TourRects = msg.Clone(); break;
             case "fps": _fps?.TrySetResult(msg.GetProperty("value").GetInt32()); break;
         }
     }
 
-    protected override void OnMoved() => SaveAnchor();
+    /// <summary>Screen rectangle (physical px) of a page element the page told us about.</summary>
+    public Native.RECT? ElementRect(JsonElement msg)
+    {
+        if (!msg.TryGetProperty("rect", out var r) || r.GetArrayLength() != 4) return null;
+        var win = WindowRect();
+        var sc = Scale;
+        return new Native.RECT
+        {
+            Left = win.Left + (int)Math.Round(r[0].GetDouble() * sc),
+            Top = win.Top + (int)Math.Round(r[1].GetDouble() * sc),
+            Right = win.Left + (int)Math.Round((r[0].GetDouble() + r[2].GetDouble()) * sc),
+            Bottom = win.Top + (int)Math.Round((r[1].GetDouble() + r[3].GetDouble()) * sc),
+        };
+    }
+
+    /// <summary>Where the card, cover, mode button and edge are (for the tour), as the page last reported.</summary>
+    public JsonElement? TourRects { get; private set; }
+
+    protected override void OnMoved()
+    {
+        if (_cScreen != null) return; // C's spot is automatic
+        var rect = WindowRect();
+        var pad = (int)Math.Round(Pad * Scale);
+        S.WidgetRight = rect.Right - pad;
+        S.WidgetBottom = rect.Bottom - pad;
+        FlowSettings.Save();
+    }
+
     protected override void OnCaptionRightClick() => _app.ShowWidgetMenu();
 
     TaskCompletionSource<int>? _fps;
@@ -114,14 +182,5 @@ internal sealed class WidgetSurface : WebSurface
         Post(new { type = "measure" });
         try { return await _fps.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
         catch (TimeoutException) { return null; }
-    }
-
-    void SaveAnchor()
-    {
-        if (!Native.GetWindowRect(Hwnd, out var rect)) return;
-        var pad = (int)Math.Round(Pad * Scale);
-        S.WidgetRight = rect.Right - pad;
-        S.WidgetBottom = rect.Bottom - pad;
-        FlowSettings.Save();
     }
 }

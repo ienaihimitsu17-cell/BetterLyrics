@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 모드</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .pop {
+    position: absolute; inset: 20px;
+    border-radius: 18px; overflow: hidden;
+    background: rgba(28, 21, 36, .96);
+    box-shadow: 0 18px 44px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.12);
+    display: flex; flex-direction: column;
+    opacity: 0; transform-origin: 90% 100%;
+  }
+  .pop.ready { opacity: 1; }
+  .pop.showing { animation: popIn .32s var(--spring) both; }
+  .pop.hiding { animation: popOut .16s ease-in both; }
+  @keyframes popIn { from { opacity: 0; transform: translateY(8px) scale(.95); } to { opacity: 1; transform: none; } }
+  @keyframes popOut { to { opacity: 0; transform: translateY(6px) scale(.97); } }
+
+  .song { display: flex; gap: 11px; align-items: center; padding: 14px 14px 12px; position: relative; }
+  .song::before { content: ''; position: absolute; inset: 0; background: linear-gradient(120deg, color-mix(in srgb, var(--p0) 45%, transparent), transparent 75%); opacity: .7; }
+  .song > * { position: relative; }
+  .song .cv { width: 40px; height: 40px; border-radius: 9px; flex: none; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover; box-shadow: 0 4px 10px rgba(0,0,0,.35); }
+  .song .tx { flex: 1; min-width: 0; line-height: 1.35; }
+  .song b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .song span { font-size: 11.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .sep { height: 1px; background: rgba(255,255,255,.08); margin: 0 12px; }
+  .list { padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .row { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 11px; text-align: left; width: 100%; box-sizing: border-box; }
+  .row:hover { background: rgba(255,255,255,.08); }
+  .row .lt { width: 26px; height: 26px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 12.5px; font-weight: 900; background: rgba(255,255,255,.1); }
+  .row .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+  .row .nm b { font-size: 13.5px; }
+  .row .nm span { font-size: 11px; color: var(--sub); }
+  .row .kc { font-size: 10.5px; color: var(--dim); font-weight: 700; }
+  .row .now { display: none; padding: 2px 8px; border-radius: 999px; background: #FF7A59; color: #2A1020; font-size: 10.5px; font-weight: 900; }
+  .row.on { background: rgba(255,122,89,.14); }
+  .row.on .lt { background: #FF7A59; color: #2A1020; }
+  .row.on .now { display: inline-block; }
+  .row.on .kc { display: none; }
+  .row.want .lt { box-shadow: 0 0 0 1.5px #FFB08F; }
+  .auto .lt { background: linear-gradient(135deg, #FF7A59, #C23B6F); color: #fff; }
+  .auto .ck { width: 20px; height: 20px; border-radius: 6px; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.35); color: transparent; }
+  .auto.on .ck { background: #FF7A59; box-shadow: none; color: #2A1020; }
+  .foot { margin-top: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .foot .row .lt { background: rgba(255,255,255,.07); }
+</style>
+</head>
+<body>
+<div class="pop" id="pop">
+  <div class="song"><div class="cv" id="cv"></div><div class="tx"><b id="t">재생 중인 곡 없음</b><span id="a"></span></div></div>
+  <div class="sep"></div>
+  <div class="list">
+    <button class="row auto" id="auto"><span class="lt" id="autoIc"></span><span class="nm"><b>자동</b><span id="autoSub">게임하면 C · 쉬면 A</span></span><span class="ck" id="ck"></span></button>
+  </div>
+  <div class="sep"></div>
+  <div class="list" id="modes"></div>
+  <div class="foot">
+    <div class="sep"></div>
+    <button class="row" id="lock"><span class="lt" id="lockIc"></span><span class="nm"><b>위젯 잠금</b><span>실수로 옮기지 않게</span></span><span class="tog" id="lockTog"></span></button>
+    <button class="row" id="settings"><span class="lt" id="gearIc"></span><span class="nm"><b>설정 열기</b><span>모드 · 배치 자세히</span></span><span class="kc">›</span></button>
+  </div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = flow.player;
+  const pop = $('pop');
+  const MODES = [['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'], ['B', '작업형', '위젯 + 작업표시줄', 'Ctrl Alt 2'], ['C', '게임형', '게임 옆 모니터에', 'Ctrl Alt 3'], ['D', '숨김', '전부 숨기기', 'Ctrl Alt 4']];
+  $('modes').innerHTML = MODES.map(([k, n, d, kc]) => `<button class="row" data-mode="${k}"><span class="lt">${k}</span><span class="nm"><b>${n}</b><span>${d}</span></span><span class="kc">${kc}</span><span class="now">지금</span></button>`).join('');
+  $('autoIc').innerHTML = flow.icon('auto', 14, 2.2);
+  $('ck').innerHTML = flow.icon('check', 13, 3);
+  $('lockIc').innerHTML = flow.icon('lock', 14, 2);
+  $('gearIc').innerHTML = flow.icon('gear', 14, 2);
+
+  let state = { mode: 'B', auto: true, locked: false };
+  P.on('modes', m => {
+    state = { ...state, ...m };
+    document.querySelectorAll('[data-mode]').forEach(b => {
+      b.classList.toggle('on', b.dataset.mode === m.mode);
+      b.classList.toggle('want', !!m.auto && m.desired && b.dataset.mode === m.desired && m.desired !== m.mode);
+    });
+    $('auto').classList.toggle('on', !!m.auto);
+    $('lockTog').classList.toggle('on', !!m.locked);
+  });
+  P.on('song', m => {
+    flow.applyPalette(document.body, m.palette);
+    $('cv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    $('t').textContent = m.title || '재생 중인 곡 없음';
+    $('a').textContent = m.artist || '';
+  });
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-mode]');
+    if (b) { flow.send('mode', { mode: b.dataset.mode }); return; }
+    if (e.target.closest('#auto')) { flow.send('auto', { value: !state.auto }); return; }
+    if (e.target.closest('#lock')) { flow.send('lock'); return; }
+    if (e.target.closest('#settings')) flow.send('openSettings', { page: 'modes' });
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') flow.send('close');
+    const n = '1234'.indexOf(e.key);
+    if (n >= 0) flow.send('mode', { mode: 'ABCD'[n] });
+  });
+
+  const anim = cls => { pop.classList.remove('showing', 'hiding'); void pop.offsetWidth; pop.classList.add('ready', cls); };
+  P.on('visible', m => anim(m.value ? 'showing' : 'hiding'));
+
+  if (flow.demo) {
+    document.body.style.background = '#2d3340';
+    window.__sent = [];
+    flow.demoCommand = (type, d) => {
+      window.__sent.push({ type, ...d });
+      if (type === 'mode') flow.emit({ type: 'modes', ...state, mode: d.mode, auto: false });
+      if (type === 'auto') flow.emit({ type: 'modes', ...state, auto: d.value });
+      if (type === 'lock') flow.emit({ type: 'modes', ...state, locked: !state.locked });
+    };
+    flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', duration: 146000, position: 20000, at: Date.now(), playing: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
+    flow.emit({ type: 'modes', mode: 'B', auto: true, desired: 'B', locked: false });
+    flow.emit({ type: 'visible', value: true });
+  }
+})();
+</script>
+</body>
+</html>

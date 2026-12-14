@@ -1,0 +1,370 @@
+// Settings window (mockup "Flow 설정"). Flow sends: settings, pearStatus, page, toast, modes, theme.
+// The page sends set {key, value}, capture {on}, close, and the common open… commands.
+(() => {
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const P = flow.player;
+  const win = $('#win');
+  let S = {}, data = {}, page = 'general', mode = 'B';
+
+  const PAGES = [
+    ['general', '일반', 'sliders', '#5B7BD9'], ['modes', '모드 · 배치', 'layers', '#E2553F'], ['screen', '화면', 'monitor', '#C2407A'],
+    ['lyrics', '가사', 'text', '#E39A1C'], ['keys', '단축키', 'key', '#2F9E5B'], ['connect', '연결', 'link', '#1C7ED6'],
+    ['help', '도움말', 'help', '#9B4DCA'], ['about', '정보', 'info', '#6A7A8C'],
+  ];
+  $('#nav').innerHTML = PAGES.map(([id, name, icon, c]) => `<button class="nav" data-go="${id}" style="--c:${c}"><span class="ni">${flow.icon(icon, 15, 2)}</span>${name}</button>`).join('');
+  $('#close').innerHTML = flow.icon('close', 14, 2.4, '닫기');
+
+  const go = id => {
+    if (!PAGES.some(p => p[0] === id)) id = 'general';
+    page = id;
+    $$('.nav').forEach(n => n.classList.toggle('on', n.dataset.go === id));
+    $$('.page').forEach(p => p.classList.toggle('on', p.dataset.page === id));
+    setTimeout(regions, 30);
+    setTimeout(regions, 300);
+  };
+  flow.on('page', m => go(m.value));
+
+  const send = (key, value, extra = {}) => flow.send('set', { key, value, ...extra });
+
+  // ---------- toggles and pills ----------
+  const fieldOf = el => el.dataset.field || el.dataset.key;
+  $$('.tog[data-key]').forEach(t => t.addEventListener('click', () => {
+    const on = !t.classList.contains('on');
+    t.classList.toggle('on', on);
+    S[fieldOf(t)] = on;
+    send(t.dataset.key, on);
+  }));
+  const PILL_FIELD = { mood: 'mood', coverSlot: 'coverSlot', lyricsAlign: 'lyricsAlign', lyricsTextSize: 'lyricsTextSize', toastPosition: 'toastPosition', widgetSize: 'widgetSize' };
+  $$('.pills[data-key]').forEach(box => {
+    box.innerHTML = box.dataset.options.split(',').map(o => { const [v, n] = o.split(':'); return `<button class="pill" data-v="${v}">${n}</button>`; }).join('');
+    box.addEventListener('click', e => {
+      const b = e.target.closest('.pill');
+      if (!b) return;
+      box.querySelectorAll('.pill').forEach(x => x.classList.toggle('on', x === b));
+      S[PILL_FIELD[box.dataset.key]] = b.dataset.v;
+      send(box.dataset.key, b.dataset.v);
+    });
+  });
+
+  // ---------- sliders ----------
+  const SLIDER_FIELD = { blur: 'blurPercent', opacity: 'opacityPercent', radius: 'cornerRadius' };
+  const unit = k => k === 'radius' ? 'px' : '%';
+  let draggingSlider = null;
+  const setSlider = (el, v) => {
+    const max = +el.dataset.max, f = Math.max(0, Math.min(1, v / max));
+    el.querySelector('.val').style.width = (f * 100) + '%';
+    el.querySelector('.knob').style.left = (f * 100) + '%';
+    $(`[data-out="${el.dataset.key}"]`).textContent = Math.round(v) + unit(el.dataset.key);
+  };
+  $$('.slider').forEach(el => el.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect(), max = +el.dataset.max, key = el.dataset.key;
+    const at = x => Math.round(Math.max(0, Math.min(1, (x - r.left) / r.width)) * max);
+    let last = -1, timer = 0;
+    draggingSlider = key;
+    el.classList.add('dragging');
+    const move = x => {
+      const v = at(x);
+      setSlider(el, v);
+      if (v === last) return;
+      last = v;
+      clearTimeout(timer);
+      timer = setTimeout(() => send(key, v), 60); // live preview on the widget
+    };
+    move(e.clientX);
+    const mm = ev => move(ev.clientX);
+    const mu = ev => {
+      window.removeEventListener('mousemove', mm, true);
+      window.removeEventListener('mouseup', mu, true);
+      el.classList.remove('dragging');
+      clearTimeout(timer);
+      const v = at(ev.clientX);
+      S[SLIDER_FIELD[key]] = v;
+      send(key, v);
+      draggingSlider = null;
+    };
+    window.addEventListener('mousemove', mm, true);
+    window.addEventListener('mouseup', mu, true);
+  }));
+
+  // ---------- mode cards ----------
+  const MODES = [
+    ['A', '감상형', () => `자리 비움 ${S.idleMinutes || 5}분이면 자동`, ['배경화면 가사']],
+    ['B', '작업형', () => '평소 · 기본', ['위젯', '작업표시줄 가사']],
+    ['C', '게임형', () => '게임 전체화면이면 자동', ['크게 위젯 · 게임 없는 모니터']],
+    ['D', '숨김', () => 'Ctrl+Alt+4 · Ctrl+Alt+H', ['창 없음']],
+  ];
+  const renderModes = () => {
+    $('#mcards').innerHTML = MODES.map(([k, n, d, tags]) => `<button class="mc${k === mode ? ' on' : ''}" data-mode="${k}">
+      <span class="t"><span class="lt">${k}</span><b>${n}</b><span class="ck">${flow.icon('check', 16, 2.4)}</span></span>
+      <span class="d">${d()}</span><span class="tags">${tags.map(t => `<span>${t}</span>`).join('')}</span></button>`).join('');
+  };
+  $('#mcards').addEventListener('click', e => { const b = e.target.closest('.mc'); if (b) { mode = b.dataset.mode; renderModes(); send('mode', mode); } });
+  P.on('modes', m => { mode = m.mode; renderModes(); });
+
+  // monitors
+  const renderScreens = () => {
+    const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
+    const pos = i => mons.length === 1 ? '' : i === 0 ? '왼쪽 · ' : i === mons.length - 1 ? '오른쪽 · ' : '가운데 · ';
+    $('#screens').innerHTML = mons.map((m, i) => {
+      const ratio = m.h / m.w, w = 230, h = Math.round(Math.max(90, Math.min(160, w * ratio)));
+      return `<div class="scr"><div class="box" style="height:${h}px">${m.device === data.game && mons.length > 1 ? '<span class="g">게임</span>' : ''}${m.device === data.work ? '<div class="w">위젯</div>' : ''}${m.device === data.game || mons.length === 1 ? '<div class="tb">작업표시줄 가사</div>' : ''}</div><span>${pos(i)}${flow.esc(m.name)}${m.primary ? ' · 주 모니터' : ''}</span></div>`;
+    }).join('') || '<div class="note">모니터 정보를 읽는 중…</div>';
+    const pick = (box, field, key) => {
+      box.innerHTML = `<button class="pill${!S[field] ? ' on' : ''}" data-v="">자동</button>` + mons.map(m => `<button class="pill${S[field] === m.device ? ' on' : ''}" data-v="${flow.esc(m.device)}">${flow.esc(m.name)}</button>`).join('');
+      box.onclick = e => { const b = e.target.closest('.pill'); if (b) { box.querySelectorAll('.pill').forEach(x => x.classList.toggle('on', x === b)); send(key, b.dataset.v); } };
+    };
+    pick($('#workPick'), 'workMonitor', 'workMonitor');
+    pick($('#gamePick'), 'gameMonitor', 'gameMonitor');
+  };
+  $$('[data-step]').forEach(b => b.addEventListener('click', () => {
+    const v = Math.max(1, Math.min(120, (S.idleMinutes || 5) + +b.dataset.step));
+    S.idleMinutes = v;
+    $('#idleVal').textContent = v; $('#idleLabel').textContent = v + '분';
+    renderModes();
+    send('idleMinutes', v);
+  }));
+
+  // ---------- styles ----------
+  const STYLES = [
+    ['cover', '앨범 배경', 'linear-gradient(rgba(16,8,20,.2), rgba(16,8,20,.5)), radial-gradient(circle at 30% 40%, #E2553F, transparent 60%), radial-gradient(circle at 70% 70%, #4A2384, transparent 60%), #1a1020', 'linear-gradient(150deg, rgba(226,85,63,.85), rgba(74,35,132,.9))', 'none'],
+    ['glass', '글래스', 'radial-gradient(circle at 30% 20%, #FFB36B, transparent 45%), linear-gradient(135deg, #E2553F, #4A2384)', 'rgba(255,255,255,.18)', 'inset 0 0 0 1px rgba(255,255,255,.4)'],
+    ['album', '앨범 색', 'linear-gradient(135deg, #2a1220, #1a1020)', 'linear-gradient(150deg, #E2553F, #A83273 55%, #4A2384)', '0 0 18px rgba(226,85,63,.5)'],
+    ['minimal', '미니멀', '#EDEAE4', '#FBFAF8', '0 4px 12px rgba(0,0,0,.12), inset 0 0 0 1px #DEDCD6'],
+  ];
+  $('#styles').innerHTML = STYLES.map(([k, n, bg, card, sh]) => `<button class="st" data-style="${k}">
+    <span class="pv" style="background:${bg}"><span class="card" style="background:${card};box-shadow:${sh};${k === 'minimal' ? 'border-radius:8px' : ''}"><span class="cv"></span><span class="ls">${k === 'minimal' ? '<i style="background:#1C1C1E"></i><i style="background:#1C1C1E"></i><i style="background:#1C1C1E"></i>' : '<i></i><i></i><i></i>'}</span></span></span>
+    <span class="nm">${n}<span class="ck">${flow.icon('check', 15, 2.4)}</span></span></button>`).join('');
+  $('#styles').addEventListener('click', e => {
+    const b = e.target.closest('.st');
+    if (!b) return;
+    $$('.st').forEach(x => x.classList.toggle('on', x === b));
+    S.widgetStyle = b.dataset.style;
+    send('widgetStyle', b.dataset.style);
+  });
+
+  // ---------- lyric sources (drag to reorder) ----------
+  let sources = [];
+  const renderSources = () => {
+    $('#sources').innerHTML = sources.map((s, i) => `<div class="src${s.available ? '' : ' na'}" data-i="${i}">
+      <span class="hd" title="끌어서 순서 바꾸기">${flow.icon('drag', 14, 2.6)}</span>
+      <span class="tx"><b>${flow.esc(s.name)}</b><span>${flow.esc(s.desc)}</span></span>
+      <i class="tog${s.on && s.available ? ' on' : ''}${s.available ? '' : ' disabled'}" data-src="${s.id}"></i></div>`).join('');
+  };
+  $('#sources').addEventListener('click', e => {
+    const t = e.target.closest('.tog[data-src]');
+    if (!t) return;
+    const s = sources.find(x => x.id === t.dataset.src);
+    s.on = !s.on;
+    t.classList.toggle('on', s.on);
+    send('lyricsSource', s.on, { source: s.id });
+  });
+  $('#sources').addEventListener('mousedown', e => {
+    const h = e.target.closest('.hd');
+    if (!h || e.button !== 0) return;
+    e.preventDefault();
+    const row = h.closest('.src'), rows = [...$('#sources').children];
+    const from = +row.dataset.i, y0 = e.clientY;
+    const heights = rows.map(r => r.getBoundingClientRect().height + 8);
+    let to = from;
+    row.classList.add('dragging');
+    const mm = ev => {
+      const dy = ev.clientY - y0;
+      row.style.transform = `translateY(${dy}px)`;
+      // where the dragged row would land
+      let acc = 0; to = from;
+      if (dy > 0) for (let i = from + 1; i < rows.length && dy > acc + heights[i] / 2; i++) { acc += heights[i]; to = i; }
+      else for (let i = from - 1; i >= 0 && -dy > acc + heights[i] / 2; i--) { acc += heights[i]; to = i; }
+      rows.forEach((r, i) => {
+        if (r === row) return;
+        const shift = from < to && i > from && i <= to ? -heights[from] : from > to && i < from && i >= to ? heights[from] : 0;
+        r.style.transform = shift ? `translateY(${shift}px)` : '';
+      });
+    };
+    const mu = () => {
+      window.removeEventListener('mousemove', mm, true);
+      window.removeEventListener('mouseup', mu, true);
+      if (to !== from) {
+        const [moved] = sources.splice(from, 1);
+        sources.splice(to, 0, moved);
+        send('lyricsOrder', sources.map(s => s.id));
+      }
+      renderSources();
+    };
+    window.addEventListener('mousemove', mm, true);
+    window.addEventListener('mouseup', mu, true);
+  });
+
+  // ---------- shortcuts ----------
+  let hotkeys = [], recording = null;
+  const KEYNAME = { ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', ' ': 'Space', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
+  const CAP = { Left: '←', Right: '→', Up: '↑', Down: '↓' };
+  const caps = text => text ? text.split('+').map(k => `<kbd>${flow.esc(CAP[k] || k)}</kbd>`).join('') : '<span class="none">없음</span>';
+  const renderKeys = () => {
+    const fixed = `<div class="krow"><span>음악 검색 <em>· 메인 메뉴 안에서</em></span><span class="keybtn fixed">${caps('Ctrl+K')}</span></div>`;
+    $('#keys').innerHTML = hotkeys.map(h => `<div class="krow"><span>${flow.esc(h.label)}${h.failed ? '<span class="fail">다른 앱이 쓰는 중</span>' : ''}</span>
+      <button class="keybtn${recording === h.id ? ' rec' : ''}" data-hk="${h.id}">${recording === h.id ? '<span class="wait">새 키를 누르세요…</span>' : caps(h.keys)}</button></div>`).join('') + fixed;
+    setTimeout(regions, 0);
+  };
+  const stopRecording = () => { if (!recording) return; recording = null; flow.send('capture', { on: false }); renderKeys(); };
+  $('#keys').addEventListener('click', e => {
+    const b = e.target.closest('[data-hk]');
+    if (!b) return;
+    if (recording === b.dataset.hk) { stopRecording(); return; }
+    recording = b.dataset.hk;
+    flow.send('capture', { on: true });
+    renderKeys();
+  });
+  document.addEventListener('keydown', e => {
+    if (!recording) {
+      if (e.key === 'Escape' && document.activeElement?.tagName !== 'INPUT') flow.send('close');
+      return;
+    }
+    e.preventDefault();
+    if (e.key === 'Escape') { stopRecording(); return; }
+    if (e.key === 'Backspace' || e.key === 'Delete') { const id = recording; stopRecording(); setKey(id, ''); return; }
+    if (['Control', 'Alt', 'Shift', 'Meta', 'OS', 'AltGraph'].includes(e.key)) return;
+    let key = KEYNAME[e.key] || null;
+    if (!key && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+    if (!key && /^Digit[0-9]$/.test(e.code)) key = e.code.slice(5);
+    if (!key && /^Numpad[0-9]$/.test(e.code)) key = e.code.slice(6);
+    if (!key && /^F([1-9]|1[0-9]|2[0-4])$/.test(e.key)) key = e.key;
+    if (!key) { toast('이 키는 쓸 수 없어요 · 글자, 숫자, F1~F24, 방향키, Space 중에서 골라 주세요'); return; }
+    const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
+    if (!mods.length && !/^F\d+$/.test(key)) { toast('Ctrl · Alt · Shift · Win 중 하나와 같이 눌러 주세요'); return; }
+    const text = [...mods, key].join('+');
+    const id = recording;
+    const clash = hotkeys.find(h => h.id !== id && h.keys === text);
+    if (clash) { toast(`이미 "${clash.label}"에 쓰고 있어요`); return; }
+    stopRecording();
+    setKey(id, text);
+  });
+  const setKey = (id, text) => {
+    const h = hotkeys.find(x => x.id === id);
+    if (h) { h.keys = text; h.failed = false; }
+    renderKeys();
+    send('hotkey', text, { action: id });
+  };
+
+  // ---------- connection ----------
+  $('#pearIc').innerHTML = flow.icon('music', 24, 2);
+  flow.on('pearStatus', m => {
+    const box = $('#pear');
+    box.classList.toggle('ok', !!m.ok);
+    box.classList.toggle('bad', !m.ok);
+    $('#pearTitle').textContent = m.ok ? 'Pear 연결됨' : !m.installed ? 'Pear가 설치되어 있지 않아요' : m.running ? 'Pear가 응답하지 않아요' : 'Pear가 꺼져 있어요';
+    $('#pearSub').textContent = m.ok
+      ? [S.pearHidden ? '숨김 실행 중' : '실행 중', `응답 ${m.ms}ms`].join(' · ')
+      : !m.installed ? 'Pear Desktop을 설치하면 Flow가 자동으로 연결해요' : m.running ? 'Pear 설정 → API Server가 켜져 있는지 확인하고 다시 연결을 눌러 보세요' : '"다시 연결"을 누르면 Pear를 켜고 연결해요';
+  });
+  const port = $('#port');
+  const savePort = () => {
+    const v = +port.value;
+    if (!Number.isInteger(v) || v < 1 || v > 65535) { port.classList.add('bad'); return; }
+    port.classList.remove('bad');
+    if (v !== S.pearPort) { S.pearPort = v; send('pearPort', v); toast('주소를 바꿨어요 · 다시 연결해요'); }
+  };
+  port.addEventListener('keydown', e => { if (e.key === 'Enter') { savePort(); port.blur(); } if (e.key === 'Escape') { port.value = S.pearPort; port.blur(); } });
+  port.addEventListener('blur', savePort);
+  port.addEventListener('input', () => { port.value = port.value.replace(/\D/g, '').slice(0, 5); port.classList.remove('bad'); });
+
+  // ---------- help ----------
+  const HELPS = [
+    ['#5B7BD9', 'mouse', '위젯 위에서 휠 = 볼륨', 'Pear 소리만 커지고 작아져요. 볼륨 막대를 끌어도 돼요.'],
+    ['#C2407A', 'music', '커버를 누르면 메인 메뉴', '노래 찾기 · 바로 듣기. 메인 메뉴에서 Ctrl+K.'],
+    ['#E2553F', 'layers', '겹친 사각형 = 모드', '누르면 A B C D 모드 메뉴가 열려요.'],
+    ['#2F9E5B', 'sliders', '가장자리를 끌어 크기 조절', '위젯 · 작업표시줄 가사 · 가사 창 모두.'],
+    ['#E39A1C', 'text', '가사가 안 맞으면 오른쪽 클릭', '싱크를 맞추거나 다른 가사를 골라요.'],
+    ['#9B4DCA', 'auto', '모드는 알아서 바뀌어요', '게임 → C, 자리 비움 → A. 직접 고르면 그게 우선.'],
+  ];
+  $('#helps').innerHTML = HELPS.map(([c, i, t, d]) => `<div class="hc"><span class="hi" style="--c:${c}">${flow.icon(i, 17, 2)}</span><div><b>${t}</b><span>${d}</span></div></div>`).join('');
+
+  // ---------- buttons ----------
+  const SET_ACTIONS = ['resetLayout', 'saveLayoutB', 'clearCache', 'hotkeysDefault', 'pearReconnect', 'zipLogs', 'checkUpdate', 'openLogs'];
+  document.addEventListener('click', e => {
+    const nav = e.target.closest('[data-go]');
+    if (nav) { go(nav.dataset.go); return; }
+    const a = e.target.closest('[data-act]');
+    if (a) {
+      const act = a.dataset.act;
+      if (SET_ACTIONS.includes(act)) {
+        send(act, true);
+        if (act === 'resetLayout') toast('위젯과 작업표시줄 가사를 기본 자리로 옮겼어요');
+        if (act === 'clearCache') { $('#cached').textContent = '0'; toast('저장된 가사를 비웠어요'); }
+        if (act === 'hotkeysDefault') toast('단축키를 기본값으로 되돌렸어요');
+        if (act === 'pearReconnect') { $('#pearTitle').textContent = 'Pear 확인 중…'; $('#pearSub').textContent = ''; }
+      }
+      else if (act === 'tour') flow.send('openTour');
+      else if (act === 'pearShow') flow.send('pearShow');
+      else if (act === 'fix') flow.send('openFix');
+      return;
+    }
+    const u = e.target.closest('[data-url]');
+    if (u) flow.send('openUrl', { url: u.dataset.url });
+  });
+  $('#close').addEventListener('click', () => { stopRecording(); flow.send('close'); });
+
+  // ---------- data from Flow ----------
+  flow.on('settings', m => {
+    data = m;
+    S = m.s || {};
+    mode = S.mode || mode;
+    $$('.tog[data-key]').forEach(t => t.classList.toggle('on', !!S[fieldOf(t)]));
+    $$('.pills[data-key]').forEach(box => {
+      const v = String(S[PILL_FIELD[box.dataset.key]] ?? '');
+      box.querySelectorAll('.pill').forEach(p => p.classList.toggle('on', p.dataset.v.toLowerCase() === v.toLowerCase()));
+    });
+    $$('.slider').forEach(el => { if (draggingSlider !== el.dataset.key) setSlider(el, S[SLIDER_FIELD[el.dataset.key]] ?? 0); });
+    $$('.st').forEach(x => x.classList.toggle('on', x.dataset.style === String(S.widgetStyle).toLowerCase()));
+    $('#idleVal').textContent = S.idleMinutes ?? 5;
+    $('#idleLabel').textContent = (S.idleMinutes ?? 5) + '분';
+    renderModes();
+    renderScreens();
+    sources = (m.sources || []).map(s => ({ ...s }));
+    if (!document.querySelector('.src.dragging')) renderSources();
+    hotkeys = (m.hotkeys || []).map(h => ({ ...h }));
+    renderKeys();
+    $('#cached').textContent = (m.cached ?? 0).toLocaleString('ko-KR');
+    if (document.activeElement !== port) port.value = S.pearPort ?? 26538;
+    $('#ver').textContent = `버전 ${m.version || '0.1.0'} · 개인용 빌드`;
+    regions();
+  });
+
+  // ---------- toast ----------
+  let toastTimer = 0;
+  const toast = text => { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600); };
+  flow.on('toast', m => toast(m.text));
+
+  // ---------- window ----------
+  const anim = cls => { win.classList.remove('showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
+  P.on('visible', m => { anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(regions, 60); });
+  function regions() {
+    const side = $('#side').getBoundingClientRect(), main = $('#main').getBoundingClientRect();
+    const drag = [[side.left, side.top, side.width, 56], [main.left, main.top, main.width, 64]];
+    const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+    const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+    const nodrag = $$('button, input, .tog, .slider, .pills').filter(visible).map(rect);
+    flow.send('regions', { drag, nodrag });
+  }
+  window.addEventListener('resize', regions);
+
+  go('general');
+
+  if (flow.demo) {
+    document.body.style.background = '#121722';
+    window.__sent = [];
+    flow.demoCommand = (type, d) => { window.__sent.push({ type, ...d }); if (type === 'mode') flow.emit({ type: 'modes', mode: d.mode }); };
+    flow.emit({ type: 'settings', s: { startWithWindows: true, pearHidden: true, hideWhenPaused: true, songToast: true, toastPosition: 'topRight', checkUpdates: true, mode: 'B', autoMode: true, autoGame: true, autoIdle: true, idleMinutes: 5, workMonitor: '', gameMonitor: '', widgetSize: 'normal', widgetStyle: 'cover', blurPercent: 60, opacityPercent: 15, cornerRadius: 26, mood: 'album', coverSlot: 'cover', lyricsAlign: 'auto', lyricsTextSize: 'normal', showTranslation: true, showRomanization: false, lyricsHideCredits: true, lyricsCache: true, pearPort: 26538, pearWithFlow: true, pearOnly: true, hints: true },
+      monitors: [{ device: '\\\\.\\DISPLAY2', name: 'Q27G4KD', primary: false, w: 2560, h: 1440, x: 0 }, { device: '\\\\.\\DISPLAY1', name: 'TFG27Q32PM', primary: true, w: 2560, h: 1440, x: 2560 }],
+      work: '\\\\.\\DISPLAY2', game: '\\\\.\\DISPLAY1',
+      sources: [['LrcLib', 'LRCLIB', '공개 가사 모음 · 대부분의 팝'], ['QQ', 'QQ뮤직', '중국 · 한국 가요 노래방 싱크'], ['Netease', '넷이즈', '아시아 곡 · 번역 포함'], ['Kugou', '쿠거우', '중국 곡'], ['Amll', 'AMLL TTML DB', '글자 단위 정밀 싱크'], ['AppleMusic', '애플 뮤직', '지원 준비 중'], ['Local', '내 PC의 가사 파일', '음악 폴더의 .lrc · .ttml']].map(([id, name, desc]) => ({ id, name, desc, on: id !== 'AppleMusic', available: id !== 'AppleMusic' })),
+      hotkeys: [['modeA', '모드 A 감상형', 'Ctrl+Alt+1'], ['modeB', '모드 B 작업형', 'Ctrl+Alt+2'], ['modeC', '모드 C 게임형', 'Ctrl+Alt+3'], ['modeD', '모드 D 숨김', 'Ctrl+Alt+4'], ['hideAll', '가사 창 모두 숨기기 · 보이기', 'Ctrl+Alt+H'], ['toggle', '재생 · 일시정지', 'Ctrl+Alt+Space'], ['next', '다음 곡', 'Ctrl+Alt+Right'], ['prev', '이전 곡', 'Ctrl+Alt+Left']].map(([id, label, keys]) => ({ id, label, keys, failed: false })),
+      cached: 1284, version: '0.1.0', pearInstalled: true });
+    flow.emit({ type: 'pearStatus', ok: true, ms: 12, running: true, installed: true });
+    flow.emit({ type: 'modes', mode: 'B', auto: true });
+    go(new URLSearchParams(location.search).get('page') || 'general');
+    flow.emit({ type: 'visible', value: true });
+  }
+})();

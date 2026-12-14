@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Flow.Services.Lyrics;
 
 namespace Flow.Services;
 
@@ -12,47 +13,103 @@ internal static class FlowPaths
     public static string Settings => Path.Combine(Root, "settings.json");
     public static string WebData => Path.Combine(Root, "WebView2");
     public static string Logs => Directory.CreateDirectory(Path.Combine(Root, "logs")).FullName;
-    public static string LyricsCache => Directory.CreateDirectory(Path.Combine(Root, "lyrics")).FullName;
 
     /// <summary>The folder next to Flow.exe that holds the screens (ui\).</summary>
     public static string Ui => Path.Combine(AppContext.BaseDirectory, "ui");
     public static string Asset(string name) => Path.Combine(AppContext.BaseDirectory, "Assets", name);
 }
 
-internal enum WidgetSize { Small, Normal, Large }
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum WidgetSize { Small, Normal, Large }
+/// <summary>Widget looks from the mockup: 앨범 배경 / 앨범 색 / 미니멀 / 글래스.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum WidgetStyle { Cover, Album, Minimal, Glass }
+/// <summary>배경 무드: cover colours / slow gradient / time of day / calm single colour.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum Mood { Album, Gradient, Time, Calm }
+/// <summary>커버 자리 on the big lyrics screens.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum CoverSlot { Cover, Framed, Clock, Hidden }
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum LyricsAlign { Auto, Center, Left }
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum TextSize { Small, Normal, Large }
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum ToastCorner { TopRight, BottomRight, BottomLeft }
 
 internal sealed record RecentSong(string VideoId, string Title, string Artist, string? Image);
 
-/// <summary>Widget looks from the mockup: 앨범 배경 / 앨범 색 / 미니멀 / 글래스.</summary>
-internal enum WidgetStyle { Cover, Album, Minimal, Glass }
-
-/// <summary>Everything the user can change. Saved as JSON whenever something changes.</summary>
+/// <summary>Everything the user can change. Saved as JSON shortly after every change.</summary>
 internal sealed class FlowSettings
 {
+    // ---- 일반
+    public bool StartWithWindows { get; set; } = true;
+    public bool HideWhenPaused { get; set; } = true;
+    public bool SongToast { get; set; } = true;
+    public ToastCorner ToastPosition { get; set; } = ToastCorner.TopRight;
+    public bool CheckUpdates { get; set; } = true;
+
+    // ---- 모드 · 배치
+    public string Mode { get; set; } = "B";
+    public bool AutoMode { get; set; } = true;
+    public bool AutoGame { get; set; } = true;
+    public bool AutoIdle { get; set; } = true;
+    public int IdleMinutes { get; set; } = 5;
+    /// <summary>Device names (\\.\DISPLAY1). Empty = decide automatically.</summary>
+    public string WorkMonitor { get; set; } = "";
+    public string GameMonitor { get; set; } = "";
+    public bool WidgetLocked { get; set; }
+    /// <summary>"모두 숨기기" (Ctrl+Alt+H): every lyrics screen hidden, whatever the mode.</summary>
+    public bool HiddenAll { get; set; }
+    /// <summary>The widget's × was pressed: B shows only the taskbar lyrics until the widget is asked for again.</summary>
+    public bool WidgetClosed { get; set; }
+
+    // ---- 위젯
     public WidgetSize WidgetSize { get; set; } = WidgetSize.Normal;
     public WidgetStyle WidgetStyle { get; set; } = WidgetStyle.Cover;
-    public bool WidgetVisible { get; set; } = true;
-
     /// <summary>Bottom-right corner of the widget card in physical pixels; null = default corner.</summary>
     public int? WidgetRight { get; set; }
     public int? WidgetBottom { get; set; }
 
-    public int PearPort { get; set; } = 26538;
+    // ---- 화면
+    public int BlurPercent { get; set; } = 60;
+    public int OpacityPercent { get; set; } = 15;
+    public int CornerRadius { get; set; } = 26;
+    public Mood Mood { get; set; } = Mood.Album;
+    public CoverSlot CoverSlot { get; set; } = CoverSlot.Cover;
+    public LyricsAlign LyricsAlign { get; set; } = LyricsAlign.Auto;
+    public TextSize LyricsTextSize { get; set; } = TextSize.Normal;
 
+    // ---- 작업표시줄 가사
+    /// <summary>Left edge of the strip from the taskbar's left edge, in physical px; null = default spot.</summary>
+    public int? StripLeft { get; set; }
+    public int StripWidth { get; set; } = 420;     // CSS px
+    public int StripLevel { get; set; } = 0;       // 0 = one line in the taskbar, 1 = three lines above it
+
+    // ---- 가사
+    public List<LyricsSource> LyricsOrder { get; set; } = [.. LyricsSourceInfo.DefaultOrder];
+    public HashSet<LyricsSource> LyricsEnabled { get; set; } =
+        [LyricsSource.LrcLib, LyricsSource.QQ, LyricsSource.Netease, LyricsSource.Kugou, LyricsSource.Amll, LyricsSource.Local];
+    public bool ShowTranslation { get; set; } = true;
+    public bool ShowRomanization { get; set; }
+    public bool LyricsHideCredits { get; set; } = true;
+    public bool LyricsCache { get; set; } = true;
+
+    // ---- 단축키 (action → "Ctrl+Alt+1")
+    public Dictionary<string, string> Hotkeys { get; set; } = Services.Hotkeys.Defaults();
+
+    // ---- 연결
+    public int PearPort { get; set; } = 26538;
+    /// <summary>Access token Pear hands out after the user allows Flow once. Local to this PC.</summary>
+    public string PearToken { get; set; } = "";
+    public bool PearWithFlow { get; set; } = true;
+    public bool PearHidden { get; set; } = true;
+    public bool PearOnly { get; set; } = true;
+
+    // ---- 도움말 / 첫 실행
+    public bool Hints { get; set; } = true;
+    public bool FirstRunDone { get; set; }
+
+    // ---- 기억
     /// <summary>The last Pear song Flow saw, for "이어서 듣기" on the main menu.</summary>
     public RecentSong? LastSong { get; set; }
 
-    /// <summary>Switch A/B/C/D by itself (game → C, away → A). Saved now, used when modes arrive.</summary>
-    public bool AutoMode { get; set; } = true;
-
-    public string Mode { get; set; } = "B";
-
-    /// <summary>Access token Pear hands out after the user allows Flow once. Local to this PC.</summary>
-    public string PearToken { get; set; } = "";
-
     [JsonIgnore] public static FlowSettings Current { get; private set; } = new();
 
-    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static void Load()
     {
@@ -66,19 +123,56 @@ internal sealed class FlowSettings
             Log.Write($"settings unreadable, using defaults: {ex.Message}");
             Current = new();
         }
+        Current.Repair();
+    }
+
+    /// <summary>Fills in anything an older settings file did not have and keeps values in range.</summary>
+    void Repair()
+    {
+        LyricsOrder ??= [];
+        LyricsEnabled ??= [];
+        Hotkeys ??= [];
+        foreach (var s in LyricsSourceInfo.DefaultOrder)
+            if (!LyricsOrder.Contains(s)) LyricsOrder.Add(s);
+        LyricsOrder = LyricsOrder.Distinct().ToList();
+        LyricsEnabled.Remove(LyricsSource.AppleMusic); // needs a login Flow doesn't have
+        foreach (var (k, v) in Services.Hotkeys.Defaults())
+            Hotkeys.TryAdd(k, v);
+        if (Mode is not ("A" or "B" or "C" or "D")) Mode = "B";
+        IdleMinutes = Math.Clamp(IdleMinutes, 1, 120);
+        BlurPercent = Math.Clamp(BlurPercent, 0, 100);
+        OpacityPercent = Math.Clamp(OpacityPercent, 0, 80);
+        CornerRadius = Math.Clamp(CornerRadius, 0, 40);
+        StripWidth = Math.Clamp(StripWidth, 160, 900);
+        StripLevel = Math.Clamp(StripLevel, 0, 1);
+        if (PearPort is < 1 or > 65535) PearPort = 26538;
     }
 
     static Timer? _saveTimer;
+    static readonly object SaveGate = new();
 
     /// <summary>Saves shortly after the last change, so dragging or scrolling doesn't write every frame.</summary>
     public static void Save()
     {
-        _saveTimer?.Dispose();
-        _saveTimer = new Timer(_ =>
+        lock (SaveGate)
         {
-            try { File.WriteAllText(FlowPaths.Settings, JsonSerializer.Serialize(Current, Json)); }
+            _saveTimer?.Dispose();
+            _saveTimer = new Timer(_ => SaveNow(), null, 400, Timeout.Infinite);
+        }
+    }
+
+    public static void SaveNow()
+    {
+        lock (SaveGate)
+        {
+            try
+            {
+                var tmp = FlowPaths.Settings + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
+                File.Move(tmp, FlowPaths.Settings, overwrite: true);
+            }
             catch (Exception ex) { Log.Write($"settings save failed: {ex.Message}"); }
-        }, null, 400, Timeout.Infinite);
+        }
     }
 }
 

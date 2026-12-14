@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 시작하기</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .card {
+    position: absolute; inset: 28px; border-radius: 22px; overflow: hidden;
+    padding: 24px; display: flex; flex-direction: column;
+    background: radial-gradient(ellipse 70% 50% at 50% 60%, rgba(255,190,120,.14) 0, transparent 70%), linear-gradient(180deg, #5A2A2E 0%, #3A1A30 45%, #1C1226 100%);
+    box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.12);
+    opacity: 0;
+  }
+  .card.ready { opacity: 1; }
+  .card.intro { animation: cin .7s var(--spring) both; }
+  .card.hiding { animation: cout .2s ease-in both; }
+  @keyframes cin { from { opacity: 0; transform: translateY(16px) scale(.96); filter: blur(10px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes cout { to { opacity: 0; transform: scale(.97); } }
+  .step { position: absolute; inset: 24px 24px 84px; display: flex; flex-direction: column; opacity: 0; visibility: hidden; transform: translateX(24px); transition: opacity .3s ease, transform .5s var(--spring), visibility 0s linear .3s; }
+  .step.on { opacity: 1; visibility: visible; transform: none; transition: opacity .3s ease, transform .5s var(--spring), visibility 0s; }
+  .step.gone { transform: translateX(-24px); }
+  .n { font-size: 12px; font-weight: 800; color: rgba(255,255,255,.75); }
+  h1 { font-size: 23px; font-weight: 900; margin-top: 14px; }
+  .lead { font-size: 13px; color: rgba(255,255,255,.75); margin-top: 10px; line-height: 1.6; }
+  .body { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+  .chk { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 13px; background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .chk .st { width: 24px; height: 24px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: none; background: rgba(255,255,255,.12); }
+  .chk.ok .st { background: #40C979; color: #0E2A18; }
+  .chk.bad .st { background: #FF7A6A; color: #2A0E0E; font-weight: 900; font-size: 13px; }
+  .chk .tx { flex: 1; line-height: 1.35; }
+  .chk b { font-size: 13.5px; display: block; }
+  .chk span { font-size: 11.5px; color: rgba(255,255,255,.62); }
+  .spin { width: 14px; height: 14px; border-radius: 7px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .help { font-size: 12px; color: #FFD0BF; line-height: 1.5; padding: 0 4px; min-height: 18px; }
+  .help button { color: #fff; text-decoration: underline; font-weight: 700; }
+  .mons { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .mon { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .mon .box { width: 132px; height: 78px; border-radius: 9px; background: #2A2833; box-shadow: inset 0 0 0 2px #3A3846; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: 800; }
+  .mon .box small { font-size: 10.5px; font-weight: 600; color: rgba(255,255,255,.55); }
+  .mon.work .box { box-shadow: inset 0 0 0 2px #fff; }
+  .mon.game .box { box-shadow: inset 0 0 0 2px #40C979; }
+  .mon span { font-size: 11.5px; color: rgba(255,255,255,.7); }
+  .mon .sw { display: flex; gap: 4px; }
+  .mon .sw button { font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; background: rgba(255,255,255,.08); color: rgba(255,255,255,.8); }
+  .mon .sw button.on { background: #fff; color: #1A1020; }
+  .mon .sw button.g.on { background: #40C979; color: #0E2A18; }
+  .single { text-align: center; font-size: 12.5px; color: rgba(255,255,255,.7); }
+  .styles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .sty { height: 86px; border-radius: 14px; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 10px 12px; font-size: 13px; font-weight: 800; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); transition: box-shadow .25s ease, transform .35s var(--spring); }
+  .sty:hover { transform: translateY(-2px); }
+  .sty.on { box-shadow: 0 0 0 2.5px #fff; }
+  .sty[data-v="minimal"] { color: #1C1C1E; }
+  .foot { position: absolute; left: 24px; right: 24px; bottom: 22px; display: flex; align-items: center; gap: 10px; }
+  .dots { display: flex; gap: 5px; flex: 1; }
+  .dots i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.35); transition: width .35s var(--spring), background .3s ease; }
+  .dots i.on { width: 18px; background: #fff; }
+  .back { font-size: 12.5px; color: rgba(255,255,255,.7); padding: 8px 10px; border-radius: 999px; }
+  .back:hover { color: #fff; background: rgba(255,255,255,.08); }
+  .go { font-size: 13.5px; font-weight: 800; padding: 10px 20px; border-radius: 999px; background: #fff; color: #1A1020; }
+  .go:hover { box-shadow: 0 6px 18px rgba(255,255,255,.2); }
+  .tourchk { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgba(255,255,255,.8); margin-right: 6px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <section class="step on" data-step="0">
+    <div class="n">1 / 3</div>
+    <h1>준비됐어요</h1>
+    <p class="lead">Flow는 Pear(유튜브 뮤직 앱)의 노래에 가사를 띄워요. 필요한 것들을 확인할게요.</p>
+    <div class="body">
+      <div class="chk" id="cPear"><span class="st"></span><div class="tx"><b>Pear 찾음</b><span>음악을 재생하는 앱</span></div></div>
+      <div class="chk" id="cSign"><span class="st"></span><div class="tx"><b>유튜브 뮤직 로그인됨</b><span>내 보관함 · 좋아요를 쓰려면 필요해요</span></div></div>
+      <div class="chk" id="cLyr"><span class="st"></span><div class="tx"><b>가사 엔진 준비됨</b><span>QQ · 넷이즈 · LRCLIB 등 7곳에서 찾아요</span></div></div>
+      <div class="help" id="help"></div>
+    </div>
+  </section>
+  <section class="step" data-step="1">
+    <div class="n">2 / 3</div>
+    <h1>모니터 고르기</h1>
+    <p class="lead">평소 쓰는 모니터와 게임 모니터를 골라요. 모드 배치가 여기에 맞춰져요.</p>
+    <div class="body"><div class="mons" id="mons"></div></div>
+  </section>
+  <section class="step" data-step="2">
+    <div class="n">3 / 3</div>
+    <h1>스타일 고르기</h1>
+    <p class="lead">위젯 · 가사 · 메뉴가 같이 바뀌어요. 나중에 설정에서 언제든 바꿔요.</p>
+    <div class="body"><div class="styles" id="styles"></div></div>
+  </section>
+  <div class="foot">
+    <div class="dots" id="dots"><i class="on"></i><i></i><i></i></div>
+    <label class="tourchk" id="tourLabel" hidden><i class="tog on" id="tour"></i>둘러보기 보기</label>
+    <button class="back" id="back" hidden>이전</button>
+    <button class="go" id="go">다음</button>
+  </div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const card = $('card');
+  let step = 0, data = {}, S = {};
+  const go = n => {
+    step = Math.max(0, Math.min(2, n));
+    document.querySelectorAll('.step').forEach(s => { const k = +s.dataset.step; s.classList.toggle('on', k === step); s.classList.toggle('gone', k < step); });
+    [...$('dots').children].forEach((d, k) => d.classList.toggle('on', k === step));
+    $('back').hidden = step === 0;
+    $('tourLabel').hidden = step !== 2;
+    $('go').textContent = step === 2 ? '시작하기' : '다음';
+  };
+  $('go').addEventListener('click', () => { if (step < 2) go(step + 1); else flow.send('finish', { tour: $('tour').classList.contains('on') }); });
+  $('back').addEventListener('click', () => go(step - 1));
+  $('tour').addEventListener('click', () => $('tour').classList.toggle('on'));
+  document.addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
+
+  // ---- 1: checks ----
+  const mark = (id, v) => {
+    const el = $(id);
+    el.classList.toggle('ok', v === true);
+    el.classList.toggle('bad', v === false);
+    el.querySelector('.st').innerHTML = v === true ? flow.icon('check', 14, 3) : v === false ? '!' : '<span class="spin"></span>';
+  };
+  flow.on('checks', m => {
+    mark('cPear', m.pear); mark('cSign', m.signedIn); mark('cLyr', m.lyrics);
+    const h = $('help');
+    if (m.pear === false) h.innerHTML = m.installed === false
+      ? 'Pear Desktop이 설치되어 있지 않아요. 설치한 뒤 <button id="re">다시 확인</button>'
+      : 'Pear가 응답하지 않아요. Pear 설정에서 API Server를 켜고 <button id="re">다시 확인</button>';
+    else if (m.signedIn === false) h.innerHTML = 'Pear 창에서 유튜브 뮤직에 로그인하면 보관함을 쓸 수 있어요. <button id="open">Pear 창 열기</button> · <button id="re">다시 확인</button>';
+    else h.textContent = m.pear === true ? '모두 준비됐어요.' : '확인하는 중이에요…';
+    $('re')?.addEventListener('click', () => flow.send('recheck'));
+    $('open')?.addEventListener('click', () => flow.send('pearShow'));
+  });
+  mark('cPear', null); mark('cSign', null); mark('cLyr', null);
+
+  // ---- 2: monitors ----
+  const renderMons = () => {
+    const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
+    if (mons.length < 2) { $('mons').innerHTML = `<div class="single">모니터가 하나예요${mons[0] ? ' (' + flow.esc(mons[0].name) + ')' : ''}. 위젯과 가사가 모두 여기에 떠요.</div>`; return; }
+    const work = S.workMonitor || data.work, game = S.gameMonitor || data.game;
+    $('mons').innerHTML = mons.map(m => `<div class="mon${m.device === work ? ' work' : ''}${m.device === game ? ' game' : ''}">
+      <div class="box">${m.device === work ? '작업 모니터' : m.device === game ? '게임 모니터' : '　'}<small>${m.w}×${m.h}</small></div><span>${flow.esc(m.name)}${m.primary ? ' · 주' : ''}</span>
+      <div class="sw"><button class="${m.device === work ? 'on' : ''}" data-work="${flow.esc(m.device)}">작업</button><button class="g ${m.device === game ? 'on' : ''}" data-game="${flow.esc(m.device)}">게임</button></div></div>`).join('');
+  };
+  $('mons').addEventListener('click', e => {
+    const w = e.target.closest('[data-work]'), g = e.target.closest('[data-game]');
+    if (w) { S.workMonitor = w.dataset.work; if (S.gameMonitor === S.workMonitor) S.gameMonitor = ''; flow.send('set', { key: 'workMonitor', value: w.dataset.work }); }
+    if (g) { S.gameMonitor = g.dataset.game; if (S.gameMonitor === S.workMonitor) S.workMonitor = ''; flow.send('set', { key: 'gameMonitor', value: g.dataset.game }); }
+    renderMons();
+  });
+
+  // ---- 3: style ----
+  const STY = [
+    ['cover', '앨범 배경', 'linear-gradient(rgba(16,8,20,.15), rgba(16,8,20,.55)), radial-gradient(circle at 70% 40%, #FFD27A 0 12%, transparent 13%), linear-gradient(160deg, #FF7A59, #C23B6F 55%, #3B1E6E)'],
+    ['glass', '글래스', 'linear-gradient(135deg, rgba(255,255,255,.28), rgba(255,255,255,.06)), linear-gradient(135deg, #5E4A8C, #2A2148)'],
+    ['album', '앨범 색', 'linear-gradient(150deg, #E2553F, #A83273 55%, #4A2384)'],
+    ['minimal', '미니멀', '#F4F2EE'],
+  ];
+  $('styles').innerHTML = STY.map(([v, n, bg]) => `<button class="sty" data-v="${v}" style="background:${bg}">${n}</button>`).join('');
+  $('styles').addEventListener('click', e => {
+    const b = e.target.closest('.sty');
+    if (!b) return;
+    document.querySelectorAll('.sty').forEach(x => x.classList.toggle('on', x === b));
+    flow.send('set', { key: 'widgetStyle', value: b.dataset.v });
+  });
+
+  flow.on('settings', m => {
+    data = m; S = { ...(m.s || {}) };
+    renderMons();
+    document.querySelectorAll('.sty').forEach(x => x.classList.toggle('on', x.dataset.v === String(S.widgetStyle || 'cover').toLowerCase()));
+  });
+
+  const anim = cls => { card.classList.remove('intro', 'hiding'); void card.offsetWidth; card.classList.add('ready', cls); };
+  flow.on('intro', () => anim('intro'));
+  flow.player.on('visible', m => { if (!m.value) anim('hiding'); else if (!card.classList.contains('intro')) card.classList.add('ready'); });
+  const regions = () => {
+    const r = card.getBoundingClientRect();
+    const rect = el => { const q = el.getBoundingClientRect(); return [q.left, q.top, q.width, q.height]; };
+    const vis = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+    flow.send('regions', { drag: [[r.left, r.top, r.width, 70]], nodrag: [...document.querySelectorAll('button, .tog')].filter(vis).map(rect) });
+  };
+  setTimeout(regions, 100);
+  new MutationObserver(() => setTimeout(regions, 350)).observe(card, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+
+  if (flow.demo) {
+    document.body.style.background = '#1b1420';
+    const q = new URLSearchParams(location.search);
+    window.__sent = [];
+    flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
+    flow.emit({ type: 'settings', s: { widgetStyle: 'cover', workMonitor: '', gameMonitor: '' }, monitors: [{ device: 'D2', name: 'Q27G4KD', w: 2560, h: 1440, x: 0 }, { device: 'D1', name: 'TFG27Q32PM', primary: true, w: 2560, h: 1440, x: 2560 }], work: 'D1', game: 'D2' });
+    flow.emit({ type: 'intro' });
+    setTimeout(() => flow.emit({ type: 'checks', pear: true, signedIn: q.get('signed') === '0' ? false : true, lyrics: true, installed: true }), 600);
+    if (q.get('step')) go(+q.get('step'));
+  }
+})();
+</script>
+</body>
+</html>

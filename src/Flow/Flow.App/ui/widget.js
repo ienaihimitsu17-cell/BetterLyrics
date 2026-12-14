@@ -1,318 +1,182 @@
-// Flow widget. C# sends: look, song, lyrics, volume, liked, visible, expanded, intro, measure.
-// Motion is done by the compositor (CSS transitions / Web Animations); script only runs when something
-// changes (a new line, an update from Flow), never every frame.
+// Widget: the card in the corner. Song, lyrics and controls come from player.js; this file handles the look,
+// the hover bar, edge sizing, the small size opening on hover, and telling Flow where the grab areas are.
 (() => {
-  const $ = s => document.querySelector(s);
-  const $$ = s => [...document.querySelectorAll(s)];
-  const card = $('#card');
+  const $ = id => document.getElementById(id);
+  const card = $('card');
+  const P = flow.player;
+  let look = { size: 'normal', style: 'cover', locked: false, modeC: false, blur: 60, opacity: 15, radius: 26, mood: 'album' };
 
-  const state = {
-    size: 'normal', style: 'cover',
-    song: null,            // {title, artist, art, duration, position, at, playing, isPear, palette}
-    lines: [], synced: false, status: 'empty',
-    volume: null, liked: false,
-    visible: true, expanded: false,
-  };
-  let volFlashTimer = 0;
+  // ---------- background (cover style uses the mood layers) ----------
+  flow.mood($('bg'), { blurScale: .7 });
 
-  // ---- lyrics engines: one for the full card, one for the small strip ----
-  const fullCfg = size => size === 'large'
-    ? { size: 24, before: 1, after: 2, dim: .667, above: [.45], below: [.45, .28], blur: [.5, 1.1], align: 'center', centerAt: .42, gap: 10, minFit: .62 }
-    : { size: 18, before: 1, after: 0, dim: .667, above: [.55], below: [], gap: 4, minFit: .72 };
-  const fullLyrics = new flow.Lyrics($('.s-full'), fullCfg('normal'));
-  const smallLyrics = new flow.Lyrics($('.s-small'), { size: 14, before: 0, after: 0, dim: .8, gap: 4, minFit: .78 });
-  const engines = [fullLyrics, smallLyrics];
+  // ---------- icons ----------
+  $('menuBtn').innerHTML = flow.icon('dots', 14, 2.6, '메뉴');
+  $('hideBtn').innerHTML = flow.icon('close', 12, 2.4, '숨기기');
+  $('modesBtn').innerHTML = flow.icon('layers', 18, 2, '모드');
+  $('volIcon').innerHTML = flow.icon('vol', 14, 2, '볼륨');
+  P.bind(document);
 
-  // ---- icons ----
-  const setIcons = () => {
-    const big = state.size === 'large';
-    $$('.prevbtn').forEach(b => b.innerHTML = flow.icon('prev', big ? 20 : 18, 2, '이전 곡'));
-    $$('.nextbtn').forEach(b => b.innerHTML = flow.icon('next', big ? 20 : 18, 2, '다음 곡'));
-    $$('.heart').forEach(b => b.innerHTML = flow.icon('heart', 18, 2, '좋아요'));
-    $$('.modes').forEach(b => b.innerHTML = flow.icon('layers', 18, 2, '모드'));
-    $$('.volicon').forEach(b => b.innerHTML = flow.icon('vol', 16, 2, '볼륨'));
-    const [menuBtn, hideBtn] = $$('.bar-top .tb');
-    menuBtn.innerHTML = flow.icon('dots', 14, 2.4, '메뉴');
-    hideBtn.innerHTML = flow.icon('close', 12, 2.4, '숨기기');
-    setPlayIcon();
-  };
-  const setPlayIcon = () => {
-    const playing = state.song?.playing;
-    $$('.play').forEach(b => {
-      const s = b.closest('.small') ? 14 : 16;
-      b.innerHTML = playing ? flow.icon('pause', s, 2.4, '일시정지') : flow.icon('play', s, 0, '재생').replace('fill="none" stroke="currentColor"', 'fill="currentColor" stroke="none"');
-      b.setAttribute('aria-label', playing ? '일시정지' : '재생');
-    });
-  };
+  // ---------- lyrics ----------
+  const small = P.addEngine(new flow.Lyrics($('lyrSmall'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: 1, extra: false }));
+  const full = P.addEngine(new flow.Lyrics($('lyrFull'), { size: 15, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false }));
+  const fullConfig = size => size === 'large'
+    ? { size: 22, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: 10, minFit: .62, extra: true }
+    : { size: 15, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false };
 
-  // ---- look ----
-  const applyPalette = p => {
-    const [p0, p1, p2] = p && p.length === 3 ? p : ['#E2553F', '#A83273', '#4A2384'];
-    card.style.setProperty('--p0', p0);
-    card.style.setProperty('--p1', p1);
-    card.style.setProperty('--p2', p2);
-    card.style.setProperty('--tint', flow.tint(p0));
-  };
-
-  flow.on('look', m => {
-    const sizeChanged = state.size !== m.size;
-    state.size = m.size; state.style = m.style;
-    card.dataset.size = m.size;
-    card.dataset.style = m.style;
-    if (m.size !== 'small') { state.expanded = false; card.classList.remove('expanded'); }
-    setIcons();
-    if (sizeChanged) fullLyrics.cfg = fullCfg(m.size);
-    // wait for the new size to settle, then re-measure the lines
-    setTimeout(() => { engines.forEach(e => e.relayout()); sync(); regions(); }, sizeChanged ? 360 : 0);
+  // ---------- song ----------
+  P.on('song', (m, changed) => {
+    flow.applyPalette(card, m.palette);
+    const bgImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    document.querySelectorAll('.cover').forEach(c => c.style.backgroundImage = bgImage);
+    $('title').textContent = m.title || '재생 중인 곡 없음';
+    $('artist').textContent = m.artist || '';
+    $('subSmall').textContent = [m.title, m.artist].filter(Boolean).join(' · ') || '재생 중인 곡 없음';
+    if (changed) setTimeout(reportRegions, 50);
   });
 
-  // ---- motion: 'intro' once when Flow starts, then 'visible' animates show / hide ----
-  const play = cls => {
-    card.classList.remove('intro', 'showing', 'hiding');
-    void card.offsetWidth; // restart the animation
-    card.classList.add('ready', cls);
-  };
-  flow.on('intro', () => requestAnimationFrame(() => requestAnimationFrame(() => play('intro'))));
-
-  // ---- song ----
-  let artFlip = 0;
-  const setArt = url => {
-    const layers = $$('.bg .art');
-    const css = url ? `url("${url}")` : '';
-    $$('.cover').forEach(c => c.style.backgroundImage = css);
-    if (!url) { layers.forEach(l => l.classList.remove('on')); return; }
-    artFlip = 1 - artFlip;
-    const next = layers[artFlip], prev = layers[1 - artFlip];
-    const img = new Image();
-    img.onload = () => { next.style.backgroundImage = css; next.classList.add('on'); prev.classList.remove('on'); };
-    img.src = url;
-  };
-
-  const subText = () => {
-    const s = state.song;
-    return s?.title ? `${s.title} · ${s.artist}` : 'Pear에서 노래를 틀어 보세요';
-  };
-
-  flow.on('song', m => {
-    const prev = state.song;
-    const changed = !prev || prev.title !== m.title || prev.artist !== m.artist;
-    state.song = m;
-    if (changed || prev.art !== m.art) setArt(m.art);
-    if (changed || String(prev.palette) !== String(m.palette)) applyPalette(m.palette);
-
-    $$('.title').forEach(e => e.textContent = m.title || '재생 중인 곡 없음');
-    $$('.artist').forEach(e => e.textContent = m.title ? (m.artist || '') : 'Pear에서 노래를 틀어 보세요');
-    if (!volFlashTimer) $$('.small .sub').forEach(e => e.textContent = subText());
-    $$('.heart').forEach(b => b.classList.toggle('off', !m.isPear));
-    $$('.dur').forEach(e => e.textContent = flow.time(m.duration));
-    setPlayIcon();
-    if (changed) {
-      state.liked = false;
-      $$('.heart').forEach(b => b.classList.remove('liked'));
-      if (!m.title) setLyrics([], false, 'empty');
+  // ---------- look ----------
+  const applyLook = () => {
+    const sizeChanged = card.dataset.size !== look.size;
+    card.dataset.size = look.size;
+    card.dataset.style = look.style;
+    card.classList.toggle('modeC', !!look.modeC);
+    document.body.classList.toggle('locked', !!look.locked);
+    // 모서리 둥글기: px (0–40). 위젯 투명도: % see-through (0–80) → background alpha 1–.2
+    card.style.setProperty('--user-r', Math.max(0, Math.min(40, look.radius ?? 26)) + 'px');
+    card.style.setProperty('--bg-alpha', (1 - Math.max(0, Math.min(80, look.opacity ?? 15)) / 100).toFixed(3));
+    if (sizeChanged) {
+      expanded = false;
+      card.classList.remove('expanded');
+      full.configure(fullConfig(look.size));
+      setTimeout(() => { full.relayout(); small.relayout(); P.sync(); reportRegions(); }, 360);
     }
-    kick();
+    reportRegions();
+  };
+  flow.on('look', m => { look = { ...look, ...m }; applyLook(); });
+
+  // ---------- small size opens on hover ----------
+  let expanded = false, collapseTimer = 0;
+  const canExpand = () => look.size === 'small' && !look.modeC;
+  flow.on('expanded', () => {
+    // The window has grown; now animate the card open.
+    if (!expanded) return;
+    card.classList.add('expanded');
+    full.relayout();
+    P.sync();
+    setTimeout(reportRegions, 360);
   });
 
-  // ---- lyrics ----
-  const setLyrics = (lines, synced, status) => {
-    state.lines = lines; state.synced = synced; state.status = status;
-    engines.forEach(e => e.set(lines, synced, status));
+  // ---------- hover bar ----------
+  let hoverTimer = 0;
+  const setHover = on => {
+    clearTimeout(hoverTimer);
+    if (on) document.body.classList.add('hover');
+    else hoverTimer = setTimeout(() => document.body.classList.remove('hover'), 380);
   };
-  flow.on('lyrics', m => {
-    const status = m.loading ? 'loading' : (m.lines?.length ? null : 'none');
-    setLyrics(m.lines || [], !!m.synced, status);
-    kick();
+  const scheduleCollapse = () => {
+    if (!expanded) return;
+    clearTimeout(collapseTimer);
+    collapseTimer = setTimeout(() => {
+      expanded = false;
+      card.classList.remove('expanded');
+      // Shrink the window after the card's animation.
+      setTimeout(() => { if (!expanded) { flow.send('expand', { on: false }); reportRegions(); } }, 340);
+    }, 500);
+  };
+  document.addEventListener('mouseover', e => {
+    const inside = !!e.target.closest('.card, .bar-top');
+    setHover(inside);
+    if (!inside) { scheduleCollapse(); return; }
+    clearTimeout(collapseTimer);
+    if (canExpand() && !expanded) { expanded = true; flow.send('expand', { on: true }); }
   });
+  document.documentElement.addEventListener('mouseleave', () => { setHover(false); scheduleCollapse(); });
 
-  const position = () => {
-    const s = state.song;
-    if (!s) return 0;
-    const p = s.playing ? s.position + (Date.now() - s.at) : s.position;
-    return Math.max(0, s.duration > 0 ? Math.min(p, s.duration) : p);
-  };
-
-  // ---- progress bar: one compositor animation over the whole song ----
-  let progAnims = [], progDuration = 0;
-  const ensureProgress = () => {
-    const d = state.song?.duration || 0;
-    if (d === progDuration && progAnims.length) return;
-    progAnims.forEach(a => a.cancel());
-    progDuration = d;
-    progAnims = d > 0 ? $$('.progress .fill').map(f => f.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: d, fill: 'both', easing: 'linear' })) : [];
-  };
-  const drive = (a, t) => {
-    const playing = !!state.song?.playing && state.visible;
-    const end = a.effect.getComputedTiming().endTime;
-    if (Math.abs((a.currentTime ?? -1e9) - t) > 60) a.currentTime = Math.max(0, t);
-    if (playing && t < end) { if (a.playState !== 'running') a.play(); }
-    else if (a.playState === 'running') a.pause();
-  };
-
-  // Brings everything to the right time; wakes itself up exactly at the next line.
-  let lineTimer = 0, clockTimer = 0;
-  function sync() {
-    clearTimeout(lineTimer);
-    const pos = position();
-    const playing = !!state.song?.playing && state.visible;
-    ensureProgress();
-    progAnims.forEach(a => drive(a, pos));
-    let wait = null;
-    for (const e of engines) { const w = e.sync(pos, playing); if (w != null) wait = wait == null ? w : Math.min(wait, w); }
-    if (wait != null && playing) lineTimer = setTimeout(sync, Math.max(10, wait));
-    updateClock();
-  }
-  const updateClock = () => {
-    const t = flow.time(position());
-    $$('.cur').forEach(e => { if (e.textContent !== t) e.textContent = t; });
-  };
-  const kick = () => {
-    sync();
-    clearInterval(clockTimer);
-    if (state.song?.playing && state.visible) clockTimer = setInterval(updateClock, 250);
-  };
-
-  flow.on('visible', m => {
-    state.visible = m.value;
-    if (m.value) { if (m.animate) play('showing'); else card.classList.add('ready'); }
-    else if (m.animate) play('hiding');
-    kick(); // pauses everything while hidden
-    regions();
-  });
-
-  // Real refresh rate the widget is drawing at (shown in the tray's 사용량).
-  flow.on('measure', () => {
-    let n = 0;
-    const t0 = performance.now();
-    const step = () => {
-      n++;
-      const t = performance.now() - t0;
-      if (t < 1000) requestAnimationFrame(step);
-      else flow.send('fps', { value: Math.round(n * 1000 / t) });
-    };
-    requestAnimationFrame(step);
-  });
-
-  // ---- volume, like ----
-  flow.on('volume', m => {
-    state.volume = m.value;
-    $$('.vol .fill').forEach(f => f.style.transform = `scaleX(${m.value / 100})`);
-    if (m.show) {
-      $$('.vol').forEach(v => v.classList.add('flash'));
-      $$('.small .sub').forEach(e => e.textContent = `볼륨 ${m.value}`);
-      clearTimeout(volFlashTimer);
-      volFlashTimer = setTimeout(() => {
-        volFlashTimer = 0;
-        $$('.vol').forEach(v => v.classList.remove('flash'));
-        $$('.small .sub').forEach(e => e.textContent = subText());
-      }, 1100);
-    }
-  });
-  flow.on('liked', m => { state.liked = m.value; $$('.heart').forEach(b => b.classList.toggle('liked', m.value)); });
-
-  // ---- input ----
-  document.addEventListener('click', e => {
-    const b = e.target.closest('button[data-cmd]');
-    if (b) { flow.send(b.dataset.cmd); e.stopPropagation(); }
-  });
-  $$('.cover').forEach(c => c.addEventListener('dblclick', () => flow.send('cover')));
-
-  $$('.seek').forEach(bar => bar.addEventListener('mousedown', e => {
-    e.stopPropagation();
-    const s = state.song;
-    if (!s || !s.duration) return;
-    const r = bar.getBoundingClientRect();
-    const ms = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * s.duration;
-    s.position = ms; s.at = Date.now();
-    flow.send('seek', { ms });
-    kick();
+  $('menuBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('menu'); });
+  $('hideBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('hide'); });
+  const rectOf = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+  $('modesBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('modes', { rect: rectOf($('modesBtn')) }); });
+  document.querySelectorAll('.cover').forEach(c => c.addEventListener('click', e => { e.stopPropagation(); flow.send('cover'); }));
+  // Right-click on the lyrics: 가사 고치기.
+  document.querySelectorAll('.lyr-hit').forEach(el => el.addEventListener('mouseup', e => {
+    if (e.button === 2) { e.stopPropagation(); flow.send('fix', { rect: rectOf(el) }); }
   }));
 
-  let wheelAcc = 0;
-  document.addEventListener('wheel', e => {
+  // ---------- edge sizing: drag up/left = bigger, down/right = smaller ----------
+  const bindEdge = (el, axis) => el.addEventListener('mousedown', e => {
+    if (e.button !== 0 || look.locked || look.modeC) return;
     e.preventDefault();
-    wheelAcc += e.deltaY;
-    while (Math.abs(wheelAcc) >= 50) {
-      flow.send('wheel', { dy: Math.sign(wheelAcc) });
-      wheelAcc -= Math.sign(wheelAcc) * 100;
-      if (Math.abs(wheelAcc) < 50) wheelAcc = 0;
-    }
-  }, { passive: false });
-
-  document.addEventListener('contextmenu', e => { e.preventDefault(); flow.send('menu'); });
-
-  // Hover: shows the bar above the card; on 작게 it also opens the card like a dynamic island.
-  let collapseTimer = 0, hoverOff = 0;
-  const over = () => {
-    clearTimeout(hoverOff);
-    document.body.classList.add('hover');
-    if (state.size !== 'small') return;
-    clearTimeout(collapseTimer);
-    if (!state.expanded) flow.send('expand', { on: true });
-  };
-  const out = () => {
-    hoverOff = setTimeout(() => document.body.classList.remove('hover'), 250);
-    if (state.size !== 'small' || !state.expanded) return;
-    collapseTimer = setTimeout(() => {
-      state.expanded = false;
-      card.classList.remove('expanded');
-      setTimeout(() => { if (!state.expanded) { flow.send('expand', { on: false }); regions(); } }, 340);
-    }, 380);
-  };
-  card.addEventListener('mouseenter', over);
-  card.addEventListener('mouseleave', out);
-  $('#bartop').addEventListener('mouseenter', over);
-  $('#bartop').addEventListener('mouseleave', out);
-  document.addEventListener('mouseleave', out);
-
-  flow.on('expanded', () => {
-    state.expanded = true;
-    requestAnimationFrame(() => card.classList.add('expanded'));
-    setTimeout(() => { engines.forEach(e => e.relayout()); sync(); regions(); }, 340);
-  });
-
-  // ---- grab areas: the card can be dragged anywhere except its buttons and bars ----
-  const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
-  function regions() {
-    const visible = el => el.offsetParent !== null && getComputedStyle(el.closest('.layer') || el).opacity !== '0';
-    const nodrag = $$('button, .seek, .vol .bar').filter(visible).map(rect);
-    flow.send('regions', { drag: [rect(card), rect($('.bar-top .grip'))], nodrag });
-  }
-  new ResizeObserver(() => regions()).observe(card);
-  card.addEventListener('transitionend', e => { if (e.target === card) regions(); });
-
-  setIcons();
-
-  // ---- demo (only when opened outside Flow, for checking the design) ----
-  if (flow.demo) {
-    const q = new URLSearchParams(location.search);
-    if (q.get('bg')) document.body.style.background = q.get('bg');
-    if (q.get('hover') != null) document.body.classList.add('hover');
-    const art = (() => {
-      const c = document.createElement('canvas'); c.width = c.height = 240;
-      const g = c.getContext('2d');
-      const lg = g.createLinearGradient(0, 0, 0, 240);
-      lg.addColorStop(0, '#FF7A59'); lg.addColorStop(.55, '#C23B6F'); lg.addColorStop(1, '#3B1E6E');
-      g.fillStyle = lg; g.fillRect(0, 0, 240, 240);
-      g.fillStyle = '#FFD27A'; g.beginPath(); g.arc(120, 150, 40, 0, Math.PI * 2); g.fill();
-      g.fillStyle = 'rgba(59,30,110,.35)';
-      for (let y = 170; y < 240; y += 11) g.fillRect(0, y, 240, 2);
-      return c.toDataURL();
-    })();
-    const lines = ['주황빛 오후가 창문을 넘어와', '멈춘 시계 위로 노래가 흘러', '오늘은 조금 천천히 걸어도 돼', '빛이 다 지기 전에', '너의 이름을 불러'];
-    flow.palette(art).then(palette => {
-      flow.emit({ type: 'look', size: q.get('size') || 'normal', style: q.get('style') || 'cover' });
-      flow.emit({ type: 'song', title: 'Golden Hour Static', artist: 'Paper Moons', album: 'Afterglow', art, duration: 201000, position: Number(q.get('pos') || 84000), at: Date.now(), playing: q.get('paused') == null, isPear: true, palette: q.get('style') === 'minimal' ? ['#E2553F', '#A83273', '#4A2384'] : palette });
-      flow.emit({ type: 'lyrics', key: 'demo', synced: true, lines: lines.map((text, i) => ({ t: 78000 + i * 4200, text })) });
-      flow.emit({ type: 'volume', value: 66 });
-      if (q.get('expanded') != null) flow.emit({ type: 'expanded' });
-      if (q.get('intro') === '0') flow.emit({ type: 'visible', value: true }); else flow.emit({ type: 'intro' });
-    });
-    flow.demoCommand = (type, data) => {
-      if (type === 'expand' && data.on) flow.emit({ type: 'expanded' });
-      if (type === 'toggle') { const s = state.song; s.position = position(); s.at = Date.now(); s.playing = !s.playing; flow.emit({ type: 'song', ...s }); }
-      if (type === 'like') flow.emit({ type: 'liked', value: !state.liked });
-      if (type === 'wheel') flow.emit({ type: 'volume', value: Math.max(0, Math.min(100, (state.volume ?? 50) - data.dy * 4)), show: true });
+    e.stopPropagation();
+    const start = axis === 'y' ? e.clientY : e.clientX;
+    let done = false;
+    el.classList.add('active');
+    const mm = ev => {
+      if (done) return;
+      const d = start - (axis === 'y' ? ev.clientY : ev.clientX);
+      if (Math.abs(d) >= 36) { done = true; flow.send('resize', { dir: d > 0 ? 1 : -1 }); }
     };
+    const mu = () => { el.classList.remove('active'); window.removeEventListener('mousemove', mm, true); window.removeEventListener('mouseup', mu, true); };
+    window.addEventListener('mousemove', mm, true);
+    window.addEventListener('mouseup', mu, true);
+  });
+  bindEdge($('edgeTop'), 'y');
+  bindEdge($('edgeLeft'), 'x');
+
+  // ---------- show / hide motion ----------
+  let first = true;
+  const restart = cls => { card.classList.remove('intro', 'showing', 'hiding'); void card.offsetWidth; card.classList.add(cls); };
+  flow.on('visible', m => {
+    if (!m.value) { restart('hiding'); return; }
+    card.classList.add('ready');
+    if (first) { first = false; restart(m.intro ? 'intro' : 'showing'); }
+    else if (m.animate) restart('showing');
+    setTimeout(() => { full.relayout(); small.relayout(); P.sync(); reportRegions(); }, 30);
+  });
+  flow.on('intro', () => { card.classList.add('ready'); first = false; restart('intro'); });
+  card.addEventListener('animationend', e => { if (e.target === card) card.classList.remove('intro', 'showing'); });
+
+  // ---------- grab areas ----------
+  function reportRegions() {
+    const buttons = [...document.querySelectorAll('button, .seek, .volbar, .cover, .edge, .lyr-hit')];
+    const drag = look.locked || look.modeC ? [] : [card, $('grip')];
+    P.regions(drag, look.locked ? [card, $('bartop')] : [...buttons, $('bartop')]);
+  }
+  window.addEventListener('resize', () => { full.relayout(); small.relayout(); reportRegions(); });
+
+  // For the tour: where things are.
+  flow.on('reportRects', () => flow.send('rects', {
+    card: rectOf(card), cover: rectOf(card.querySelector(look.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
+    modes: rectOf($('modesBtn')), edge: rectOf($('edgeTop')), volume: rectOf($('vol')),
+  }));
+
+  applyLook();
+
+  // ---------- demo (opened in a browser) ----------
+  if (flow.demo) {
+    card.classList.add('ready');
+    document.body.style.background = '#3a3f4a';
+    flow.demoCommand = (type, d) => {
+      const s = P.song;
+      if (type === 'toggle') flow.emit({ type: 'song', ...s, position: P.position(), at: Date.now(), playing: !s.playing });
+      if (type === 'seek') flow.emit({ type: 'song', ...s, position: d.ms, at: Date.now() });
+      if (type === 'volume' && !d.live) flow.emit({ type: 'volume', value: d.value });
+      if (type === 'like') flow.emit({ type: 'liked', value: !P.liked });
+      if (type === 'resize') { const order = ['small', 'normal', 'large']; const i = Math.max(0, Math.min(2, order.indexOf(look.size) + d.dir)); flow.emit({ type: 'look', size: order[i] }); }
+      if (type === 'expand' && d.on) flow.emit({ type: 'expanded', value: true });
+      window.__sent = window.__sent || [];
+      window.__sent.push({ type, ...d });
+    };
+    const q = new URLSearchParams(location.search);
+    flow.emit({ type: 'theme', mood: 'album', translation: true });
+    flow.emit({ type: 'look', size: q.get('size') || 'normal', style: q.get('style') || 'cover' });
+    flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', duration: 146000, position: 20000, at: Date.now(), playing: true, isPear: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
+    flow.emit({ type: 'volume', value: 60 });
+    flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [
+      { t: 15000, e: 19000, text: '떠나는 길에 니가 내게 말했지' },
+      { t: 19000, e: 23000, text: '너는 바라는 게 너무나 많아' },
+      { t: 23000, e: 27000, text: '잠깐 내 얘기 좀 들어볼래', tr: 'Just listen to me for a second' },
+      { t: 27000, e: 31000, text: '달디달고 달디달고 달디단 밤양갱' },
+      { t: 31000, e: 35000, text: '내가 먹고 싶었던 건' },
+    ] });
   }
 })();

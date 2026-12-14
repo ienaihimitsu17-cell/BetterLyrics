@@ -58,10 +58,9 @@ internal sealed class MediaService
     {
         if (_manager == null) return;
         var sessions = _manager.GetSessions();
-        // Pear first (it is our music app), then whatever Windows calls current, then anything playing.
-        var next = sessions.FirstOrDefault(s => s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase))
-                   ?? _manager.GetCurrentSession()
-                   ?? sessions.FirstOrDefault();
+        // Pear first (it is our music app); unless "Pear만 읽기" is on, then whatever Windows calls current.
+        var pear = sessions.FirstOrDefault(s => s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
+        var next = FlowSettings.Current.PearOnly ? pear : pear ?? _manager.GetCurrentSession() ?? sessions.FirstOrDefault();
         if (ReferenceEquals(next, _session)) return;
 
         if (_session != null)
@@ -171,6 +170,9 @@ internal sealed class MediaService
         }
         catch { }
     }
+
+    /// <summary>Picks the session again (after "Pear만 읽기" changed).</summary>
+    public void Refresh() => QueueRefresh(pickSession: true);
 
     public async Task TogglePlayAsync() { if (_session != null) await _session.TryTogglePlayPauseAsync(); }
     public async Task NextAsync() { if (_session != null) await _session.TrySkipNextAsync(); }

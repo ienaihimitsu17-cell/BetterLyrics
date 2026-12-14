@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Flow</title>
+<link rel="stylesheet" href="common.css">
 <link rel="stylesheet" href="home.css">
 </head>
 <body>
@@ -35,12 +36,13 @@
     <div class="status" id="pearStatus"><i></i><span>Pear 연결 중</span></div>
     <button class="iconbtn" data-cmd="settings" title="설정"><span class="ic" data-icon="gear"></span></button>
     <button class="iconbtn" data-cmd="minimize" title="트레이로 숨기기"><span class="ic" data-icon="min"></span></button>
+    <button class="iconbtn close" data-cmd="close" title="닫기 (Flow는 트레이에서 계속 돌아가요)"><span class="ic" data-icon="close"></span></button>
   </header>
 
   <main>
     <section class="left">
-      <article class="hero rise" style="--i:1" id="hero">
-        <div class="hbg"><div class="art"></div><div class="art"></div></div>
+      <article class="hero rise" style="--i:1" id="hero" data-wheel>
+        <div class="hbg" id="hbg"></div>
         <div class="hshade"></div>
         <div class="hin">
           <div class="hcover" id="hcover"></div>
@@ -50,13 +52,13 @@
             <div class="hsub" id="hsub">Pear에서 노래를 틀어 보세요</div>
             <div class="stack hlyr" id="hlyr"></div>
             <div class="hbottom">
-              <div class="progress"><span class="cur">0:00</span><div class="bar seek"><div class="fill"></div><div class="knob"></div></div><span class="dur">0:00</span></div>
+              <div class="progress"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
               <div class="ctrl">
-                <button class="heart" data-cmd="like" title="좋아요"><span class="ic" data-icon="heart"></span></button>
-                <button data-cmd="prev" title="이전 곡"><span class="ic" data-icon="prev"></span></button>
-                <button class="play" data-cmd="toggle" title="재생/일시정지"></button>
-                <button data-cmd="next" title="다음 곡"><span class="ic" data-icon="next"></span></button>
-                <div class="vol"><span class="ic" data-icon="vol"></span><div class="bar volbar"><div class="fill"></div></div></div>
+                <button class="heart" data-like data-size="22"></button>
+                <button data-prev data-size="22"></button>
+                <button class="play" data-play data-size="22"></button>
+                <button data-next data-size="22"></button>
+                <div class="vol"><span class="ic" data-icon="vol"></span><div class="bar volbar"><div class="vfill"></div></div></div>
                 <div class="upnext" id="upnext" hidden><div class="ucover"></div><div><span>다음 곡</span><b></b></div></div>
               </div>
             </div>
@@ -65,7 +67,7 @@
       </article>
 
       <section class="quick rise" style="--i:2">
-        <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="panel">음악 패널 열기 ›</button></div>
+        <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="lyricsWindow">가사 창 열기 ›</button></div>
         <div class="cards" id="cards"></div>
       </section>
     </section>
@@ -73,9 +75,9 @@
     <aside class="right">
       <section class="modes rise" style="--i:3">
         <div class="shead"><h2><i class="dot" style="--c:#FF7A59"></i>화면 모드</h2>
-          <button class="auto" id="auto" title="상황에 따라 알아서 바꾸기"><span class="ic" data-icon="auto"></span>자동<i class="tog"><i></i></i></button></div>
+          <button class="auto" id="auto" title="상황에 따라 알아서 바꾸기"><span class="ic" data-icon="auto"></span>자동<i class="mini"><i></i></i></button></div>
         <div class="mgrid" id="mgrid"></div>
-        <p class="hint">자동이 켜져 있으면 게임을 켜면 C, 5분 쉬면 A로 알아서 바뀌어요.</p>
+        <p class="hint" id="modeHint">자동이 켜져 있으면 게임을 켜면 C, 한동안 쉬면 A로 알아서 바뀌어요.</p>
       </section>
 
       <section class="deco rise" style="--i:4">
@@ -94,7 +96,9 @@
   <div class="toast" id="toast"></div>
 </div>
 <script src="flow.js"></script>
+<script src="player.js"></script>
 <script src="lyrics.js"></script>
+<script src="mood.js"></script>
 <script src="art.js"></script>
 <script src="home.js"></script>
 </body>

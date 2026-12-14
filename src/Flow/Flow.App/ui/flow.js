@@ -1,5 +1,5 @@
-// Flow page bridge: messages from C# arrive through window.flow.on(type, fn); flow.send(type, data) answers.
-// Opened in a normal browser (no WebView2), it plays a built-in demo so screens can be checked by eye.
+// Flow page bridge: messages from Flow arrive through flow.on(type, fn); flow.send(type, data) answers.
+// Opened in a normal browser (no WebView2), a page plays a built-in demo so it can be checked by eye.
 (() => {
   const handlers = {};
   const host = window.chrome && window.chrome.webview;
@@ -7,13 +7,12 @@
   const flow = {
     on(type, fn) { (handlers[type] ||= []).push(fn); },
     send(type, data = {}) { if (host) host.postMessage({ type, ...data }); else flow.demoCommand?.(type, data); },
-    emit(msg) { (handlers[msg.type] || []).forEach(fn => fn(msg)); },
+    emit(msg) { (handlers[msg.type] || []).forEach(fn => { try { fn(msg); } catch (e) { console.error(e); } }); },
     demo: !host,
   };
   window.flow = flow;
   if (host) host.addEventListener('message', e => flow.emit(e.data));
 
-  // Shared helpers
   flow.icons = {
     prev: '<path d="M19 5L9 12l10 7V5z"/><path d="M5 5v14"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',
@@ -23,6 +22,8 @@
     heart: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
     layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    pin: '<path d="M9 4h6l-1 6 4 4H6l4-4-1-6z"/><path d="M12 14v6"/>',
     music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     dots: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -35,9 +36,24 @@
     compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5 5-2z"/>',
     brush: '<path d="M14 4l6 6-8 8H6v-6l8-8z"/><path d="M4 20h4"/>',
     chev: '<path d="M9 6l6 6-6 6"/>',
+    check: '<path d="M5 12l5 5 9-10"/>',
+    sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+    monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    text: '<path d="M4 6h16M4 12h10M4 18h13"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 4.8 1c0 1.7-2.3 2-2.3 3.5M12 17h.01"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+    mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>',
+    refresh: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/>',
+    minus: '<path d="M6 12h12"/>',
+    plus: '<path d="M12 6v12M6 12h12"/>',
+    drag: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
+    window: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/>',
   };
   flow.icon = (name, size = 16, width = 2, label = name) =>
-    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${label}">${flow.icons[name]}</svg>`;
+    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${label}">${flow.icons[name] || ''}</svg>`;
+  flow.iconFilled = (name, size = 16, label = name) =>
+    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" stroke="none" role="img" aria-label="${label}">${flow.icons[name] || ''}</svg>`;
 
   flow.time = ms => {
     if (!isFinite(ms) || ms < 0) ms = 0;
@@ -45,12 +61,20 @@
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
 
-  // Three colours from a cover, for the 앨범 색 / 미니멀 accent. Falls back to the mockup's sunset.
+  flow.esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+  // Light tint of a colour (for buttons on the 앨범 색 card).
+  flow.tint = (hex, f = .82) => {
+    const n = parseInt(String(hex).replace('#', '').slice(0, 6), 16) || 0;
+    const mix = v => Math.round(v + (255 - v) * f);
+    return `rgb(${mix(n >> 16)}, ${mix((n >> 8) & 255)}, ${mix(n & 255)})`;
+  };
+
+  // Three colours from a cover image (demo pages only; in Flow the palette comes with the song).
   flow.palette = src => new Promise(resolve => {
     const fallback = ['#E2553F', '#A83273', '#4A2384'];
     if (!src) return resolve(fallback);
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
         const c = document.createElement('canvas');
@@ -58,38 +82,27 @@
         const g = c.getContext('2d', { willReadFrequently: true });
         g.drawImage(img, 0, 0, 24, 24);
         const d = g.getImageData(0, 0, 24, 24).data;
-        const px = [];
-        for (let i = 0; i < d.length; i += 4) {
-          const [r, gg, b] = [d[i], d[i + 1], d[i + 2]];
-          const max = Math.max(r, gg, b), min = Math.min(r, gg, b);
-          const l = (max + min) / 510, s = max === min ? 0 : (max - min) / (255 - Math.abs(max + min - 255));
-          px.push({ r, g: gg, b, l, s, y: Math.floor(i / 4 / 24) });
-        }
-        // Lively colours from the top, middle and bottom of the cover; dull covers get a gentle lift.
-        const pick = (rows) => {
-          const zone = px.filter(p => p.y >= rows[0] && p.y < rows[1] && p.l > .12 && p.l < .9);
-          const list = zone.length ? zone : px;
-          list.sort((a, b) => (b.s * (1 - Math.abs(b.l - .5))) - (a.s * (1 - Math.abs(a.l - .5))));
-          const top = list.slice(0, Math.max(1, Math.floor(list.length / 4)));
-          const avg = k => Math.round(top.reduce((t, p) => t + p[k], 0) / top.length);
-          return [avg('r'), avg('g'), avg('b')];
-        };
-        const toHex = ([r, g, b]) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
-        const darken = ([r, g, b], f) => [r * f, g * f, b * f].map(Math.round);
-        resolve([toHex(pick([0, 9])), toHex(pick([8, 16])), toHex(darken(pick([15, 24]), .55))]);
+        const avg = (y0, y1) => { let r = 0, gg = 0, b = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = 0; x < 24; x++) { const i = (y * 24 + x) * 4; r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; } return [r / n, gg / n, b / n].map(Math.round); };
+        const hex = ([r, g2, b]) => '#' + [r, g2, b].map(v => v.toString(16).padStart(2, '0')).join('');
+        const b3 = avg(16, 24).map(v => Math.round(v * .55));
+        resolve([hex(avg(0, 8)), hex(avg(8, 16)), hex(b3)]);
       } catch { resolve(fallback); }
     };
     img.onerror = () => resolve(fallback);
     img.src = src;
   });
 
-  // Light tint of a colour (for buttons on the 앨범 색 card).
-  flow.tint = (hex, f = .82) => {
-    const n = parseInt(hex.slice(1), 16);
-    const mix = v => Math.round(v + (255 - v) * f);
-    return `rgb(${mix(n >> 16)}, ${mix((n >> 8) & 255)}, ${mix(n & 255)})`;
+  // Apply the song's palette as --p0/--p1/--p2/--tint on an element.
+  flow.applyPalette = (el, p) => {
+    const [p0, p1, p2] = Array.isArray(p) && p.length === 3 ? p : ['#E2553F', '#A83273', '#4A2384'];
+    el.style.setProperty('--p0', p0);
+    el.style.setProperty('--p1', p1);
+    el.style.setProperty('--p2', p2);
+    el.style.setProperty('--tint', flow.tint(p0));
   };
 
   document.addEventListener('contextmenu', e => e.preventDefault());
+  // Stop the browser's own drag of images/links, which would fight Windows' window dragging.
+  document.addEventListener('dragstart', e => e.preventDefault());
   addEventListener('load', () => flow.send('ready'));
 })();

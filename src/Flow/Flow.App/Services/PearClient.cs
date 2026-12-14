@@ -102,6 +102,37 @@ internal sealed class PearClient
         return r is { IsSuccessStatusCode: true };
     }
 
+    /// <summary>Asks Pear to quit (used when "Flow와 같이 켜고 끄기" is on).</summary>
+    public async Task QuitAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/quit", null, 2);
+    }
+
+    /// <summary>Round trip time to Pear's API, or null when it doesn't answer.</summary>
+    public async Task<int?> PingAsync()
+    {
+        _unreachableUntil = DateTime.MinValue;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        using var r = await SendAsync(HttpMethod.Get, "/api/v1/volume", null, 3);
+        return r is { IsSuccessStatusCode: true } ? (int)sw.ElapsedMilliseconds : null;
+    }
+
+    /// <summary>Forgets the access token so Pear asks to allow Flow again.</summary>
+    public void Forget()
+    {
+        FlowSettings.Current.PearToken = "";
+        FlowSettings.Save();
+        _unreachableUntil = DateTime.MinValue;
+    }
+
+    /// <summary>True when YouTube Music answers with the user's liked songs (signed in).</summary>
+    public async Task<bool?> SignedInAsync()
+    {
+        var page = await BrowseAsync("VLLM");
+        if (page == null) return null;
+        return page.Shelves.Any(s => s.Items.Count > 0);
+    }
+
     async Task<JsonElement?> GetJsonAsync(string path)
     {
         using var r = await SendAsync(HttpMethod.Get, path, null, 5);

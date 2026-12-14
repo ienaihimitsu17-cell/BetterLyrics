@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 가사</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .win { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); opacity: 0; }
+  .win.ready { opacity: 1; }
+  .win.showing { animation: wIn .4s var(--spring) both; }
+  .win.hiding { animation: wOut .2s ease-in both; }
+  @keyframes wIn { from { opacity: 0; transform: scale(.97); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes wOut { to { opacity: 0; transform: scale(.98); } }
+  #bg { z-index: 0; }
+  .win > :not(#bg) { position: relative; z-index: 1; }
+  .tb { height: 48px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+  .tb .b { width: 30px; height: 30px; border-radius: 9px; color: rgba(255,255,255,.85); }
+  .tb .b:hover { background: rgba(255,255,255,.12); color: #fff; }
+  .tb .b.on { background: rgba(255,255,255,.18); color: #fff; }
+  .tb .b.x:hover { background: #E5484D; }
+  .tb .sep { width: 1px; height: 18px; background: rgba(255,255,255,.18); margin: 0 6px; }
+  .seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(0,0,0,.28); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .seg button { width: 24px; height: 24px; border-radius: 12px; font-size: 11.5px; font-weight: 900; color: rgba(255,255,255,.8); }
+  .seg button:hover { background: rgba(255,255,255,.12); }
+  .seg button.on { background: #fff; color: #1A1020; }
+  .tb .grow { flex: 1; align-self: stretch; }
+  .lyr { flex: 1; min-height: 0; padding: 0 30px; display: flex; }
+  .stack.big { flex: 1; --glow: 0 0 22px rgba(255,255,255,.3); }
+  .player { flex: none; padding: 10px 18px 16px; display: flex; flex-direction: column; gap: 10px; background: linear-gradient(transparent, rgba(0,0,0,.3)); }
+  .progress { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .cv { width: 34px; height: 34px; border-radius: 8px; flex: none; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover; box-shadow: 0 3px 10px rgba(0,0,0,.35); cursor: pointer; }
+  .meta { flex: 1; min-width: 0; line-height: 1.3; }
+  .meta b { font-size: 13px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta span { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .ctl { display: flex; align-items: center; gap: 14px; }
+  .ctl .play { width: 34px; height: 34px; border-radius: 17px; background: #fff; color: #1A1020; }
+  .ctl button:not(.play):hover { opacity: .75; }
+  .heart.liked { color: #FF5A7A; } .heart.liked svg { fill: #FF5A7A; }
+  .vol { display: flex; align-items: center; gap: 8px; color: var(--sub); }
+  .vol .bar { width: 80px; flex: none; }
+  body.narrow .vol, body.narrow .meta span { display: none; }
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <div id="bg"></div>
+  <div class="tb" id="tb">
+    <button class="b" id="home" title="메인 메뉴"></button>
+    <button class="b" id="gear" title="설정"></button>
+    <span class="sep"></span>
+    <div class="seg" id="seg"><button data-mode="A" title="A 감상형">A</button><button data-mode="B" title="B 작업형">B</button><button data-mode="C" title="C 게임형">C</button><button data-mode="D" title="D 숨김">D</button></div>
+    <div class="grow" id="grab"></div>
+    <button class="b" id="lock" title="위치 잠금"></button>
+    <button class="b" id="pin" title="항상 위에"></button>
+    <button class="b x" id="close" title="닫기"></button>
+  </div>
+  <div class="lyr" id="lyrBox" data-wheel><div class="stack big" id="lyr"></div></div>
+  <div class="player">
+    <div class="progress"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
+    <div class="row">
+      <div class="cv" id="cv" title="메인 메뉴"></div>
+      <div class="meta"><b id="title">재생 중인 곡 없음</b><span id="artist"></span></div>
+      <div class="vol"><span id="volIc"></span><div class="bar volbar"><div class="vfill"></div></div></div>
+      <div class="ctl"><button data-prev data-size="18"></button><button class="play" data-play data-size="16"></button><button data-next data-size="18"></button><button class="heart" data-like data-size="17"></button></div>
+    </div>
+  </div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script src="lyrics.js"></script>
+<script src="mood.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = flow.player;
+  const win = $('win');
+  flow.mood($('bg'));
+  P.bind(document);
+  $('home').innerHTML = flow.icon('music', 16, 2);
+  $('gear').innerHTML = flow.icon('gear', 16, 2);
+  $('pin').innerHTML = flow.icon('pin', 16, 2);
+  $('close').innerHTML = flow.icon('close', 15, 2.2);
+  $('volIc').innerHTML = flow.icon('vol', 14, 2);
+  let locked = false;
+  const setLock = on => { locked = on; $('lock').innerHTML = flow.icon(on ? 'lock' : 'unlock', 16, 2); $('lock').classList.toggle('on', on); $('lock').title = on ? '위치 잠금 풀기' : '위치 잠금'; regions(); };
+
+  const SIZES = { small: 24, normal: 30, large: 38 };
+  const cfg = () => {
+    const t = P.theme || {};
+    const size = Math.round((SIZES[t.textSize] || 30) * Math.max(.75, Math.min(1.3, innerWidth / 760)));
+    return { size, before: 2, after: 4, dim: .72, above: [.45, .28], below: [.55, .42, .3, .18], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .3, hAlign: t.align === 'center' ? 'center' : 'left', gap: Math.round(size * .55), minFit: .6, extra: true };
+  };
+  const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
+  P.on('theme', () => { lyr.configure(cfg()); P.sync(); });
+  P.on('song', m => {
+    $('cv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    $('title').textContent = m.title || '재생 중인 곡 없음';
+    $('artist').textContent = m.artist || '';
+  });
+  P.on('modes', m => { document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m.mode)); setLock(!!m.locked); });
+  flow.on('pin', m => $('pin').classList.toggle('on', !!m.value));
+
+  $('home').addEventListener('click', () => flow.send('openHome'));
+  $('cv').addEventListener('click', () => flow.send('openHome'));
+  $('gear').addEventListener('click', () => flow.send('openSettings', { page: 'screen' }));
+  $('seg').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) flow.send('mode', { mode: b.dataset.mode }); });
+  $('lock').addEventListener('click', () => flow.send('lock'));
+  $('pin').addEventListener('click', () => flow.send('pin'));
+  $('close').addEventListener('click', () => flow.send('close'));
+  $('lyrBox').addEventListener('mouseup', e => { if (e.button === 2) flow.send('fix'); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') flow.send('close'); if (e.key === ' ' && e.target === document.body) { e.preventDefault(); flow.send('toggle'); } });
+
+  const anim = cls => { win.classList.remove('showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
+  P.on('visible', m => { anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(() => { lyr.relayout(); P.sync(); regions(); }, 40); });
+  function regions() {
+    const drag = locked ? [] : [$('tb')];
+    P.regions(drag, [...document.querySelectorAll('.tb button, .seg, .seek, .volbar, .cv, .ctl button')]);
+  }
+  window.addEventListener('resize', () => { document.body.classList.toggle('narrow', innerWidth < 560); lyr.configure(cfg()); P.sync(); regions(); });
+  document.body.classList.toggle('narrow', innerWidth < 560);
+  setLock(false);
+
+  if (flow.demo) {
+    win.classList.add('ready');
+    window.__sent = [];
+    flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
+    flow.emit({ type: 'theme', mood: 'album', translation: true, textSize: 'normal', align: 'auto' });
+    flow.emit({ type: 'modes', mode: 'B', locked: false });
+    flow.emit({ type: 'song', title: 'Golden Hour Static', artist: 'Paper Moons', duration: 201000, position: 84000, at: Date.now(), playing: true, isPear: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
+    flow.emit({ type: 'volume', value: 60 });
+    flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [
+      { t: 78000, e: 82000, text: '주황빛 오후가 창문을 넘어와' },
+      { t: 82000, e: 86000, text: '멈춰 있던 시계가 다시 움직여', tr: 'The frozen clock begins to move again' },
+      { t: 86000, e: 90000, text: '너의 이름을 부르면' },
+      { t: 90000, e: 94000, text: '조용히 대답하는 바람' },
+      { t: 94000, e: 98000, text: '우리 둘만 아는 노래' }] });
+    flow.emit({ type: 'visible', value: true });
+  }
+})();
+</script>
+</body>
+</html>

@@ -3,19 +3,25 @@
 <head>
 <meta charset="utf-8">
 <title>Flow 위젯</title>
+<link rel="stylesheet" href="common.css">
 <link rel="stylesheet" href="widget.css">
 </head>
 <body>
 <!-- hover bar above the card: grab handle, menu, hide -->
 <div class="bar-top" id="bartop">
-  <span class="grip" aria-hidden="true"></span>
-  <button class="tb" data-cmd="menu" aria-label="메뉴" title="크기 · 스타일"></button>
-  <button class="tb" data-cmd="hide" aria-label="숨기기" title="숨기기 (Ctrl+Alt+2)"></button>
+  <span class="grip" id="grip" title="끌어서 옮기기"></span>
+  <button class="tb" id="menuBtn" title="크기 · 스타일 · 잠금"></button>
+  <button class="tb" id="hideBtn" title="위젯 숨기기"></button>
 </div>
-<div class="card" id="card" data-size="normal" data-style="cover">
-  <div class="bg"><div class="art"></div><div class="art"></div><div class="shade"></div></div>
 
-  <!-- shown only while Flow starts: sun rises, waves draw, then the player appears -->
+<div class="card" id="card" data-size="normal" data-style="cover" data-wheel>
+  <div class="bg" id="bg"></div>
+
+  <!-- edges: drag up/left for a bigger card, down/right for a smaller one -->
+  <div class="edge top" id="edgeTop" title="끌어서 크기 바꾸기"></div>
+  <div class="edge left" id="edgeLeft" title="끌어서 크기 바꾸기"></div>
+
+  <!-- launch intro (widget-only start with Windows) -->
   <div class="splash" aria-hidden="true">
     <svg class="mark" viewBox="0 0 64 64" fill="none" stroke-linecap="round">
       <circle class="sun" cx="32" cy="26" r="11" fill="#FFD27A"/>
@@ -28,38 +34,40 @@
 
   <!-- 작게: one row, hover opens it to 보통 -->
   <div class="layer small">
-    <div class="cover rise" style="--i:0"></div>
+    <div class="cover rise" style="--i:0" id="coverSmall" title="메인 메뉴 열기"></div>
     <div class="meta rise" style="--i:1">
-      <div class="sub"></div>
-      <div class="stack s-small"></div>
+      <div class="sub" id="subSmall"></div>
+      <div class="stack s-small lyr-hit" id="lyrSmall"></div>
     </div>
-    <button class="play rise" style="--i:2" data-cmd="toggle" aria-label="재생/일시정지"></button>
+    <button class="play rise" style="--i:2" data-play data-size="14"></button>
   </div>
 
   <!-- 보통 / 크게 -->
   <div class="layer full">
     <div class="head">
-      <div class="cover rise" style="--i:0"></div>
-      <div class="meta rise" style="--i:1"><div class="title"></div><div class="artist"></div></div>
+      <div class="cover rise" style="--i:0" id="cover" title="메인 메뉴 열기"></div>
+      <div class="meta rise" style="--i:1"><div class="title" id="title"></div><div class="artist" id="artist"></div></div>
       <div class="tools rise" style="--i:2">
-        <button class="heart" data-cmd="like" aria-label="좋아요"></button>
-        <button class="modes" data-cmd="modes" aria-label="모드"></button>
+        <button class="heart" data-like data-size="18"></button>
+        <button class="modes" id="modesBtn" title="모드 (A B C D)"></button>
       </div>
     </div>
-    <div class="lyr rise" style="--i:3"><div class="stack s-full"></div></div>
-    <div class="progress rise" style="--i:4"><span class="cur">0:00</span><div class="bar seek"><div class="fill"></div></div><span class="dur">0:00</span></div>
+    <div class="lyr rise lyr-hit" style="--i:3"><div class="stack s-full" id="lyrFull"></div></div>
+    <div class="progress rise" style="--i:4"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
     <div class="bottom rise" style="--i:5">
       <div class="controls">
-        <button class="prevbtn" data-cmd="prev" aria-label="이전 곡"></button>
-        <button class="play" data-cmd="toggle" aria-label="재생/일시정지"></button>
-        <button class="nextbtn" data-cmd="next" aria-label="다음 곡"></button>
+        <button class="prevbtn" data-prev data-size="18"></button>
+        <button class="play" data-play data-size="16"></button>
+        <button class="nextbtn" data-next data-size="18"></button>
       </div>
-      <div class="vol"><span class="volicon"></span><div class="bar"><div class="fill"></div></div></div>
+      <div class="vol" id="vol"><span class="volicon" id="volIcon"></span><div class="bar volbar"><div class="vfill"></div></div></div>
     </div>
   </div>
 </div>
 <script src="flow.js"></script>
+<script src="player.js"></script>
 <script src="lyrics.js"></script>
+<script src="mood.js"></script>
 <script src="widget.js"></script>
 </body>
 </html>

@@ -1,13 +1,14 @@
 // Flow lyrics: lines that flow upward like Apple Music, and words that light up one by one.
 //
-// Every line is its own element, stacked with transforms only (compositor-friendly). When the line
-// changes, every visible line glides to its new place with a soft spring and a small cascade.
-// Inside the current line each word fades in at its estimated time; the timings are Web Animations,
-// so they keep running smoothly at any refresh rate without script every frame.
+// Every line is its own element, stacked with transforms only (compositor-friendly). When the line changes,
+// every visible line glides to its new place with a soft spring and a small cascade. Inside the current line
+// each word fades in at its time: the real time when the source has word timing (QQ, Netease, Kugou, AMLL),
+// otherwise spread over the line. Timings are Web Animations, so they stay smooth at any refresh rate.
 (() => {
   const SPRING = 'cubic-bezier(.19, 1, .22, 1)';
 
-  // Words for lighting. Korean/English split on spaces; Japanese/Chinese without spaces go by character.
+  // Words for lighting when the source only times whole lines. Korean/English split on spaces;
+  // Japanese/Chinese without spaces go by character.
   const splitWords = text => {
     if (!text) return [];
     if (/\s/.test(text.trim())) return text.split(/(\s+)/).filter(Boolean);
@@ -15,11 +16,14 @@
     return [text];
   };
 
+  const STATUS_TEXT = { loading: '가사 찾는 중…', none: '가사를 찾지 못했어요' };
+
   class Lyrics {
     /**
      * @param {HTMLElement} stack  positioned container (overflow hidden)
-     * @param {object} cfg  { size: px of the current line, before: n lines shown above, after: n below,
-     *                        dim: scale of other lines, opacity: [above...], [below...], align: 'top'|'center', gap }
+     * @param {object} cfg  { size: px of the current line, before/after: lines shown above/below, dim: scale of the
+     *   other lines, above/below: their opacity, blur: [px…] below, align: 'top'|'center' (vertical), centerAt,
+     *   hAlign: 'left'|'center', gap, minFit, extra: show translation/romanization under the lines }
      */
     constructor(stack, cfg) {
       this.stack = stack;
@@ -27,23 +31,35 @@
       this.lines = [];
       this.els = [];
       this.heights = [];
+      this.widths = [];
+      this.fits = [];
       this.index = -2;
       this.anims = [];
       this.lineStart = 0;
-      this.status = null;
+      this.status = 'empty';
       this.synced = false;
+      this.plain = true;
+      this.offset = 0;
+      this.showTr = true;
+      this.showRo = false;
     }
 
-    configure(cfg) {
-      this.cfg = { ...this.cfg, ...cfg };
+    configure(cfg) { this.cfg = { ...this.cfg, ...cfg }; this.build(); }
+
+    /** data: the 'lyrics' message from Flow ({status, lines, synced, offset}) */
+    set(data) {
+      this.lines = (data && data.lines) || [];
+      this.synced = !!(data && data.synced);
+      this.status = !data ? 'empty' : data.status === 'ok' ? (this.lines.length ? null : 'none') : data.status;
+      this.offset = (data && data.offset) || 0;
       this.build();
     }
 
-    /** status: null (show lines) | 'loading' | 'none' | 'empty' */
-    set(lines, synced, status) {
-      this.lines = lines || [];
-      this.synced = !!synced;
-      this.status = status;
+    setOffset(ms) { this.offset = ms || 0; this.index = -2; }
+
+    setExtras(tr, ro) {
+      if (this.showTr === tr && this.showRo === ro) return;
+      this.showTr = tr; this.showRo = ro;
       this.build();
     }
 
@@ -54,33 +70,54 @@
       const s = this.stack;
       s.replaceChildren();
       s.style.setProperty('--size', this.cfg.size + 'px');
-      let texts;
-      if (this.status === 'empty') texts = [];
-      else if (this.status === 'loading') texts = ['가사 찾는 중…'];
-      else if (this.status === 'none' || !this.lines.length) texts = ['가사를 찾지 못했어요'];
-      else texts = this.lines.map(l => l.text || '♪');
+      let items;
+      if (this.status === 'empty' || this.status === 'hidden') items = [];
+      else if (this.status) items = [{ text: STATUS_TEXT[this.status] || '', note: true }];
+      else items = this.lines.map(l => ({ ...l, text: l.text || '♪' }));
       this.plain = !this.synced || !!this.status;
-      this.els = texts.map((t, i) => {
+      s.classList.toggle('plain', this.plain && !this.status);
+      this.els = items.map(item => {
         const el = document.createElement('div');
-        el.className = 'ln';
-        for (const w of splitWords(t)) {
-          if (/^\s+$/.test(w)) { el.append(document.createTextNode(w)); continue; }
+        el.className = 'ln' + (item.note ? ' note' : '');
+        const main = document.createElement('div');
+        main.className = 'main';
+        const words = item.words && item.words.length ? item.words.map(w => ({ t: w[0], d: w[1], text: w[2] })) : null;
+        const parts = words || splitWords(item.text).map(text => ({ text }));
+        for (const p of parts) {
+          if (/^\s+$/.test(p.text)) { main.append(document.createTextNode(p.text)); continue; }
           const span = document.createElement('span');
           span.className = 'w';
-          const b = document.createElement('span'); b.className = 'b'; b.textContent = w;
-          const l = document.createElement('span'); l.className = 'l'; l.textContent = w; l.setAttribute('aria-hidden', 'true');
+          const b = document.createElement('span'); b.className = 'b'; b.textContent = p.text;
+          const l = document.createElement('span'); l.className = 'l'; l.textContent = p.text; l.setAttribute('aria-hidden', 'true');
           span.append(b, l);
-          el.append(span);
+          if (p.t != null) { span.dataset.t = p.t; span.dataset.d = p.d; }
+          main.append(span);
+        }
+        el.append(main);
+        const sub = this.cfg.extra ? [this.showRo && item.ro, this.showTr && item.tr].filter(Boolean) : [];
+        if (sub.length) {
+          const x = document.createElement('div');
+          x.className = 'sub';
+          x.textContent = sub.join('  ·  ');
+          el.append(x);
         }
         el.style.opacity = '0';
         s.append(el);
         return el;
       });
-      // Measure once (transforms don't change layout), and how much each line must shrink to fit.
-      const width = s.clientWidth || 1;
+      this.measure();
+      if (this.plain) {
+        this.place(0, false);
+        if (!this.status) this.els.forEach(e => e.classList.add('done'));
+      }
+    }
+
+    measure() {
+      const width = this.stack.clientWidth || 1;
+      this.stack.style.setProperty('--size', this.cfg.size + 'px');
       this.heights = this.els.map(el => el.offsetHeight);
-      this.fits = this.els.map(el => Math.max(this.cfg.minFit ?? .72, Math.min(1, width / Math.max(1, el.offsetWidth))));
-      if (this.plain) { this.place(0, false); this.els.forEach(e => e.classList.add(this.status ? 'note' : 'done')); }
+      this.widths = this.els.map(el => el.offsetWidth);
+      this.fits = this.widths.map(w => Math.max(this.cfg.minFit ?? .72, Math.min(1, width / Math.max(1, w))));
     }
 
     /** Line under the position, with a small lead so the change lands on the beat. */
@@ -93,13 +130,13 @@
 
     /** Moves every line to its slot for current line `idx`. */
     place(idx, animate) {
-      const c = this.cfg, gap = c.gap ?? 6, H = this.stack.clientHeight;
-      const cur = Math.max(0, idx);
-      const scaleOf = r => (r === 0 ? 1 : c.dim) * this.fits[cur + r];
-      const hOf = r => this.heights[cur + r] * scaleOf(r);
-      // Top of the current line.
+      const c = this.cfg, gap = c.gap ?? 6, H = this.stack.clientHeight, W = this.stack.clientWidth;
+      if (!this.els.length) return;
+      const cur = Math.max(0, Math.min(idx, this.els.length - 1));
+      const scaleOf = r => (r === 0 ? 1 : c.dim) * (this.fits[cur + r] ?? 1);
+      const hOf = r => (this.heights[cur + r] ?? 0) * scaleOf(r);
       let y0 = 0;
-      if (c.align === 'center') y0 = Math.max(0, H * (c.centerAt ?? .38) - this.heights[cur] / 2);
+      if (c.align === 'center') y0 = Math.max(0, H * (c.centerAt ?? .38) - (this.heights[cur] || 0) / 2);
       else for (let r = -1; r >= -c.before && cur + r >= 0; r--) y0 += hOf(r) + gap;
       const ys = new Map([[0, y0]]);
       let y = y0;
@@ -116,14 +153,16 @@
           if (r === 0) op = 1;
           else if (r < 0) op = r >= -c.before ? (c.above?.[-r - 1] ?? .5) : 0;
           else { op = r <= c.after ? (c.below?.[r - 1] ?? .4) : 0; blur = r <= c.after ? (c.blur?.[r - 1] ?? 0) : 0; }
-          if (idx < 0 && r === 0 && !this.plain) op = .5; // before the first line: preview it, dimmed
+          if (idx < 0 && r === 0 && !this.plain) op = .55; // before the first line: preview it, dimmed
         } else {
-          ty = r < 0 ? -40 : H + 20; sc = c.dim; op = 0;
+          ty = r < 0 ? -60 : H + 30; sc = c.dim; op = 0;
         }
+        const tx = c.hAlign === 'center' ? Math.max(0, (W - (this.widths[i] || 0) * sc) / 2) : 0;
+        const delay = Math.min(Math.abs(r), 4) * 40;
         el.style.transition = animate
-          ? `transform .78s ${SPRING} ${Math.min(Math.abs(r), 4) * 38}ms, opacity .5s ease ${Math.min(Math.abs(r), 4) * 38}ms, filter .5s ease`
+          ? `transform .8s ${SPRING} ${delay}ms, opacity .55s ease ${delay}ms, filter .55s ease`
           : 'none';
-        el.style.transform = `translate3d(0, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+        el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
         el.style.opacity = op;
         el.style.filter = blur ? `blur(${blur}px)` : '';
         if (!this.plain) {
@@ -133,30 +172,38 @@
       });
     }
 
-    /** Lights the words of line idx over its expected singing time. */
+    /** Lights the words of line idx: at their own times if known, else spread over the line. */
     light(idx, next) {
       this.anims.forEach(a => a.cancel());
       this.anims = [];
       const el = this.els[idx];
       if (!el) return;
       const words = [...el.querySelectorAll('.w')];
+      const timed = words.length > 0 && words.every(w => w.dataset.t != null);
       const span = Math.max(400, (next - this.lineStart) * .86);
       const weights = words.map(w => w.textContent.length / 2 + 1);
       const total = weights.reduce((a, b) => a + b, 0) || 1;
       let acc = 0;
       words.forEach((w, k) => {
-        const delay = span * acc / total;
-        acc += weights[k];
-        const lit = w.querySelector('.l');
-        this.anims.push(lit.animate(
+        let delay, duration;
+        if (timed) {
+          delay = Math.max(0, +w.dataset.t - this.lineStart);
+          duration = Math.max(160, Math.min(700, +w.dataset.d || 200));
+        } else {
+          delay = span * acc / total;
+          duration = Math.max(260, Math.min(520, span * weights[k] / total * 1.6));
+          acc += weights[k];
+        }
+        this.anims.push(w.querySelector('.l').animate(
           [{ opacity: 0, transform: 'translate3d(0, 2px, 0)' }, { opacity: 1, transform: 'translate3d(0, 0, 0)' }],
-          { duration: Math.max(260, Math.min(520, span * weights[k] / total * 1.6)), delay, fill: 'both', easing: 'cubic-bezier(.25, .8, .25, 1)' }));
+          { duration, delay, fill: 'both', easing: 'cubic-bezier(.25, .8, .25, 1)' }));
       });
     }
 
-    /** Puts everything at song position `pos`. Returns ms until the next line (or null). */
+    /** Puts everything at song position `pos` (ms). Returns ms until the next line (or null). */
     sync(pos, playing) {
       if (this.plain || !this.lines.length) return null;
+      pos += this.offset;
       const i = this.find(pos);
       if (i !== this.index) {
         const animate = this.index !== -2;
@@ -181,11 +228,8 @@
     /** Re-measures (after a size change) without animating. */
     relayout() {
       if (!this.els.length) return;
-      const width = this.stack.clientWidth || 1;
-      this.stack.style.setProperty('--size', this.cfg.size + 'px');
-      this.heights = this.els.map(el => el.offsetHeight);
-      this.fits = this.els.map(el => Math.max(this.cfg.minFit ?? .72, Math.min(1, width / Math.max(1, el.offsetWidth))));
-      this.place(Math.max(this.index, this.plain ? 0 : this.index), false);
+      this.measure();
+      this.place(this.plain ? 0 : this.index, false);
     }
   }
 

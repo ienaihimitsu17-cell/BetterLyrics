@@ -1,23 +1,28 @@
-// Flow main menu. C# sends: intro, visible, song, lyrics, volume, liked, next, feed, results, modes,
-// widgetLook, toast. The page sends playback commands, search, play, mode, widgetStyle/Size, close.
+// Flow main menu. Song, lyrics and playback controls come from player.js. Flow also sends: intro, visible, feed,
+// results, modes, theme, toast, next. The page sends search, play, mode, auto, widgetStyle/Size, open… and close.
 (() => {
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
+  const P = flow.player;
   const win = $('#win');
   const ART = 'radial-gradient(circle at 50% 62%, #FFD27A 0 17%, transparent 18%), repeating-linear-gradient(180deg, transparent 0 9px, rgba(59,30,110,.35) 9px 11px) 0 70% / 100% 30% no-repeat, linear-gradient(180deg, #FF7A59 0%, #C23B6F 55%, #3B1E6E 100%)';
-
-  const state = { song: null, visible: true, volume: null, liked: false, mode: 'B', auto: true, look: { size: 'normal', style: 'cover' } };
+  const state = { mode: 'B', auto: true, look: { size: 'normal', style: 'cover' } };
 
   // ---- static pieces ----
   $$('[data-icon]').forEach(e => e.innerHTML = flow.icon(e.dataset.icon, e.closest('.ctrl') ? 22 : (e.closest('.iconbtn') ? 17 : 16), 2));
-  const hour = new Date().getHours();
-  $('#greet').textContent = hour < 5 ? '좋은 새벽이에요' : hour < 11 ? '좋은 아침이에요' : hour < 17 ? '좋은 오후예요' : hour < 21 ? '좋은 저녁이에요' : '좋은 밤이에요';
+  P.bind(document);
+  const greet = () => {
+    const h = new Date().getHours();
+    $('#greet').textContent = h < 5 ? '좋은 새벽이에요' : h < 11 ? '좋은 아침이에요' : h < 17 ? '좋은 오후예요' : h < 21 ? '좋은 저녁이에요' : '좋은 밤이에요';
+  };
+  greet();
+  flow.mood($('#hbg'));
 
   const MODES = [
-    ['A', '배경 가사', '바탕화면에 크게', 'Ctrl Alt 1'],
+    ['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'],
     ['B', '작업형', '위젯 + 작업표시줄', 'Ctrl Alt 2'],
     ['C', '게임형', '게임 옆 모니터에', 'Ctrl Alt 3'],
-    ['D', '집중', '전부 숨기기', 'Ctrl Alt 4'],
+    ['D', '숨김', '전부 숨기기', 'Ctrl Alt 4'],
   ];
   const sketch = k => {
     const bar = '<div style="position:absolute;left:0;right:0;bottom:0;height:9px;background:rgba(0,0,0,.45)"></div>';
@@ -34,11 +39,11 @@
 
   const STYLES = [['cover', '앨범 배경'], ['album', '앨범 색'], ['minimal', '미니멀'], ['glass', '글래스']];
   const SIZES = [['small', '작게'], ['normal', '보통'], ['large', '크게']];
-  $('#sizes').innerHTML = '<span class="pill"></span>' + SIZES.map(([k, n]) => `<button data-size="${k}">${n}</button>`).join('');
+  $('#sizes').innerHTML = '<span class="segpill"></span>' + SIZES.map(([k, n]) => `<button data-size="${k}">${n}</button>`).join('');
 
   const TILES = [
-    ['#E39A1C', 'pen', '가사 고치기', '틀린 싱크·가사', 'fix'],
-    ['#C2407A', 'brush', '배경 무드', '앨범 · 시간대', 'mood'],
+    ['#E39A1C', 'pen', '가사 고치기', '싱크 맞추기 · 다른 가사', 'fix'],
+    ['#C2407A', 'brush', '배경 무드', '앨범 · 그라데이션 · 시간대', 'mood'],
     ['#2F9E5B', 'key', '단축키', 'Ctrl Alt 1~4', 'keys'],
     ['#9B4DCA', 'compass', '둘러보기', '1분 사용법', 'tour'],
     ['#5B7BD9', 'gear', '설정', '모든 설정', 'settings'],
@@ -47,16 +52,11 @@
     <button class="tile" data-tile="${id}" style="--c:${c}"><span class="tchip">${flow.icon(i, 17, 2)}</span>
       <span class="tt"><b>${a}</b><span>${b}</span></span><span class="chev">${flow.icon('chev', 14, 2)}</span></button>`).join('');
 
-  // ---- palette and swatches (follow the song) ----
-  const applyPalette = p => {
-    const [p0, p1, p2] = p && p.length === 3 ? p : ['#E2553F', '#A83273', '#4A2384'];
-    for (const [k, v] of [['--p0', p0], ['--p1', p1], ['--p2', p2]]) document.documentElement.style.setProperty(k, v);
-    renderSwatches();
-  };
+  // ---- widget look swatches (follow the song's colours) ----
   const renderSwatches = () => {
-    const cs = getComputedStyle(document.documentElement);
-    const p0 = cs.getPropertyValue('--p0') || '#E2553F', p1 = cs.getPropertyValue('--p1') || '#A83273', p2 = cs.getPropertyValue('--p2') || '#4A2384';
-    const art = state.song?.art ? `url('${state.song.art}') center / cover` : ART;
+    const s = P.song;
+    const [p0, p1, p2] = s?.palette?.length === 3 ? s.palette : ['#E2553F', '#A83273', '#4A2384'];
+    const art = s?.art ? `url('${s.art.replace(/'/g, '%27')}') center / cover` : ART;
     const bg = { cover: `linear-gradient(rgba(16,8,20,.25), rgba(16,8,20,.45)), ${art}`, album: `linear-gradient(150deg, ${p0}, ${p1} 55%, ${p2})`, minimal: '#F4F2EE', glass: 'linear-gradient(135deg, rgba(255,255,255,.32), rgba(255,255,255,.08))' };
     $('#swatches').innerHTML = STYLES.map(([k, n]) => `<button class="sw${state.look.style === k ? ' on' : ''}" data-style="${k}"><span class="chip" style="background:${bg[k]}"></span>${n}</button>`).join('');
   };
@@ -64,132 +64,92 @@
     const btns = $$('#sizes button');
     btns.forEach(b => b.classList.toggle('on', b.dataset.size === state.look.size));
     const on = btns.find(b => b.classList.contains('on'));
-    const pill = $('#sizes .pill');
-    if (on) { pill.style.left = on.offsetLeft + 'px'; pill.style.width = on.offsetWidth + 'px'; }
+    const pill = $('#sizes .segpill');
+    if (on && on.offsetWidth) { pill.style.left = on.offsetLeft + 'px'; pill.style.width = on.offsetWidth + 'px'; }
   };
-  flow.on('widgetLook', m => { state.look = { size: m.size, style: m.style }; renderSwatches(); renderSizes(); });
+  P.on('theme', m => {
+    state.look = { size: m.size || state.look.size, style: m.style || state.look.style };
+    renderSwatches();
+    renderSizes();
+  });
 
   // ---- modes ----
-  flow.on('modes', m => {
-    state.mode = m.mode; state.auto = m.auto;
+  P.on('modes', m => {
+    state.mode = m.mode; state.auto = !!m.auto;
     $$('.mcard').forEach(c => c.classList.toggle('on', c.dataset.mode === m.mode));
-    $('#auto').classList.toggle('on', !!m.auto);
+    $('#auto').classList.toggle('on', state.auto);
+    $('#modeHint').textContent = state.auto
+      ? '자동: 게임을 켜면 C, 한동안 쉬면 A로 알아서 바뀌어요. 직접 고르면 자동이 꺼져요.'
+      : '자동이 꺼져 있어요. 직접 고른 모드가 그대로 유지돼요.';
   });
 
   // ---- motion ----
-  const play = cls => { win.classList.remove('intro', 'showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
-  flow.on('intro', () => requestAnimationFrame(() => requestAnimationFrame(() => play('intro'))));
-  flow.on('visible', m => {
-    state.visible = m.value;
-    if (m.value) { if (m.animate) play('showing'); else win.classList.add('ready'); setTimeout(() => { renderSizes(); lyrics.relayout(); }, 50); }
-    else if (m.animate) play('hiding');
-    kick();
-    regions();
+  const playAnim = cls => { win.classList.remove('intro', 'showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
+  flow.on('intro', () => playAnim('intro'));
+  P.on('visible', m => {
+    if (m.value) {
+      greet();
+      if (m.animate) playAnim('showing');
+      else requestAnimationFrame(() => requestAnimationFrame(() => { if (!win.classList.contains('intro')) win.classList.add('ready'); }));
+      setTimeout(() => { renderSizes(); lyrics.relayout(); P.sync(); regions(); }, 50);
+    } else if (m.animate) playAnim('hiding');
   });
+  win.addEventListener('animationend', e => { if (e.target === win) win.classList.remove('intro', 'showing'); });
 
   // ---- song ----
-  let flip = 0;
-  const setArt = url => {
-    const css = url ? `url("${url}")` : '';
-    $('#hcover').style.backgroundImage = css;
-    const layers = $$('.hbg .art');
-    if (!url) { layers.forEach(l => l.classList.remove('on')); return; }
-    flip = 1 - flip;
-    const img = new Image();
-    img.onload = () => { layers[flip].style.backgroundImage = css; layers[flip].classList.add('on'); layers[1 - flip].classList.remove('on'); };
-    img.src = url;
-  };
-  flow.on('song', m => {
-    const prev = state.song;
-    const changed = !prev || prev.title !== m.title || prev.artist !== m.artist;
-    state.song = m;
-    if (changed || prev.art !== m.art) setArt(m.art);
-    if (changed || String(prev.palette) !== String(m.palette)) applyPalette(m.palette);
+  P.on('song', (m, changed) => {
+    $('#hcover').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('#htitle').textContent = m.title || '재생 중인 곡 없음';
     $('#hsub').textContent = m.title ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Pear에서 노래를 틀어 보세요';
-    $('.dur').textContent = flow.time(m.duration);
-    $('.heart').classList.toggle('off', !m.isPear);
     const st = $('#pearStatus');
     st.classList.toggle('ok', !!m.isPear);
     st.querySelector('span').textContent = m.isPear ? 'Pear 연결됨' : (m.title ? '다른 앱 재생 중' : 'Pear 대기 중');
-    const playBtn = $('.ctrl .play');
-    playBtn.innerHTML = m.playing ? flow.icon('pause', 22, 2.6) : flow.icon('play', 22, 0).replace('fill="none" stroke="currentColor"', 'fill="currentColor" stroke="none"');
-    if (changed) { $('.heart').classList.remove('liked'); if (!m.title) lyrics.set([], false, 'empty'); }
-    kick();
+    if (changed) { renderSwatches(); $('#upnext').hidden = true; }
   });
-  flow.on('liked', m => $('.heart').classList.toggle('liked', !!m.value));
-  flow.on('volume', m => { state.volume = m.value; $('.volbar .fill').style.transform = `scaleX(${m.value / 100})`; });
-  flow.on('next', m => {
+  P.on('next', m => {
     const box = $('#upnext');
     if (!m.title) { box.hidden = true; return; }
     box.hidden = false;
     box.querySelector('b').textContent = m.artist ? `${m.title} · ${m.artist}` : m.title;
-    box.querySelector('.ucover').style.backgroundImage = m.image ? `url("${m.image}")` : '';
+    box.querySelector('.ucover').style.backgroundImage = m.image ? `url("${m.image.replace(/"/g, '%22')}")` : '';
   });
 
   // ---- lyrics (same engine as the widget) ----
-  const lyrics = new flow.Lyrics($('#hlyr'), { size: 25, before: 1, after: 0, dim: .56, above: [.55], below: [], gap: 5, minFit: .7 });
-  lyrics.set([], false, 'empty');
-  flow.on('lyrics', m => { lyrics.set(m.lines || [], !!m.synced, m.loading ? 'loading' : (m.lines?.length ? null : 'none')); kick(); });
-
-  const position = () => {
-    const s = state.song;
-    if (!s) return 0;
-    const p = s.playing ? s.position + (Date.now() - s.at) : s.position;
-    return Math.max(0, s.duration > 0 ? Math.min(p, s.duration) : p);
-  };
-  let prog = null, progDur = 0, lineTimer = 0, clockTimer = 0;
-  function sync() {
-    clearTimeout(lineTimer);
-    const s = state.song, pos = position(), playing = !!s?.playing && state.visible;
-    if ((s?.duration || 0) !== progDur) {
-      prog?.cancel();
-      progDur = s?.duration || 0;
-      prog = progDur > 0 ? $('.progress .fill').animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: progDur, fill: 'both' }) : null;
-    }
-    if (prog) {
-      if (Math.abs((prog.currentTime ?? -1e9) - pos) > 60) prog.currentTime = pos;
-      if (playing && pos < progDur) { if (prog.playState !== 'running') prog.play(); } else if (prog.playState === 'running') prog.pause();
-    }
-    const wait = lyrics.sync(pos, playing);
-    if (wait != null && playing) lineTimer = setTimeout(sync, Math.max(10, wait));
-    $('.cur').textContent = flow.time(pos);
-  }
-  const kick = () => {
-    sync();
-    clearInterval(clockTimer);
-    if (state.song?.playing && state.visible) clockTimer = setInterval(() => { $('.cur').textContent = flow.time(position()); }, 250);
-  };
+  const lyrics = P.addEngine(new flow.Lyrics($('#hlyr'), { size: 25, before: 1, after: 0, dim: .56, above: [.55], below: [], align: 'top', gap: 5, minFit: .7, extra: false }));
+  $('#hlyr').classList.add('lyr-hit');
+  $('#hlyr').addEventListener('mouseup', e => { if (e.button === 2) flow.send('openFix'); });
 
   // ---- 바로 듣기 cards ----
   const paintCache = {};
+  const playIcon = () => flow.iconFilled('play', 14, '재생');
   flow.on('feed', async m => {
     try { await document.fonts.load("900 40px 'Noto Sans KR'"); } catch { }
-    $('#cards').innerHTML = m.cards.map((c, i) => {
+    const cards = m.cards || [];
+    $('#cards').innerHTML = cards.map((c, i) => {
       const playable = c.videoId || c.playlistId;
       let artHtml;
       if (c.art === 'continue') {
-        const img = c.image ? `url('${c.image}')` : ART;
-        artHtml = `<div class="qart cont"><div class="blur" style="background:${img} center / cover"></div><div class="sq" style="background:${img} center / cover"></div><span class="lab">이어서 듣기</span>${playable ? `<span class="pbtn">${flow.icon('play', 14, 0).replace('fill="none" stroke="currentColor"', 'fill="currentColor" stroke="none"')}</span>` : ''}</div>`;
+        const img = c.image ? `url('${c.image.replace(/'/g, '%27')}')` : ART;
+        artHtml = `<div class="qart cont"><div class="blur" style="background:${img} center / cover"></div><div class="sq" style="background:${img} center / cover"></div><span class="lab">이어서 듣기</span>${playable ? `<span class="pbtn">${playIcon()}</span>` : ''}</div>`;
       } else {
-        const kind = c.art.startsWith('mood-') ? c.art.slice(5) : c.art;
+        const kind = String(c.art || 'mix').startsWith('mood-') ? c.art.slice(5) : (c.art || 'mix');
         const key = kind + '|' + (c.playlistId || '');
         const url = paintCache[key] ||= flow.art(kind, { seed: c.playlistId || '' });
-        artHtml = `<div class="qart" style="background-image:url('${url}')">${playable ? `<span class="pbtn">${flow.icon('play', 14, 0).replace('fill="none" stroke="currentColor"', 'fill="currentColor" stroke="none"')}</span>` : ''}</div>`;
+        artHtml = `<div class="qart" style="background-image:url('${url}')">${playable ? `<span class="pbtn">${playIcon()}</span>` : ''}</div>`;
       }
-      return `<div class="qcard${i === 0 ? ' first' : ''}" data-video="${c.videoId || ''}" data-list="${c.playlistId || ''}" title="${(c.title || '').replace(/"/g, '&quot;')}">${artHtml}<div class="qtext"><b>${esc(c.title)}</b><span>${esc(c.sub)}</span></div></div>`;
+      return `<div class="qcard${i === 0 ? ' first' : ''}" data-video="${flow.esc(c.videoId || '')}" data-list="${flow.esc(c.playlistId || '')}" title="${flow.esc(c.title)}">${artHtml}<div class="qtext"><b>${flow.esc(c.title)}</b><span>${flow.esc(c.sub)}</span></div></div>`;
     }).join('');
     regions();
   });
-  const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
   // ---- search ----
   const q = $('#q'), results = $('#results');
   let searchTimer = 0, sel = -1, items = [];
+  const closeResults = () => { results.hidden = true; regions(); };
   q.addEventListener('input', () => {
     clearTimeout(searchTimer);
     const text = q.value.trim();
-    if (!text) { results.hidden = true; regions(); return; }
+    if (!text) { closeResults(); return; }
     searchTimer = setTimeout(() => {
       results.hidden = false;
       results.innerHTML = '<div class="empty">찾는 중…</div>';
@@ -203,14 +163,19 @@
     sel = -1;
     results.hidden = false;
     results.innerHTML = items.length
-      ? items.map((it, i) => `<div class="row" data-i="${i}"><div class="thumb" style="background-image:url('${it.image || ''}')"></div><div class="t"><b>${esc(it.title)}</b><span>${esc(it.sub)}${it.duration ? ' · ' + esc(it.duration) : ''}</span></div>${it.kind ? `<span class="kind">${it.kind}</span>` : ''}</div>`).join('')
+      ? items.map((it, i) => `<div class="row" data-i="${i}"><div class="thumb" style="background-image:url('${flow.esc(it.image || '')}')"></div><div class="t"><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}${it.duration ? ' · ' + flow.esc(it.duration) : ''}</span></div>${it.kind ? `<span class="kind">${flow.esc(it.kind)}</span>` : ''}</div>`).join('')
       : `<div class="empty">${m.error ? 'Pear에 연결하지 못했어요. Pear가 켜져 있는지 확인해 주세요.' : '찾는 결과가 없어요'}</div>`;
     regions();
   });
-  const playItem = it => { flow.send('play', { videoId: it.videoId, playlistId: it.playlistId }); results.hidden = true; q.value = ''; q.blur(); toast(`${it.title} 재생`); regions(); };
+  const playItem = it => {
+    if (!it) return;
+    flow.send('play', { videoId: it.videoId || null, playlistId: it.playlistId || null });
+    q.value = ''; q.blur(); closeResults();
+    toast(`${it.title} 재생`);
+  };
   results.addEventListener('click', e => { const r = e.target.closest('.row'); if (r) playItem(items[+r.dataset.i]); });
   q.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { q.value = ''; results.hidden = true; q.blur(); regions(); return; }
+    if (e.key === 'Escape') { q.value = ''; q.blur(); closeResults(); return; }
     if (!items.length || results.hidden) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -220,22 +185,32 @@
     }
     if (e.key === 'Enter') playItem(items[Math.max(0, sel)]);
   });
-  document.addEventListener('keydown', e => { if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); } });
-  document.addEventListener('mousedown', e => { if (!e.target.closest('.searchwrap')) { results.hidden = true; regions(); } });
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); }
+    else if (e.key === 'Escape' && document.activeElement !== q) flow.send('close');
+  });
+  document.addEventListener('mousedown', e => { if (!e.target.closest('.searchwrap') && !results.hidden) closeResults(); });
 
   // ---- toast ----
   let toastTimer = 0;
-  const toast = text => { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); };
+  const toast = text => { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2400); };
   flow.on('toast', m => toast(m.text));
 
   // ---- clicks ----
+  const TILE_ACTION = {
+    fix: () => flow.send('openFix'),
+    mood: () => flow.send('openSettings', { page: 'screen' }),
+    keys: () => flow.send('openSettings', { page: 'keys' }),
+    tour: () => flow.send('openTour'),
+    settings: () => flow.send('openSettings', { page: 'general' }),
+  };
   document.addEventListener('click', e => {
     const b = e.target.closest('button[data-cmd]');
     if (b) {
       const cmd = b.dataset.cmd;
-      if (cmd === 'settings') flow.send('soon', { what: '설정' });
-      else if (cmd === 'panel') flow.send('soon', { what: '음악 패널' });
-      else flow.send(cmd);
+      if (cmd === 'settings') flow.send('openSettings', { page: 'general' });
+      else if (cmd === 'lyricsWindow') flow.send('openLyricsWindow');
+      else flow.send(cmd); // close, minimize
       return;
     }
     const mode = e.target.closest('.mcard');
@@ -246,11 +221,7 @@
     if (sz) { state.look.size = sz.dataset.size; renderSizes(); flow.send('widgetSize', { value: sz.dataset.size }); return; }
     if (e.target.closest('#auto')) { flow.send('auto', { value: !state.auto }); return; }
     const tile = e.target.closest('.tile');
-    if (tile) {
-      if (tile.dataset.tile === 'keys') toast('Ctrl+Alt+2 위젯 켜고 끄기 · Ctrl+K 노래 찾기');
-      else flow.send('soon', { what: tile.querySelector('b').textContent });
-      return;
-    }
+    if (tile) { TILE_ACTION[tile.dataset.tile]?.(); return; }
     const card = e.target.closest('.qcard');
     if (card && (card.dataset.video || card.dataset.list)) {
       flow.send('play', { videoId: card.dataset.video || null, playlistId: card.dataset.list || null });
@@ -258,24 +229,6 @@
     }
   });
   $('#hcover').addEventListener('dblclick', () => flow.send('toggle'));
-
-  // seek and volume bars
-  $('.seek').addEventListener('mousedown', e => {
-    const s = state.song;
-    if (!s?.duration) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const ms = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * s.duration;
-    s.position = ms; s.at = Date.now();
-    flow.send('seek', { ms });
-    kick();
-  });
-  $('.volbar').addEventListener('mousedown', e => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const v = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * 100);
-    $('.volbar .fill').style.transform = `scaleX(${v / 100})`;
-    flow.send('volume', { value: v });
-  });
-  $('#hero').addEventListener('wheel', e => { e.preventDefault(); if (Math.abs(e.deltaY) >= 30) flow.send('wheel', { dy: Math.sign(e.deltaY) }); }, { passive: false });
 
   // ---- grab area: the header, except the search box and buttons ----
   const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
@@ -294,10 +247,27 @@
     document.body.style.background = '#1d2433';
     const art = (() => { const c = document.createElement('canvas'); c.width = c.height = 300; const g = c.getContext('2d'); const lg = g.createLinearGradient(0, 0, 0, 300); lg.addColorStop(0, '#FF7A59'); lg.addColorStop(.55, '#C23B6F'); lg.addColorStop(1, '#3B1E6E'); g.fillStyle = lg; g.fillRect(0, 0, 300, 300); g.fillStyle = '#FFD27A'; g.beginPath(); g.arc(150, 185, 48, 0, 7); g.fill(); g.fillStyle = 'rgba(59,30,110,.35)'; for (let y = 210; y < 300; y += 12) g.fillRect(0, y, 300, 2); return c.toDataURL(); })();
     const cover2 = (() => { const c = document.createElement('canvas'); c.width = c.height = 300; const g = c.getContext('2d'); const lg = g.createLinearGradient(0, 0, 300, 300); lg.addColorStop(0, '#0E2A47'); lg.addColorStop(1, '#2D6A8F'); g.fillStyle = lg; g.fillRect(0, 0, 300, 300); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 3; g.beginPath(); g.arc(150, 140, 60, 0, 7); g.stroke(); g.font = '900 28px sans-serif'; g.fillStyle = '#fff'; g.fillText('ATLAS', 105, 255); return c.toDataURL(); })();
+    window.__sent = [];
+    flow.demoCommand = (type, data) => {
+      window.__sent.push({ type, ...data });
+      const s = P.song;
+      if (type === 'search') setTimeout(() => flow.emit({ type: 'results', query: data.q, items: [
+        { title: data.q + ' (Live)', sub: 'Paper Moons', image: cover2, videoId: 'a', kind: '노래', duration: '3:41' },
+        { title: data.q, sub: 'Lumen · Afterglow', image: art, videoId: 'b', kind: '노래', duration: '3:21' },
+        { title: data.q + ' 모음', sub: 'Flow', image: art, playlistId: 'c', kind: '재생목록' }] }), 300);
+      if (type === 'mode') flow.emit({ type: 'modes', mode: data.mode, auto: false });
+      if (type === 'auto') flow.emit({ type: 'modes', mode: state.mode, auto: data.value });
+      if (type === 'toggle') flow.emit({ type: 'song', ...s, position: P.position(), at: Date.now(), playing: !s.playing });
+      if (type === 'seek') flow.emit({ type: 'song', ...s, position: data.ms, at: Date.now() });
+      if (type === 'volume' && !data.live) flow.emit({ type: 'volume', value: data.value });
+      if (type === 'like') flow.emit({ type: 'liked', value: !P.liked });
+      if (type === 'widgetStyle') flow.emit({ type: 'theme', ...P.theme, style: data.value });
+      if (type === 'widgetSize') flow.emit({ type: 'theme', ...P.theme, size: data.value });
+    };
+    flow.emit({ type: 'theme', style: 'cover', size: 'normal', mood: qs.get('mood') || 'album', blur: 60, translation: true });
     flow.emit({ type: 'modes', mode: 'B', auto: true });
-    flow.emit({ type: 'widgetLook', size: 'normal', style: 'cover' });
     flow.emit({ type: 'song', title: 'Golden Hour Static', artist: 'Paper Moons', album: 'Afterglow', art, duration: 201000, position: 85500, at: Date.now(), playing: true, isPear: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
-    flow.emit({ type: 'lyrics', synced: true, lines: ['주황빛 오후가 창문을 넘어와', '멈춘 시계 위로 노래가 흘러', '오늘은 조금 천천히 걸어도 돼', '빛이 다 지기 전에'].map((text, i) => ({ t: 78000 + i * 4200, text })) });
+    flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: ['주황빛 오후가 창문을 넘어와', '멈춘 시계 위로 노래가 흘러', '오늘은 조금 천천히 걸어도 돼', '빛이 다 지기 전에'].map((text, i) => ({ t: 78000 + i * 4200, e: 82000 + i * 4200, text })) });
     flow.emit({ type: 'volume', value: 66 });
     flow.emit({ type: 'liked', value: true });
     flow.emit({ type: 'next', title: 'Neon Tide', artist: 'Lumen', image: cover2 });
@@ -308,14 +278,5 @@
       { id: 'mood', title: '새벽 감성', sub: '새벽 감성 플레이리스트', playlistId: 'PLx', art: 'mood-새벽' },
     ] });
     if (qs.get('intro') === '0') flow.emit({ type: 'visible', value: true }); else flow.emit({ type: 'intro' });
-    flow.demoCommand = (type, data) => {
-      if (type === 'search') setTimeout(() => flow.emit({ type: 'results', query: data.q, items: [
-        { title: data.q + ' (Live)', sub: 'Paper Moons', image: cover2, videoId: 'a', kind: '노래', duration: '3:41' },
-        { title: data.q, sub: 'Lumen · Afterglow', image: art, videoId: 'b', kind: '노래', duration: '3:21' },
-        { title: data.q + ' 모음', sub: 'Flow', image: art, playlistId: 'c', kind: '재생목록' }] }), 300);
-      if (type === 'mode') flow.emit({ type: 'modes', mode: data.mode, auto: state.auto });
-      if (type === 'auto') flow.emit({ type: 'modes', mode: state.mode, auto: data.value });
-      if (type === 'soon') flow.emit({ type: 'toast', text: `${data.what}은(는) 다음 업데이트에서 열려요` });
-    };
   }
 })();

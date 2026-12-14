@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>가사 고치기</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .pop {
+    position: absolute; inset: 20px; border-radius: 18px; overflow: hidden;
+    background: rgba(28, 21, 36, .97);
+    box-shadow: 0 18px 44px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.12);
+    display: flex; flex-direction: column; padding: 16px 16px 12px; gap: 12px;
+    opacity: 0;
+  }
+  .pop.ready { opacity: 1; }
+  .pop.showing { animation: popIn .32s var(--spring) both; }
+  .pop.hiding { animation: popOut .16s ease-in both; }
+  @keyframes popIn { from { opacity: 0; transform: translateY(8px) scale(.95); } to { opacity: 1; transform: none; } }
+  @keyframes popOut { to { opacity: 0; transform: translateY(6px) scale(.97); } }
+  .hd { display: flex; align-items: center; gap: 10px; }
+  .hd .ic { width: 30px; height: 30px; border-radius: 9px; background: #E39A1C; color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
+  .hd .tx { flex: 1; min-width: 0; line-height: 1.3; }
+  .hd b { font-size: 15px; display: block; }
+  .hd span { font-size: 11.5px; color: var(--sub); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hd .x { width: 26px; height: 26px; border-radius: 13px; color: var(--sub); }
+  .hd .x:hover { background: rgba(255,255,255,.1); color: #fff; }
+  .sync { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 13px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .sync .lb { flex: 1; line-height: 1.3; }
+  .sync .lb b { font-size: 13px; display: block; }
+  .sync .lb span { font-size: 10.5px; color: var(--dim); }
+  .sync button.st { width: 32px; height: 32px; border-radius: 10px; background: rgba(255,255,255,.1); }
+  .sync button.st:hover { background: rgba(255,255,255,.18); }
+  .sync .val { min-width: 62px; text-align: center; font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; }
+  .sync .val.zero { color: var(--sub); }
+  .sync .reset { font-size: 11px; color: var(--sub); padding: 3px 6px; border-radius: 6px; }
+  .sync .reset:hover { color: #fff; background: rgba(255,255,255,.08); }
+  .sh { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 800; color: var(--sub); }
+  .sh button { font-size: 11px; font-weight: 700; color: var(--sub); gap: 4px; padding: 3px 6px; border-radius: 6px; }
+  .sh button:hover { color: #fff; background: rgba(255,255,255,.08); }
+  .list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 0 -4px; padding: 0 4px; }
+  .list::-webkit-scrollbar { width: 6px; } .list::-webkit-scrollbar-thumb { background: rgba(255,255,255,.18); border-radius: 3px; }
+  .cand { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 9px 11px; border-radius: 12px; background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); text-align: left; }
+  .cand:hover { background: rgba(255,255,255,.1); }
+  .cand.on { background: rgba(255,122,89,.13); box-shadow: inset 0 0 0 1.5px #FF7A59; }
+  .cand .r1 { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+  .cand .src { font-weight: 900; }
+  .tag { padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.1); color: var(--sub); font-weight: 700; font-size: 10px; }
+  .tag.word { background: rgba(64,201,121,.2); color: #94E8B4; }
+  .tag.line { background: rgba(91,123,217,.22); color: #B5C6FF; }
+  .cand .r1 .m { margin-left: auto; color: var(--dim); font-size: 10.5px; }
+  .cand .first { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cand .who { font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { padding: 18px 8px; text-align: center; font-size: 12px; color: var(--sub); line-height: 1.6; }
+  .spin { width: 16px; height: 16px; border-radius: 8px; border: 2px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .8s linear infinite; margin: 0 auto 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .none { padding: 9px; border-radius: 11px; font-size: 12.5px; font-weight: 700; color: var(--sub); background: rgba(255,255,255,.04); justify-content: center; }
+  .none:hover { background: rgba(255,255,255,.09); color: #fff; }
+  .none.on { color: #FFB08F; box-shadow: inset 0 0 0 1.5px #FF7A59; }
+</style>
+</head>
+<body>
+<div class="pop" id="pop">
+  <div class="hd"><span class="ic" id="penIc"></span><div class="tx"><b>가사가 안 맞아요?</b><span id="song">재생 중인 곡 없음</span></div><button class="x" id="x" title="닫기"></button></div>
+  <div class="sync">
+    <div class="lb"><b>싱크 맞추기</b><span>가사가 늦으면 + · 빠르면 −</span></div>
+    <button class="st" id="minus" title="0.1초 늦게"></button>
+    <div class="val zero" id="val">0.0초</div>
+    <button class="st" id="plus" title="0.1초 빠르게"></button>
+  </div>
+  <div class="sh"><span>다른 가사 고르기</span><button id="research" title="저장된 선택을 지우고 다시 찾기"></button></div>
+  <div class="list" id="list"><div class="empty"><div class="spin"></div>가사를 찾는 중이에요…</div></div>
+  <button class="none" id="none">가사 없이 보기</button>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = flow.player;
+  const pop = $('pop');
+  $('penIc').innerHTML = flow.icon('pen', 15, 2.2);
+  $('x').innerHTML = flow.icon('close', 12, 2.4, '닫기');
+  $('minus').innerHTML = flow.icon('minus', 15, 2.6, '빼기');
+  $('plus').innerHTML = flow.icon('plus', 15, 2.6, '더하기');
+  $('research').innerHTML = flow.icon('refresh', 11, 2.4) + '다시 찾기';
+  let current = '', offset = 0, items = [];
+
+  const showOffset = v => {
+    offset = v || 0;
+    const s = (offset / 1000);
+    $('val').textContent = (s > 0 ? '+' : s < 0 ? '−' : '') + Math.abs(s).toFixed(1) + '초';
+    $('val').classList.toggle('zero', offset === 0);
+  };
+  flow.on('offset', m => showOffset(m.value));
+  flow.on('fixState', m => {
+    $('song').textContent = m.title || '재생 중인 곡 없음';
+    current = m.current || '';
+    showOffset(m.offset);
+    $('none').classList.toggle('on', current === 'none');
+    if (m.loading) $('list').innerHTML = '<div class="empty"><div class="spin"></div>가사를 찾는 중이에요…</div>';
+  });
+  flow.on('candidates', m => {
+    items = m.items || [];
+    $('list').innerHTML = items.length ? items.map((c, i) => {
+      const tagClass = c.sync === '글자 싱크' ? 'word' : c.sync === '줄 싱크' ? 'line' : '';
+      return `<button class="cand${current === c.source + '|' + c.id ? ' on' : ''}" data-i="${i}">
+        <span class="r1"><span class="src">${flow.esc(c.sourceName)}</span><span class="tag ${tagClass}">${flow.esc(c.sync)}</span>${c.translation ? '<span class="tag">번역</span>' : ''}<span class="m">${c.match}% 일치</span></span>
+        <span class="first">${flow.esc(c.first || '(첫 줄 없음)')}</span>
+        <span class="who">${flow.esc([c.title, c.artist].filter(Boolean).join(' · '))}</span></button>`;
+    }).join('') : '<div class="empty">고를 수 있는 가사를 찾지 못했어요.<br>설정 → 가사에서 가사 출처를 더 켜 볼 수 있어요.</div>';
+  });
+
+  // −/+ : one step per click; holding repeats.
+  const hold = (btn, delta) => {
+    let t1 = 0, t2 = 0;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); };
+    btn.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      flow.send('offset', { delta });
+      t1 = setTimeout(() => { t2 = setInterval(() => flow.send('offset', { delta }), 90); }, 380);
+    });
+    btn.addEventListener('mouseup', stop);
+    btn.addEventListener('mouseleave', stop);
+  };
+  hold($('minus'), -100);
+  hold($('plus'), 100);
+  $('list').addEventListener('click', e => { const c = e.target.closest('.cand'); if (c) { const it = items[+c.dataset.i]; flow.send('pick', { source: it.source, id: it.id }); } });
+  $('none').addEventListener('click', () => flow.send('none'));
+  $('research').addEventListener('click', () => flow.send('research'));
+  $('x').addEventListener('click', () => flow.send('close'));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') flow.send('close'); });
+
+  const anim = cls => { pop.classList.remove('showing', 'hiding'); void pop.offsetWidth; pop.classList.add('ready', cls); };
+  P.on('visible', m => anim(m.value ? 'showing' : 'hiding'));
+
+  if (flow.demo) {
+    document.body.style.background = '#2d3340';
+    window.__sent = [];
+    flow.demoCommand = (type, d) => { window.__sent.push({ type, ...d }); if (type === 'offset') flow.emit({ type: 'offset', value: offset + d.delta }); };
+    flow.emit({ type: 'fixState', title: '밤양갱 · 비비 (BIBI)', offset: 500, current: 'QQ|123', loading: true });
+    flow.emit({ type: 'visible', value: true });
+    setTimeout(() => flow.emit({ type: 'candidates', items: [
+      { source: 'QQ', sourceName: 'QQ 음악', id: '123', title: '밤양갱', artist: 'BIBI', first: '떠나는 길에 니가 내게 말했지', sync: '글자 싱크', translation: true, match: 96 },
+      { source: 'Netease', sourceName: '넷이즈', id: '9', title: '밤양갱', artist: 'BIBI', first: '아 그러니까 내 말은', sync: '글자 싱크', translation: false, match: 92 },
+      { source: 'LrcLib', sourceName: 'LRCLIB', id: '77', title: 'Bam Yang Gang', artist: 'BIBI', first: '떠나는 길에 니가 내게 말했지', sync: '줄 싱크', translation: false, match: 81 }] }), 400);
+  }
+})();
+</script>
+</body>
+</html>
