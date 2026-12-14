@@ -111,20 +111,35 @@ internal static class FlowModes
             var label = Text(code, 11, 900, on ? activeText : idleText);
             label.HorizontalAlignment = HorizontalAlignment.Center;
             label.VerticalAlignment = VerticalAlignment.Center;
-            var cell = new Border
+            // A real Button: inside a lyrics window's top bar (a drag area) only buttons get clicks.
+            var cell = new Button
             {
                 Width = size,
                 Height = size,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(0),
+                BorderThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(size / 2),
                 Background = B(on ? activeBack : 0x00000000u),
-                Child = label,
+                Content = label,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
             };
+            var hover = B(on ? activeBack : 0x1FFFFFFFu);
+            cell.Resources["ButtonBackgroundPointerOver"] = hover;
+            cell.Resources["ButtonBackgroundPressed"] = hover;
+            cell.Resources["ButtonBorderBrushPointerOver"] = B(0x00000000u);
+            cell.Resources["ButtonBorderBrushPressed"] = B(0x00000000u);
+            ToolTipService.SetToolTip(cell, $"{Label(code)} (Ctrl+Alt+{Array.IndexOf(Codes, code) + 1})");
             var c = code;
-            row.Children.Add(Click(cell, () =>
+            cell.Click += (_, _) =>
             {
                 Apply(c);
                 picked?.Invoke(c);
-            }, Label(code)));
+            };
+            MarkClickable(cell);
+            row.Children.Add(cell);
         }
         return new Border
         {

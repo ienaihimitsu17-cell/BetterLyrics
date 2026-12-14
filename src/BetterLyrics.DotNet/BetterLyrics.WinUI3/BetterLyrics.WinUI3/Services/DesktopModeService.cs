@@ -165,15 +165,26 @@ public class DesktopModeService : IDesktopModeService
         if (wanted.Count > 1 && !AppSettings.GeneralSettings.MultiNowPlayingWindowMode)
             AppSettings.GeneralSettings.MultiNowPlayingWindowMode = true;
 
+        // Windows of other modes are only hidden, not closed: switching back just shows them again,
+        // which is instant (creating a lyrics window takes about a second).
+        var modeWindowIds = AppSettings.DesktopModes.SelectMany(m => m.WindowIds).ToHashSet();
         foreach (var window in OpenWindows().Where(w => !wanted.Contains(w.LyricsWindowStatus)))
         {
             try
             {
-                _windowManagerProvider.CloseWindow(window);
+                if (modeWindowIds.Contains(window.LyricsWindowStatus.Id))
+                {
+                    if (_windowManagerProvider.IsWindowVisible(window))
+                        window.HideFromVisibilityPolicy(LyricsWindowHideReason.UserHidden);
+                }
+                else
+                {
+                    _windowManagerProvider.CloseWindow(window);
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Closing a lyrics window for desktop mode {Code} failed", code);
+                _logger.LogWarning(ex, "Hiding a lyrics window for desktop mode {Code} failed", code);
             }
         }
 
@@ -181,7 +192,9 @@ public class DesktopModeService : IDesktopModeService
         {
             try
             {
-                _windowManagerProvider.OpenOrShowWindow<NowPlayingWindow>(status);
+                var existing = OpenWindows().FirstOrDefault(w => ReferenceEquals(w.LyricsWindowStatus, status));
+                if (existing != null) existing.ShowFromVisibilityPolicy();
+                else _windowManagerProvider.OpenOrShowWindow<NowPlayingWindow>(status);
             }
             catch (Exception ex)
             {
@@ -198,20 +211,19 @@ public class DesktopModeService : IDesktopModeService
         var opened = wanted.Where(open.Contains).Select(w => w.Name).ToList();
         var hidden = openWindows.Where(w => wanted.Contains(w.LyricsWindowStatus) && !_windowManagerProvider.IsWindowVisible(w))
             .Select(w => $"{w.LyricsWindowStatus.Name}({w.LyricsWindowStatus.HideReasons})").ToList();
-        if (hidden.Count > 0) _logger.LogWarning("Desktop mode {Code}: opened but hidden [{Hidden}]", code, string.Join(", ", hidden));
+        // (New windows show themselves once loaded, so "not visible yet" right here is normal.)
+        if (hidden.Count > 0) _logger.LogDebug("Desktop mode {Code}: not visible yet [{Hidden}]", code, string.Join(", ", hidden));
         var skipped = AppSettings.WindowBoundsRecords.Where(r => mode.WindowIds.Contains(r.Id) && !wanted.Contains(r)).Select(r => r.Name).ToList();
         _logger.LogInformation("Desktop mode {Code} applied: opened [{Opened}], skipped (monitor off) [{Skipped}]",
             code, string.Join(", ", opened), string.Join(", ", skipped));
+        // A switch that worked says nothing (the A B C D buttons show the mode); only problems get a toast.
         if (IsHideMode(mode))
-            Toast($"모드 {mode.Code} {mode.Name}: 가사 창을 모두 닫았어요.", MessageSeverity.Informational);
-        else if (opened.Count > 0)
-            Toast($"모드 {mode.Code} {mode.Name}: {string.Join(", ", opened)}"
-                + (skipped.Count > 0 ? $" (꺼진 모니터라 못 연 창: {string.Join(", ", skipped)})" : string.Empty)
-                + (hidden.Count > 0 ? $" · 숨겨진 창: {string.Join(", ", hidden)}" : string.Empty),
-                MessageSeverity.Success);
-        else
+            Toast($"모드 {mode.Code} {mode.Name}: 가사 창을 모두 숨겼어요.", MessageSeverity.Informational);
+        else if (opened.Count == 0)
             Toast($"모드 {mode.Code} {mode.Name}: 열린 창이 없어요." + (skipped.Count > 0 ? $" 모니터가 꺼져 있어요: {string.Join(", ", skipped)}" : " 설정 → 모드에서 '기본 배치로'를 눌러 보세요."),
                 MessageSeverity.Warning);
+        else if (skipped.Count > 0)
+            Toast($"모드 {mode.Code} {mode.Name}: 꺼진 모니터라 못 연 창 — {string.Join(", ", skipped)}", MessageSeverity.Warning);
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 

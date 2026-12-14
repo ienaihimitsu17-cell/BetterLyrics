@@ -429,9 +429,10 @@ public sealed partial class NowPlayingWindow : BaseWindow,
             }
         }
 
-        if (LyricsWindowStatus.UseFlowWidget)
+        if (LyricsWindowStatus.UseFlowWidget && !LyricsWindowStatus.IsPinToTaskbar && !LyricsWindowStatus.IsWallpaper)
         {
             // The widget is always a frameless floating card; when locked only its heart/lock stay clickable.
+            // (Not for taskbar/wallpaper windows: those are embedded in the shell and keep the original handling.)
             _windowManagerProvider.SetIsBorderless(this, true);
             LockToggleButtonContainer.Visibility = Visibility.Collapsed;
             if (LyricsWindowStatus.IsLocked && !LyricsWindowStatus.IsWallpaper && _overlayInputHelper == null) StartOverlayInputHelper();
@@ -585,13 +586,35 @@ public sealed partial class NowPlayingWindow : BaseWindow,
     private Controls.FlowWidget? _flowWidget;
     private readonly IDesktopModeService _desktopModes = Ioc.Default.GetRequiredService<IDesktopModeService>();
 
+    private void ModeSegmentHost_SizeChanged(object sender, SizeChangedEventArgs e) => OnTitleBarAreaChanged();
+
     private void DesktopModes_StateChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(RefreshModeSegment);
+
+    /// <summary>Keeps the A B C D buttons clickable inside the top bar's drag area.</summary>
+    private void MarkModeSegmentPassthrough(double scale)
+    {
+        try
+        {
+            if (ModeSegmentHost.ActualWidth <= 0 || ModeSegmentHost.XamlRoot == null) return;
+            var p = ModeSegmentHost.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var rect = new RectInt32((int)(p.X * scale), (int)(p.Y * scale),
+                (int)Math.Ceiling(ModeSegmentHost.ActualWidth * scale), (int)Math.Ceiling(ModeSegmentHost.ActualHeight * scale));
+            Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+                .SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, [rect]);
+        }
+        catch (Exception)
+        {
+            // Window closing: nothing to mark.
+        }
+    }
 
     /// <summary>The A B C D buttons in the top bar; the current mode is the white one.</summary>
     private void RefreshModeSegment()
     {
         ModeSegmentHost.Children.Clear();
         ModeSegmentHost.Children.Add(Controls.Flow.FlowModes.Segment(24));
+        ModeSegmentHost.SizeChanged -= ModeSegmentHost_SizeChanged;
+        ModeSegmentHost.SizeChanged += ModeSegmentHost_SizeChanged;
     }
 
     private void LyricsWindowStatus_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -631,14 +654,15 @@ public sealed partial class NowPlayingWindow : BaseWindow,
         NowPlayingPage.Visibility = use ? Visibility.Collapsed : Visibility.Visible;
         TopCommandGrid.Visibility = use ? Visibility.Collapsed : Visibility.Visible;
         LockToggleButtonContainer.Visibility = use ? Visibility.Collapsed : Visibility.Visible;
-        if (AppWindow?.Presenter is OverlappedPresenter presenter)
+        var floating = use && !LyricsWindowStatus.IsPinToTaskbar && !LyricsWindowStatus.IsWallpaper;
+        if (!LyricsWindowStatus.IsPinToTaskbar && !LyricsWindowStatus.IsWallpaper && AppWindow?.Presenter is OverlappedPresenter presenter)
         {
             presenter.IsMaximizable = !use;
             presenter.IsResizable = !use;
         }
         OnTitleBarAreaChanged();
         if (RootGrid.IsLoaded) OnIsLockedChanged();
-        else if (use) _windowManagerProvider.SetIsBorderless(this, true);
+        else if (floating) _windowManagerProvider.SetIsBorderless(this, true);
     }
 
     public void SetTitleBarArea(TitleBarArea titleBarArea)
@@ -669,6 +693,7 @@ public sealed partial class NowPlayingWindow : BaseWindow,
                         (int)(TopCommandGrid.ActualHeight * scale)
                     )
                 ]);
+                MarkModeSegmentPassthrough(scale);
                 break;
 
             case TitleBarArea.Whole:
