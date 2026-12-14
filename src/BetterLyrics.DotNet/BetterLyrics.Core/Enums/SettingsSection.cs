@@ -8,5 +8,6 @@ public enum SettingsSection
     PlaybackLib,
     Plugins,
     About,
-    DesktopModes
+    DesktopModes,
+    Display
 }

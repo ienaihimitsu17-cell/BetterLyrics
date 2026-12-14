@@ -92,6 +92,10 @@ public partial class LyricsWindowStatus : ObservableObject, ICloneable
     [ObservableProperty]
     public partial bool IsAlwaysOnTop { get; set; } = false;
 
+    /// <summary>Show the mockup player widget (styles 1/2/3/5, sizes large/normal/one line) instead of the lyrics page.</summary>
+    [ObservableProperty]
+    public partial bool UseFlowWidget { get; set; } = false;
+
     [ObservableProperty]
     public partial bool IsAlwaysOnTopPolling { get; set; } = false;
 
@@ -467,6 +471,7 @@ public partial class LyricsWindowStatus : ObservableObject, ICloneable
             MonitorEdid = MonitorEdid,
             IsWorkArea = IsWorkArea,
             IsAlwaysOnTop = IsAlwaysOnTop,
+            UseFlowWidget = UseFlowWidget,
             IsAlwaysOnTopPolling = IsAlwaysOnTopPolling,
             IsShownInSwitchers = IsShownInSwitchers,
             IsWallpaper = IsWallpaper,

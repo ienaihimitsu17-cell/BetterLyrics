@@ -69,6 +69,22 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty]
     public partial bool AutoLaunchPear { get; set; } = true;
 
+    /// <summary>Widget / menu style of the approved mockups: 5 album background (default), 1 glass, 2 album colour, 3 minimal.</summary>
+    [ObservableProperty]
+    public partial int FlowStyle { get; set; } = 5;
+
+    /// <summary>Background blur of the album-art style, 0–100 (mockup default 60%).</summary>
+    [ObservableProperty]
+    public partial int FlowBlurPercent { get; set; } = 60;
+
+    /// <summary>Widget transparency, 0–100 (mockup default 15%).</summary>
+    [ObservableProperty]
+    public partial int FlowTransparencyPercent { get; set; } = 15;
+
+    /// <summary>Corner radius of widgets and menus in DIPs (mockup default 26).</summary>
+    [ObservableProperty]
+    public partial int FlowCornerRadius { get; set; } = 26;
+
     /// <summary>Recent searches of the music panel, newest first.</summary>
     [ObservableProperty]
     public partial List<string> MusicRecentSearches { get; set; } = [];

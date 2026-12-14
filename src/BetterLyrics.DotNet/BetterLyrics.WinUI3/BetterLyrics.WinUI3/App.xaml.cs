@@ -258,6 +258,7 @@ public partial class App : Application
 
         // 启动全局快捷键服务
         _ = Ioc.Default.GetRequiredService<IGlobalShortcutService>();
+        RegisterModeShortcuts();
 
         // 初始化 Wallpaper Engine 联动所需的配置读取
         await Ioc.Default.GetRequiredService<IWallpaperEngineService>().InitializeAsync();
@@ -266,6 +267,18 @@ public partial class App : Application
             "Application services initialized. Media folders: {FolderCount}; plugins: {PluginCount}.",
             settingsService.AppSettings.LocalMediaFolders.Count,
             settingsService.AppSettings.PluginsInfo.Count);
+    }
+
+    /// <summary>Ctrl+Alt+1~4 = modes A~D (mockup 상세 5). Ctrl+Alt+H keeps working as before.</summary>
+    private static void RegisterModeShortcuts()
+    {
+        var provider = Ioc.Default.GetRequiredService<IGlobalShortcutProvider>();
+        var codes = new[] { "A", "B", "C", "D" };
+        for (var i = 0; i < codes.Length; i++)
+        {
+            var code = codes[i];
+            provider.UpdateHotKey(900 + i, ["Ctrl", "Alt", $"Number{i + 1}"], () => Controls.Flow.FlowModes.Apply(code));
+        }
     }
 
     private static void EnsureLyricsSearchProvidersInfo()

@@ -18,6 +18,9 @@
 
         <local:NowPlayingPage x:Name="NowPlayingPage" />
 
+        <!--  Mockup player widget (shown instead of the lyrics page when the window uses it)  -->
+        <Grid x:Name="FlowWidgetHost" Visibility="Collapsed" />
+
         <!--  Top command  -->
         <Grid
             x:Name="TopCommandGrid"
@@ -96,6 +99,7 @@
 
                     <Button
                         x:Name="DesktopModeButton"
+                        Visibility="Collapsed"
                         Click="DesktopModeButton_Click"
                         Style="{ThemeResource TitleBarButtonStyle}">
                         <FontIcon
@@ -106,6 +110,15 @@
                             <ToolTip Content="모드" />
                         </ToolTipService.ToolTip>
                     </Button>
+
+                    <!--  A B C D: one click switches the mode (mockup 상세 5)  -->
+                    <Border
+                        Width="1"
+                        Height="18"
+                        Margin="6,0,4,0"
+                        VerticalAlignment="Center"
+                        Background="#2EFFFFFF" />
+                    <Grid x:Name="ModeSegmentHost" VerticalAlignment="Center" />
 
                 </StackPanel>
             </Grid>

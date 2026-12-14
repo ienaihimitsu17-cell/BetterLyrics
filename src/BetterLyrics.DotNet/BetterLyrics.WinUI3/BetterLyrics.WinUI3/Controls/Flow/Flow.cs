@@ -138,6 +138,14 @@ internal static class Flow
         return new Viewbox { Width = size, Height = size, Stretch = Stretch.Uniform, Child = canvas, VerticalAlignment = VerticalAlignment.Center };
     }
 
+    /// <summary>A filled icon (e.g. the liked heart).</summary>
+    public static FrameworkElement IconFilled(string name, uint color, double size, double stroke = 2)
+    {
+        var icon = (Viewbox)Icon(name, color, size, stroke);
+        foreach (var child in ((Canvas)icon.Child).Children) ((Path)child).Fill = B(color);
+        return icon;
+    }
+
     // ---- Gradients ----------------------------------------------------------------------------
     /// <summary>CSS linear-gradient(angle, stops) for a box of the given size.</summary>
     public static LinearGradientBrush Linear(double angleDeg, double width, double height, params (uint Color, double At)[] stops)
@@ -301,6 +309,9 @@ internal static class Flow
     private static readonly ConditionalWeakTable<UIElement, object> Clickables = new();
 
     public static bool IsClickable(UIElement element) => Clickables.TryGetValue(element, out _);
+
+    /// <summary>Marks an element that handles its own taps (seek bars, sliders) so drags never start on it.</summary>
+    public static void MarkClickable(UIElement element) => Clickables.AddOrUpdate(element, true);
 
     /// <summary>True when the element (or one of its parents up to <paramref name="stop"/>) is a button.</summary>
     public static bool IsInsideClickable(DependencyObject? element, DependencyObject stop)

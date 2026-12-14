@@ -75,6 +75,12 @@ public partial class SettingsPageViewModel : ObservableRecipient, ISingletonView
         });
         NavItems.Add(new SettingsNavMenuItem
         {
+            Label = "화면",
+            Glyph = "\uE790",
+            Section = SettingsSection.Display
+        });
+        NavItems.Add(new SettingsNavMenuItem
+        {
             Label = _localizationService.GetLocalizedString("SettingsPageLyricsWindowMgr"),
             Glyph = "\uE61F",
             Section = SettingsSection.LyricsWindowMgr
@@ -169,6 +175,7 @@ public partial class SettingsPageViewModel : ObservableRecipient, ISingletonView
     private string GetLocalizedSectionName(SettingsSection section)
     {
         if (section == SettingsSection.DesktopModes) return "모드";
+        if (section == SettingsSection.Display) return "화면";
         string sectionUid = section switch
         {
             SettingsSection.App => "SettingsPageApp",

@@ -118,6 +118,9 @@
                     <controls:Case Value="{x:Bind enums:SettingsSection.DesktopModes}">
                         <uc:DesktopModesSettingsControl />
                     </controls:Case>
+                    <controls:Case Value="{x:Bind enums:SettingsSection.Display}">
+                        <uc:DisplaySettingsControl />
+                    </controls:Case>
                     <controls:Case Value="{x:Bind enums:SettingsSection.About}">
                         <uc:AboutControl />
                     </controls:Case>

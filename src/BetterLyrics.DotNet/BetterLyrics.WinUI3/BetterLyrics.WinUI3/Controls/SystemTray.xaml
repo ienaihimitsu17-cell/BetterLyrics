@@ -19,7 +19,7 @@
         DoubleClickCommand="{x:Bind ViewModel.TrayIconDoubleClickedCommand}"
         IconSource="{x:Bind ViewModel.TrayIconPath, Mode=OneWay, Converter={StaticResource PathToImageConverter}}"
         Loaded="TrayIcon_Loaded"
-        MenuActivation="LeftOrRightClick"
+        MenuActivation="RightClick"
         MiddleClickCommand="{x:Bind ViewModel.TrayIconMiddleClickedCommand}"
         ToolTipText="{x:Bind constants:App.AppName}">
         <tb:TaskbarIcon.ContextFlyout>

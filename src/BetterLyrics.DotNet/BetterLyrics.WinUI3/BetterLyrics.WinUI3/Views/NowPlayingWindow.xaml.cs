@@ -99,6 +99,10 @@ public sealed partial class NowPlayingWindow : BaseWindow,
 
         AppWindow.Closing += AppWindow_Closing;
         HookMusicSearchShortcut();
+        LyricsWindowStatus.PropertyChanged += LyricsWindowStatus_PropertyChanged;
+        ApplyFlowWidget();
+        _desktopModes.StateChanged += DesktopModes_StateChanged;
+        RefreshModeSegment();
 
         RequestUpdateAlbumArtThemeColors();
 
@@ -424,6 +428,14 @@ public sealed partial class NowPlayingWindow : BaseWindow,
                 _taskbarHook = null;
             }
         }
+
+        if (LyricsWindowStatus.UseFlowWidget)
+        {
+            // The widget is always a frameless floating card; when locked only its heart/lock stay clickable.
+            _windowManagerProvider.SetIsBorderless(this, true);
+            LockToggleButtonContainer.Visibility = Visibility.Collapsed;
+            if (LyricsWindowStatus.IsLocked && !LyricsWindowStatus.IsWallpaper && _overlayInputHelper == null) StartOverlayInputHelper();
+        }
     }
 
     private void PinToTaskbar()
@@ -568,9 +580,64 @@ public sealed partial class NowPlayingWindow : BaseWindow,
 
     // ====
 
+    // ---- Mockup player widget ------------------------------------------------------------------
+
+    private Controls.FlowWidget? _flowWidget;
+    private readonly IDesktopModeService _desktopModes = Ioc.Default.GetRequiredService<IDesktopModeService>();
+
+    private void DesktopModes_StateChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(RefreshModeSegment);
+
+    /// <summary>The A B C D buttons in the top bar; the current mode is the white one.</summary>
+    private void RefreshModeSegment()
+    {
+        ModeSegmentHost.Children.Clear();
+        ModeSegmentHost.Children.Add(Controls.Flow.FlowModes.Segment(24));
+    }
+
+    private void LyricsWindowStatus_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LyricsWindowStatus.UseFlowWidget)) DispatcherQueue.TryEnqueue(ApplyFlowWidget);
+    }
+
+    /// <summary>Shows the player widget instead of the lyrics page (or back), per <see cref="LyricsWindowStatus.UseFlowWidget"/>.</summary>
+    private void ApplyFlowWidget()
+    {
+        var use = LyricsWindowStatus.UseFlowWidget;
+        if (use && _flowWidget == null)
+        {
+            _flowWidget = new Controls.FlowWidget(this, LyricsWindowStatus);
+            FlowWidgetHost.Children.Add(_flowWidget);
+        }
+        else if (!use && _flowWidget != null)
+        {
+            FlowWidgetHost.Children.Remove(_flowWidget);
+            _flowWidget = null;
+        }
+
+        FlowWidgetHost.Visibility = use ? Visibility.Visible : Visibility.Collapsed;
+        NowPlayingPage.Visibility = use ? Visibility.Collapsed : Visibility.Visible;
+        TopCommandGrid.Visibility = use ? Visibility.Collapsed : Visibility.Visible;
+        LockToggleButtonContainer.Visibility = use ? Visibility.Collapsed : Visibility.Visible;
+        if (AppWindow?.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.IsMaximizable = !use;
+            presenter.IsResizable = !use;
+        }
+        OnTitleBarAreaChanged();
+        if (RootGrid.IsLoaded) OnIsLockedChanged();
+        else if (use) _windowManagerProvider.SetIsBorderless(this, true);
+    }
+
     public void SetTitleBarArea(TitleBarArea titleBarArea)
     {
         if (AppWindow == null) return;
+
+        if (LyricsWindowStatus.UseFlowWidget)
+        {
+            // The widget moves the window itself (native move loop), so no drag strips that would eat clicks.
+            AppWindow.TitleBar.SetDragRectangles([new RectInt32(0, 0, 0, 0)]);
+            return;
+        }
 
         var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
 
@@ -656,6 +723,8 @@ public sealed partial class NowPlayingWindow : BaseWindow,
         SettingsWindowButton.Click -= SettingsWindowButton_Click;
         LyricsWindowSwitchButton.Click -= LyricsWindowSwitchButton_Click;
         DesktopModeButton.Click -= DesktopModeButton_Click;
+        _desktopModes.StateChanged -= DesktopModes_StateChanged;
+        LyricsWindowStatus.PropertyChanged -= LyricsWindowStatus_PropertyChanged;
         MusicPanelButton.Click -= MusicPanelButton_Click;
 
         LockButton.Click -= LockButton_Click;
@@ -936,16 +1005,19 @@ public sealed partial class NowPlayingWindow : BaseWindow,
         _overlayInputHelper.Register(LockToggleButtonContainer);
         var bar = NowPlayingPage.PlaybackControlBar;
         if (LyricsWindowStatus.KeepNowPlayingBarInteractiveWhenLocked && bar != null) _overlayInputHelper.Register(bar);
+        var widgetButtons = _flowWidget?.HeaderRight;
+        if (widgetButtons != null) _overlayInputHelper.Register(widgetButtons);
 
         _overlayInputHelper.OnInteractiveAreaMoved = args =>
         {
-            if (args.Elements.Contains(LockToggleButtonContainer) || (bar != null && args.Elements.Contains(bar)))
+            if (args.Elements.Contains(LockToggleButtonContainer) || (bar != null && args.Elements.Contains(bar))
+                || (widgetButtons != null && args.Elements.Contains(widgetButtons)))
             {
                 _windowManagerProvider.SetIsClickThrough(this, false);
             }
             else
             {
-                UnlockButton.Opacity = 1;
+                if (_flowWidget == null) UnlockButton.Opacity = 1;
                 _windowManagerProvider.SetIsClickThrough(this, true);
             }
         };

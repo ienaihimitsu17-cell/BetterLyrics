@@ -6,6 +6,8 @@ using BetterLyrics.Core.Models.Domain;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using BetterLyrics.Core.Interfaces.Services;
 using BetterLyrics.Core.Models.Settings;
+using BetterLyrics.WinUI3.Controls;
+using BetterLyrics.WinUI3.Helpers;
 using BetterLyrics.WinUI3.Views;
 using Microsoft.Extensions.Logging;
 using System;
@@ -144,6 +146,8 @@ public class DesktopModeService : IDesktopModeService
                 return;
             }
         }
+
+        UpgradeDefaultWindows(mode);
 
         var wanted = AppSettings.WindowBoundsRecords
             .Where(r => mode.WindowIds.Contains(r.Id))
@@ -296,13 +300,8 @@ public class DesktopModeService : IDesktopModeService
             }
             case "B":
             {
-                var widget = New(LyricsWindowMode.Narrow, "B · 작은 위젯", left.Info, left.Bounds);
-                var w = Math.Round(left.Bounds.Width / 4);
-                var h = Math.Round(left.Bounds.Height / 4);
-                widget.WindowBounds = new AppRect(left.Bounds.Right - w - 24, left.Bounds.Bottom - h - 72, w, h);
-                widget.IsLocked = true;
-                widget.IsAlwaysOnTop = true;
-                widget.IsShownInSwitchers = false;
+                var widget = New(LyricsWindowMode.Narrow, WidgetName, left.Info, left.Bounds);
+                UseWidget(widget, FlowWidget.NormalSize, left.Bounds);
                 created.Add(widget);
 
                 var taskbar = New(LyricsWindowMode.Taskbar, "B · 작업표시줄 가사", right.Info, right.Bounds);
@@ -312,11 +311,8 @@ public class DesktopModeService : IDesktopModeService
             }
             case "C":
             {
-                var player = New(LyricsWindowMode.Standard, "C · 플레이어", right.Info, right.Bounds);
-                var w = Math.Round(right.Bounds.Width / 4);
-                var h = Math.Round(right.Bounds.Height / 2.6);
-                player.WindowBounds = new AppRect(right.Bounds.Right - w - 32, right.Bounds.Y + (right.Bounds.Height - h) / 2, w, h);
-                player.IsNowPlayingBarResident = true;
+                var player = New(LyricsWindowMode.Standard, PlayerName, right.Info, right.Bounds);
+                UseWidget(player, FlowWidget.LargeSize, right.Bounds);
                 created.Add(player);
                 break;
             }
@@ -325,6 +321,38 @@ public class DesktopModeService : IDesktopModeService
         foreach (var status in created) AppSettings.WindowBoundsRecords.Add(status);
         _logger.LogInformation("Desktop mode {Code}: created {Count} default window(s)", code, created.Count);
         return created.Select(c => c.Id).ToList();
+    }
+
+    private const string WidgetName = "B · 작은 위젯", PlayerName = "C · 플레이어";
+
+    /// <summary>
+    /// Turns a window into the mockup player widget: B = 보통 in the bottom-right corner, C = 크게 at the
+    /// right edge, vertically centred. Sized in physical pixels for that monitor's scale.
+    /// </summary>
+    private static void UseWidget(LyricsWindowStatus status, Windows.Foundation.Size card, AppRect monitor)
+    {
+        var scale = MonitorDpi.ScaleAt(monitor.X + monitor.Width / 2, monitor.Y + monitor.Height / 2);
+        var size = FlowWidget.WindowSizeFor(card, scale);
+        var large = card.Height >= 400;
+        var x = monitor.Right - size.Width - Math.Round(16 * scale);
+        var y = large
+            ? monitor.Y + (monitor.Height - size.Height) / 2
+            : monitor.Bottom - size.Height - Math.Round(56 * scale);
+        status.WindowBounds = new AppRect(x, y, size.Width, size.Height);
+        status.UseFlowWidget = true;
+        status.IsLocked = false;
+        status.IsAlwaysOnTop = !large;
+        status.IsShownInSwitchers = false;
+    }
+
+    /// <summary>Windows made by an older default layout become the new widget the first time their mode is used.</summary>
+    private void UpgradeDefaultWindows(DesktopMode mode)
+    {
+        foreach (var record in AppSettings.WindowBoundsRecords.Where(r => mode.WindowIds.Contains(r.Id) && !r.UseFlowWidget))
+        {
+            if (record.Name == WidgetName) UseWidget(record, FlowWidget.NormalSize, record.MonitorBounds);
+            else if (record.Name == PlayerName) UseWidget(record, FlowWidget.LargeSize, record.MonitorBounds);
+        }
     }
 
     private LyricsWindowStatus New(LyricsWindowMode kind, string name, MonitorInfo monitor, AppRect bounds)
