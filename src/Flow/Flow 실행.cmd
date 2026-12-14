@@ -3,11 +3,12 @@ chcp 65001 >nul
 title Flow
 cd /d "%~dp0"
 
+rem 남아 있는 Flow(이전 버전 포함)를 먼저 끕니다. 켜진 채로는 새로 빌드할 수 없어요.
 tasklist /fi "imagename eq Flow.exe" | find /i "Flow.exe" >nul
 if not errorlevel 1 (
-  echo Flow가 이미 켜져 있어요. 작업표시줄 오른쪽 트레이의 해 모양 아이콘을 확인하세요.
-  timeout /t 4 >nul
-  exit /b
+  echo 이전에 켜 둔 Flow를 끄는 중이에요...
+  taskkill /im Flow.exe /f >nul 2>&1
+  timeout /t 1 >nul
 )
 
 tasklist /fi "imagename eq BetterLyrics.WinUI3.exe" | find /i "BetterLyrics" >nul
