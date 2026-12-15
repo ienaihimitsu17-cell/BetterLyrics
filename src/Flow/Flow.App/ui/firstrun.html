@@ -31,7 +31,8 @@
   .chk .tx { flex: 1; line-height: 1.35; }
   .chk b { font-size: 13.5px; display: block; }
   .chk span { font-size: 11.5px; color: rgba(255,255,255,.62); }
-  .spin { width: 14px; height: 14px; border-radius: 7px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
+  .spin { width: 14px; height: 14px; border-radius: 7px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; }
+  .flow-visible .step.on .spin { animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .help { font-size: 12px; color: #FFD0BF; line-height: 1.5; padding: 0 4px; min-height: 18px; }
   .help button { color: #fff; text-decoration: underline; font-weight: 700; }

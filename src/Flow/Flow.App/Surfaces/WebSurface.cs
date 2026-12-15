@@ -162,7 +162,10 @@ internal abstract partial class WebSurface
                 var type = root.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
                 switch (type)
                 {
-                    case "ready": _pageReady.TrySetResult(); break;
+                    case "ready":
+                        // A reloaded page starts hidden and the existing window won't get another Show.
+                        if (!_pageReady.TrySetResult() && IsShown) Post(new { type = "visible", value = true });
+                        break;
                     case "regions": ReadRegions(root); break;
                     case "openUrl": if (root.TryGetProperty("url", out var u) && u.GetString() is { } url && url.StartsWith("https://")) Shell.Open(url); break;
                     default: OnMessage(type, root); break;
@@ -252,6 +255,9 @@ internal abstract partial class WebSurface
         if (!_shownOnce)
         {
             _shownOnce = true;
+            // Pages start "not visible" (their timers and animations wait), so the message must not be posted
+            // before the page can hear it.
+            if (!IsReady) { try { await Ready; } catch (Exception) { return; } }
             // Give the compositor a few frames to put the window on screen before any intro starts,
             // otherwise it would play while nothing is visible yet.
             await Task.Delay(140);

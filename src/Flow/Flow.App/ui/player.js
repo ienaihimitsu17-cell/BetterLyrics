@@ -1,8 +1,8 @@
 // Shared by every Flow screen: song state, the clock, progress bars, lyrics timing, and the controls
 // (play, prev/next, like, seek bar, volume bar, mouse wheel). Screens only decide how things look.
 //
-// Nothing runs every frame: progress bars and lyrics are compositor animations; script wakes up when Flow sends
-// an update, at each new lyric line, and four times a second for the clock text.
+// The lyric timer follows line boundaries. The clock and progress bars share a slower tick so a song
+// does not keep the compositor busy for a fraction of a pixel per frame.
 (() => {
   const P = {
     song: null,         // {title, artist, album, art, duration, position, at, playing, isPear, palette}
@@ -11,14 +11,22 @@
     modes: {},          // last 'modes' message
     volume: null,
     liked: false,
-    visible: true,
+    visible: flow.demo, // native screens can be prewarmed long before their first show
     engines: [],
     hooks: { song: [], lyrics: [], theme: [], modes: [], volume: [], liked: [], visible: [], next: [] },
   };
   flow.player = P;
+  document.body.classList.toggle('flow-visible', P.visible);
 
   P.on = (what, fn) => P.hooks[what].push(fn);
   const fire = (what, ...a) => P.hooks[what].forEach(fn => { try { fn(...a); } catch (e) { console.error(e); } });
+
+  // A visible window can still have animated controls scrolled out of view.
+  P.watchInView = el => {
+    const observer = new IntersectionObserver(([entry]) => el.classList.toggle('in-view', entry.isIntersecting));
+    observer.observe(el);
+    return observer;
+  };
 
   P.position = () => {
     const s = P.song;
@@ -36,52 +44,64 @@
   };
 
   // ---- progress bars (.pfill inside a bar) ----
-  let progAnims = [], progDuration = -1;
-  const ensureProgress = () => {
-    const d = P.song?.duration || 0;
-    const fills = [...document.querySelectorAll('.pfill')];
-    if (d === progDuration && progAnims.length === fills.length) return;
-    progAnims.forEach(a => a.cancel());
-    progDuration = d;
-    progAnims = d > 0 ? fills.map(f => f.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: d, fill: 'both', easing: 'linear' })) : [];
-    if (!(d > 0)) fills.forEach(f => f.style.transform = 'scaleX(0)');
-  };
-  const drive = (a, t, playing) => {
-    const end = a.effect.getComputedTiming().endTime;
-    if (Math.abs((a.currentTime ?? -1e9) - t) > 60) a.currentTime = Math.max(0, Math.min(t, end));
-    if (playing && t < end) { if (a.playState !== 'running') a.play(); }
-    else if (a.playState === 'running') a.pause();
-  };
-  P.refreshBars = () => { progDuration = -1; sync(); };
+  const bars = [...document.querySelectorAll('.pfill')].map(fill => ({ fill, width: 0, scale: -1 }));
+  const clocks = document.querySelectorAll('.pcur');
+  let preview = null;
+  function updateClock(pos, exact = false) {
+    const duration = P.song?.duration || 0;
+    const fraction = preview ?? (duration > 0 ? pos / duration : 0);
+    for (const bar of bars) {
+      if (bar.scale === fraction) continue;
+      if (!exact && Math.round(fraction * bar.width) === Math.round(bar.scale * bar.width)) continue;
+      bar.scale = fraction;
+      bar.fill.style.transform = `scaleX(${fraction})`;
+    }
+    const t = flow.time(preview == null ? pos : preview * duration);
+    clocks.forEach(e => { if (e.textContent !== t) e.textContent = t; });
+  }
 
-  // ---- the one timer: wakes at the next lyric line ----
+  // Observe the unscaled box. This also catches layout changes inside a fixed-size window and DPI changes.
+  const barSizes = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const bar = bars.find(b => b.fill === entry.target);
+      bar.width = entry.devicePixelContentBoxSize?.[0]?.inlineSize ?? Math.round(entry.contentRect.width * devicePixelRatio);
+    }
+    updateClock(P.position());
+  });
+  function watchBars() {
+    barSizes.disconnect();
+    if (P.visible) for (const { fill } of bars) barSizes.observe(fill, { box: 'device-pixel-content-box' });
+  }
+  watchBars();
+
+  // ---- wake at the next lyric line, but never beyond the clamped playback position ----
   let lineTimer = 0, clockTimer = 0;
+  const atEnd = pos => P.song?.duration > 0 && pos >= P.song.duration;
   function sync() {
     clearTimeout(lineTimer);
     const pos = P.position();
-    const playing = !!P.song?.playing && P.visible;
-    ensureProgress();
-    progAnims.forEach(a => drive(a, pos, playing));
+    const playing = !!P.song?.playing && P.visible && !atEnd(pos);
     let wait = null;
     for (const e of P.engines) { const w = e.sync(pos, playing); if (w != null) wait = wait == null ? w : Math.min(wait, w); }
-    if (wait != null && playing) lineTimer = setTimeout(sync, Math.max(10, wait));
-    updateClock();
+    if (wait != null && playing) {
+      const delay = Math.max(10, wait);
+      if (!(P.song.duration > 0) || pos + delay <= P.song.duration) lineTimer = setTimeout(sync, delay);
+    }
   }
   P.sync = sync;
-  const updateClock = () => {
-    const t = flow.time(P.position());
-    document.querySelectorAll('.pcur').forEach(e => { if (e.textContent !== t) e.textContent = t; });
-  };
-  P.kick = () => {
+  P.kick = (exact = false) => {
     sync();
     clearInterval(clockTimer);
-    if (P.song?.playing && P.visible) clockTimer = setInterval(tick, 250);
-  };
-  // 4 times a second: the clock, and a safety net — if the line timer was held back (a busy or covered
-  // window), the lines catch up at once instead of lagging behind the song.
-  function tick() {
-    updateClock();
     const pos = P.position();
+    const running = P.song?.playing && P.visible && !atEnd(pos);
+    updateClock(pos, exact || !running);
+    if (running && (bars.length || clocks.length || P.engines.length)) clockTimer = setInterval(tick, 250);
+  };
+  // If the line timer was held back (a busy or covered window), catch up on the next clock tick.
+  function tick() {
+    const pos = P.position();
+    if (atEnd(pos)) { P.kick(); return; }
+    updateClock(pos);
     for (const e of P.engines) {
       if (e.plain || !e.lines?.length) continue;
       if (e.find(pos + (e.offset || 0)) !== e.index) { sync(); break; }
@@ -92,6 +112,7 @@
   flow.on('song', m => {
     const prev = P.song;
     const changed = !prev || prev.title !== m.title || prev.artist !== m.artist;
+    if (changed || !m.duration) preview = null;
     P.song = m;
     if (prev?.isPear !== m.isPear) {
       document.body.classList.toggle('system-volume', m.isPear === false);
@@ -105,7 +126,7 @@
     document.querySelectorAll('[data-like]').forEach(b => b.classList.toggle('off', !m.isPear));
     if (changed) { P.liked = false; document.querySelectorAll('[data-like]').forEach(b => b.classList.remove('liked')); }
     fire('song', m, changed, prev);
-    P.kick();
+    P.kick(changed || prev?.playing !== m.playing || prev?.duration !== m.duration);
   });
   flow.on('lyrics', m => {
     P.lyrics = m;
@@ -153,7 +174,14 @@
   });
   flow.on('liked', m => { P.liked = !!m.value; document.querySelectorAll('[data-like]').forEach(b => b.classList.toggle('liked', P.liked)); fire('liked', m); });
   flow.on('next', m => fire('next', m));
-  flow.on('visible', m => { P.visible = m.value; fire('visible', m); P.kick(); });
+  flow.on('visible', m => {
+    P.visible = m.value;
+    document.body.classList.toggle('flow-visible', P.visible);
+    if (!P.visible) preview = null;
+    watchBars();
+    fire('visible', m);
+    P.kick(true);
+  });
 
   // Real refresh rate (tray → 사용량).
   flow.on('measure', () => {
@@ -176,7 +204,7 @@
     ms = Math.max(0, ms);
     s.position = ms; s.at = Date.now();
     flow.send('seek', { ms });
-    P.kick();
+    P.kick(true);
   };
 
   // ---- controls ----
@@ -210,7 +238,7 @@
       const r = bar.getBoundingClientRect();
       const frac = x => Math.max(0, Math.min(1, (x - r.left) / r.width));
       bar.classList.add('dragging');
-      move(frac(e.clientX));
+      move(frac(e.clientX), true);
       const mm = ev => move(frac(ev.clientX));
       const mu = ev => {
         window.removeEventListener('mousemove', mm, true);
@@ -224,19 +252,19 @@
   };
 
   function bindSeek(bar) {
-    dragBar(bar, f => {
-      const s = P.song;
-      if (!s?.duration) return;
-      progAnims.forEach(a => { a.pause(); a.currentTime = f * s.duration; });
-      document.querySelectorAll('.pcur').forEach(e => e.textContent = flow.time(f * s.duration));
+    dragBar(bar, (f, start) => {
+      if (!P.song?.duration || (!start && preview == null)) return;
+      preview = f;
+      updateClock(P.position(), true);
     }, f => {
+      if (preview == null) return;
+      preview = null;
       const s = P.song;
-      if (!s?.duration) return;
       const ms = f * s.duration;
       s.position = ms; s.at = Date.now();
       flow.send('seek', { ms });
       P.engines.forEach(e => { e.index = -2; });
-      P.kick();
+      P.kick(true);
     });
   }
 

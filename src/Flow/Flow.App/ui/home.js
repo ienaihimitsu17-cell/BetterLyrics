@@ -19,6 +19,7 @@
   };
   greet();
   flow.mood($('#hbg'));
+  P.watchInView($('#hero'));
 
   const MODES = [
     ['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'],
@@ -197,13 +198,14 @@
   });
 
   // ---- YouTube Music rows (빠른 선곡, 다시 듣기 …) ----
-  let shelfItems = [];
+  let shelfItems = [], refreshWatch;
   const big = url => url ? url.replace(/=w\d+-h\d+/, '=w320-h320').replace(/=s\d+/, '=s320') : '';
   const renderShelvesLoading = () => {
     $('#shelves').innerHTML = `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:#5EC8FF"></i>YouTube Music</h2></div><div class="row">${'<div class="skel"></div>'.repeat(5)}</div></div>`;
   };
   renderShelvesLoading();
   flow.on('shelves', m => {
+    refreshWatch?.disconnect();
     shelfItems = [];
     const colors = ['#5EC8FF', '#FFB36B', '#7EE0A1', '#FF8DC7', '#B48CFF', '#FFD27A'];
     const html = (m.shelves || []).map((sh, k) => `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:${colors[k % colors.length]}"></i>${flow.esc(sh.title)}</h2></div><div class="row">${
@@ -214,6 +216,7 @@
       }).join('')}</div></div>`).join('');
     const head = `<div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span><button class="link refresh" id="refreshFeed" title="YouTube Music 추천을 새로 받기">${flow.icon('refresh', 12, 2.4)} 새로고침</button></div>`;
     $('#shelves').innerHTML = html ? head + html : head + `<div class="shelf"><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
+    refreshWatch = P.watchInView($('#refreshFeed'));
   });
   document.addEventListener('click', e => {
     const r = e.target.closest('#refreshFeed');

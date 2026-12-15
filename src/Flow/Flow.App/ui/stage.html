@@ -38,7 +38,8 @@
   .pulse { position: absolute; inset: -10%; z-index: 0; pointer-events: none; opacity: 0;
     background: radial-gradient(ellipse 60% 55% at 30% 55%, color-mix(in srgb, var(--p0) 70%, transparent), transparent 70%),
                 radial-gradient(ellipse 55% 60% at 78% 40%, color-mix(in srgb, var(--p1) 60%, transparent), transparent 70%);
-    mix-blend-mode: screen; will-change: opacity, transform; }
+    mix-blend-mode: screen; }
+  .pulse.active { will-change: opacity, transform; }
 </style>
 </head>
 <body data-cover="cover">
@@ -68,11 +69,24 @@
   // envelope (rises over ~0.25 s, settles over ~1.2 s): the light breathes with the music, never flickers.
   let peakL = .05, peakB = .03, tl = 0, tb = 0, el = 0, eb = 0, lastBeat = 0, lastFrame = 0, raf = 0;
   const pulse = $('pulse');
+  function rest() {
+    cancelAnimationFrame(raf);
+    raf = el = eb = tl = tb = 0;
+    pulse.classList.remove('active');
+    pulse.style.opacity = '.12';
+    pulse.style.transform = $('art').style.transform = '';
+  }
   flow.on('beat', m => {
+    if (!P.visible) return;
     lastBeat = performance.now();
     peakL = Math.max(m.l, peakL * .995, .02); peakB = Math.max(m.b, peakB * .995, .015); // follows the song's own loudness
     tl = Math.min(1, m.l / peakL); tb = Math.min(1, m.b / peakB);
-    if (!raf) { lastFrame = performance.now(); raf = requestAnimationFrame(frame); }
+    // Loopback may keep sending silent samples even after playback has stopped.
+    if (!raf && (tl > .005 || tb * tb > .005)) {
+      pulse.classList.add('active');
+      lastFrame = performance.now();
+      raf = requestAnimationFrame(frame);
+    }
   });
   function frame(now) {
     // at most ~144 updates a second: the light moves slowly, more would only spend power on fast monitors
@@ -84,7 +98,7 @@
     pulse.style.opacity = (.12 + el * .3).toFixed(3);             // never fully off, never a flash
     pulse.style.transform = `scale(${(1 + eb * .06).toFixed(4)})`;
     $('art').style.transform = `scale(${(1 + eb * .015).toFixed(4)})`;
-    if (now - lastBeat > 2500 && el < .005 && eb < .005) { raf = 0; pulse.style.opacity = '.12'; return; }
+    if (tl <= .005 && tb * tb <= .005 && el < .005 && eb < .005) { rest(); return; }
     raf = requestAnimationFrame(frame);
   }
   const SIZES = { small: 34, normal: 44, large: 56 };
@@ -111,7 +125,7 @@
   setInterval(tick, 10000);
   window.addEventListener('resize', () => { lyr.configure(cfg()); P.sync(); });
   const stage = $('stage');
-  P.on('visible', m => { if (m.value) stage.classList.add('ready'); });
+  P.on('visible', m => { if (m.value) stage.classList.add('ready'); else if (raf) rest(); });
   flow.on('intro', () => { stage.classList.add('ready', 'intro'); });
 
   if (flow.demo) {

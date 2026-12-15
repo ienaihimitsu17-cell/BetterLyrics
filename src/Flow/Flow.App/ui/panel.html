@@ -88,7 +88,7 @@
   .it b { font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .it span { font-size: 10.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .refresh { display: inline-flex; gap: 5px; align-items: center; }
-  .refresh.spin svg { animation: spin .8s linear infinite; }
+  .flow-visible .tab.on .refresh.in-view.spin svg { animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
   /* 내 음악 */
@@ -130,7 +130,7 @@
 
   /* 지금 나오는 곡 찾기 */
   #findBtn.busy { color: #7CE0A8; }
-  #findBtn.busy svg { animation: pulseI .9s ease-in-out infinite alternate; }
+  .flow-visible #findBtn.busy svg { animation: pulseI .9s ease-in-out infinite alternate; }
   @keyframes pulseI { from { opacity: .35; } to { opacity: 1; } }
   .found { display: flex; align-items: center; gap: 12px; margin: 8px 0 4px; padding: 10px; border-radius: 16px; background: rgba(124,224,168,.12); box-shadow: inset 0 0 0 1px rgba(124,224,168,.25); animation: smIn .35s var(--spring) both; }
   .found[hidden] { display: none; }
@@ -359,6 +359,7 @@
   $('likedIc').innerHTML = flow.iconFilled('heart', 26);
   $('i1').innerHTML = flow.icon('music', 15, 2); $('i2').innerHTML = flow.icon('compass', 15, 2); $('i3').innerHTML = flow.icon('layers', 15, 2);
   $('refresh').innerHTML = flow.icon('refresh', 13, 2.4) + '새로고침';
+  P.watchInView($('refresh'));
 
   let toastT = 0;
   const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2200); };

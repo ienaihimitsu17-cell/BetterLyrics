@@ -73,7 +73,7 @@ body.light .slider .knob { background: #24161F; box-shadow: 0 2px 6px rgba(36,22
 
 /* progress and volume bars (player.js) */
 .bar { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--track, rgba(255,255,255,.22)); }
-.bar .pfill, .bar .vfill { position: absolute; inset: 0; border-radius: 2px; background: var(--fill, #fff); transform-origin: left; transform: scaleX(0); will-change: transform; }
+.bar .pfill, .bar .vfill { position: absolute; inset: 0; border-radius: 2px; background: var(--fill, #fff); transform-origin: left; transform: scaleX(0); }
 .seek, .volbar { cursor: pointer; }
 body.muted .vfill { opacity: .35; } /* muted: the level is kept, just dimmed */
 body.volunknown .volbar { opacity: .45; } /* Pear hasn't said its volume yet */
@@ -90,7 +90,6 @@ body.system-volume .volbar { visibility: hidden; } /* Windows volume keys only s
   width: max-content;
   white-space: nowrap;
   transform-origin: 0 0;
-  will-change: transform, opacity;
 }
 .ln .main { font-size: var(--size); font-weight: 900; line-height: 1.3; }
 /* scrolled with the wheel: a pill to go back to the line being sung (lyrics.js cfg.scroll) */
@@ -111,7 +110,7 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
 .ln .sub { font-size: calc(var(--size) * .52); font-weight: 500; color: var(--sub); line-height: 1.4; margin-top: 2px; }
 .ln .w { position: relative; display: inline-block; white-space: pre; }
 .ln .w .b { color: var(--dim); }
-.ln .w .l { position: absolute; left: 0; top: 0; color: var(--text); opacity: 0; will-change: opacity, transform; text-shadow: var(--glow, none); }
+.ln .w .l { position: absolute; left: 0; top: 0; color: var(--text); opacity: 0; text-shadow: var(--glow, none); }
 .ln.done .w .l { opacity: 1; }
 .ln.note .w .b { color: var(--sub); font-weight: 700; }
 .ln.note .w .l { display: none; }
@@ -127,8 +126,7 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
 .mood .art.on { opacity: 1; }
 .mood .base { inset: 0; background: linear-gradient(135deg, var(--p0), var(--p1) 55%, var(--p2)); opacity: 0; transition: opacity .6s ease; }
 .mood .flowing { inset: -50%; opacity: 0; transition: opacity .9s ease;
-  background: radial-gradient(circle at 30% 35%, #7C6BFF 0, transparent 38%), radial-gradient(circle at 70% 60%, #FF8DC7 0, transparent 40%), radial-gradient(circle at 50% 85%, #5EC8FF 0, transparent 36%), #2A2148;
-  animation: drift 26s ease-in-out infinite alternate; }
+  background: radial-gradient(circle at 30% 35%, #7C6BFF 0, transparent 38%), radial-gradient(circle at 70% 60%, #FF8DC7 0, transparent 40%), radial-gradient(circle at 50% 85%, #5EC8FF 0, transparent 36%), #2A2148; }
 @keyframes drift { from { transform: translate3d(-6%, -4%, 0) rotate(0deg) scale(1); } to { transform: translate3d(6%, 5%, 0) rotate(18deg) scale(1.12); } }
 .mood .timed { inset: 0; opacity: 0; transition: opacity .9s ease, background 2s ease; background: var(--time-bg, #1E2A4A); }
 .mood .grain { inset: 0; opacity: 0; pointer-events: none;
@@ -137,7 +135,8 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
 .mood[data-mood="album"] .art.on { opacity: 1; }
 .mood[data-mood="album"] .base { opacity: 1; }
 .mood:not([data-mood="album"]) .art { opacity: 0 !important; }
-.mood[data-mood="gradient"] .flowing { opacity: 1; }
+.mood[data-mood="gradient"] .flowing { opacity: 1; animation: drift 26s ease-in-out infinite alternate paused; }
+.flow-visible .mood[data-mood="gradient"] .flowing { animation-play-state: running; }
 .mood[data-mood="time"] .timed { opacity: 1; }
 .mood[data-mood="calm"] { background: #1C1D22; }
 .mood[data-mood="calm"] .grain { opacity: .09; }

@@ -29,10 +29,10 @@
   .pillv .alt { flex: 1; min-width: 0; font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; }
   .isl.nolyr .pillv .stack { display: none; } .isl.nolyr .pillv .alt { display: block; }
   .eq { display: flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
-  .eq i { width: 3px; border-radius: 2px; background: color-mix(in srgb, var(--p0) 70%, #fff); height: 30%; }
-  .isl.playing .eq i { animation: eq .9s ease-in-out infinite alternate; }
+  .eq i { width: 3px; border-radius: 2px; background: color-mix(in srgb, var(--p0) 70%, #fff); height: 100%; transform-origin: bottom; transform: scaleY(.3); }
+  .flow-visible .isl.playing:not(.gone) .pillv.on .eq i { animation: eq .9s ease-in-out infinite alternate; }
   .eq i:nth-child(2) { animation-delay: -.3s !important; } .eq i:nth-child(3) { animation-delay: -.6s !important; }
-  @keyframes eq { from { height: 25%; } to { height: 100%; } }
+  @keyframes eq { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
 
   /* player */
   .player { padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 9px; }

@@ -101,6 +101,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 22px; padding: 0 22px 0 18px;
 .hbg { position: absolute; inset: 0; }
 .hshade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(14,8,18,.42), rgba(14,8,18,.10) 60%, rgba(14,8,18,.18)); }
 #hbg .shade { background: linear-gradient(rgba(14,8,18,.06), rgba(14,8,18,.22)); }
+.hero:not(.in-view) #hbg .flowing, .win:has(#sheet:not([hidden])) :is(.flowing, .skel, .refresh svg) { animation-play-state: paused; }
 #hbg .art { filter: blur(var(--mood-blur, 40px)) saturate(1.5) brightness(1.18); }
 .hin { position: relative; height: 100%; display: flex; gap: 28px; padding: 28px; }
 .hcover { width: 200px; height: 200px; border-radius: 18px; flex: none; background: linear-gradient(135deg, var(--p0, #E2553F), var(--p1, #A83273) 60%, var(--p2, #4A2384)) center / cover; box-shadow: 0 20px 40px rgba(0,0,0,.45); transition: transform .5s var(--spring); }
@@ -218,14 +219,15 @@ footer { padding: 16px 22px 14px; display: flex; flex-direction: column; gap: 10
 .it b { font-size: 12.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .it span { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelves .empty { font-size: 12px; color: var(--dim); padding: 4px 2px; }
-.skel { width: 138px; height: 176px; flex: none; border-radius: 12px; background: linear-gradient(100deg, rgba(255,255,255,.05) 30%, rgba(255,255,255,.1) 50%, rgba(255,255,255,.05) 70%) 0 0 / 300% 100%; animation: sk 1.4s linear infinite; }
+.skel { width: 138px; height: 176px; flex: none; border-radius: 12px; background: linear-gradient(100deg, rgba(255,255,255,.05) 30%, rgba(255,255,255,.1) 50%, rgba(255,255,255,.05) 70%) 0 0 / 300% 100%; animation: sk 1.4s linear 4 paused; }
+.flow-visible .skel { animation-play-state: running; }
 @keyframes sk { to { background-position: -150% 0; } }
 
 .shelfbar { margin-bottom: -10px; }
 .sbtitle { font-size: 12px; font-weight: 800; letter-spacing: .04em; color: var(--sub); }
 .refresh { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 8px; }
 .refresh:hover { background: rgba(255,255,255,.08); }
-.refresh.spin svg { animation: spin .8s linear infinite; }
+.flow-visible .refresh.in-view.spin svg { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- song list sheet ---------- */
