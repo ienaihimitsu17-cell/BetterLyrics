@@ -213,7 +213,7 @@
   const CAP = { Left: '←', Right: '→', Up: '↑', Down: '↓' };
   const caps = text => text ? text.split('+').map(k => `<kbd>${flow.esc(CAP[k] || k)}</kbd>`).join('') : '<span class="none">없음</span>';
   const renderKeys = () => {
-    const inApp = [['음악 검색', 'Ctrl+K', '메인 메뉴'], ['재생 · 일시정지', 'Space'], ['5초 뒤로 · 앞으로', 'Left+Right'], ['이전 곡 · 다음 곡', 'Ctrl+Left+Right'], ['볼륨', 'Up+Down'], ['좋아요', 'L']];
+    const inApp = [['음악 검색', 'Ctrl+K', '메인 메뉴'], ['재생 · 일시정지', 'Space'], ['5초 뒤로 · 앞으로', 'Left+Right'], ['이전 곡 · 다음 곡', 'Ctrl+Left+Right'], ['볼륨', 'Up+Down'], ['음소거', 'M'], ['좋아요', 'L']];
     const fixed = inApp.map(([n, k, where]) => `<div class="krow"><span>${n} <em>· ${where || '메인 메뉴 · 가사 창'} 안에서</em></span><span class="keybtn fixed">${caps(k)}</span></div>`).join('');
     $('#keys').innerHTML = hotkeys.map(h => `<div class="krow"><span>${flow.esc(h.label)}${h.failed ? '<span class="fail">다른 앱이 쓰는 중</span>' : ''}</span>
       <button class="keybtn${recording === h.id ? ' rec' : ''}" data-hk="${h.id}">${recording === h.id ? '<span class="wait">새 키를 누르세요…</span>' : caps(h.keys)}</button></div>`).join('') + fixed;

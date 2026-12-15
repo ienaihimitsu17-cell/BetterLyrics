@@ -103,9 +103,19 @@
     P.kick();
   });
   flow.on('modes', m => { P.modes = m; fire('modes', m); });
+  P.muted = false;
+  const showMute = () => {
+    document.body.classList.toggle('muted', P.muted);
+    document.querySelectorAll('[data-mute]').forEach(b => {
+      b.innerHTML = flow.icon(P.muted ? 'volmute' : 'vol', +(b.dataset.size || 14), 2, P.muted ? '음소거 풀기' : '음소거');
+      b.title = P.muted ? '음소거 풀기 (M)' : '음소거 (M)';
+    });
+  };
   flow.on('volume', m => {
     P.volume = m.value;
+    if (typeof m.muted === 'boolean') P.muted = m.muted;
     if (!volDragging) document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${m.value / 100})`);
+    showMute();
     fire('volume', m);
   });
   flow.on('liked', m => { P.liked = !!m.value; document.querySelectorAll('[data-like]').forEach(b => b.classList.toggle('liked', P.liked)); fire('liked', m); });
@@ -152,6 +162,8 @@
     root.querySelectorAll('[data-prev]').forEach(b => { b.innerHTML = flow.icon('prev', +(b.dataset.size || 18), 2, '이전 곡'); b.title = '이전 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('prev'); }); });
     root.querySelectorAll('[data-next]').forEach(b => { b.innerHTML = flow.icon('next', +(b.dataset.size || 18), 2, '다음 곡'); b.title = '다음 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('next'); }); });
     root.querySelectorAll('[data-like]').forEach(b => { b.innerHTML = flow.icon('heart', +(b.dataset.size || 18), 2, '좋아요'); b.title = '좋아요'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('like'); }); });
+    root.querySelectorAll('[data-mute]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); P.muted = !P.muted; showMute(); flow.send('mute'); }));
+    showMute();
     root.querySelectorAll('.seek').forEach(bindSeek);
     root.querySelectorAll('.volbar').forEach(bindVolume);
   };
@@ -215,7 +227,7 @@
   /**
    * Keys like the usual music apps, in screens that take the keyboard (main menu, lyrics window):
    * Space = play/pause, ←/→ = 5 s back/forward, Ctrl or Shift + ←/→ = previous/next song,
-   * ↑/↓ = volume ±5, L = like.
+   * ↑/↓ = volume ±5, L = like, M = mute.
    */
   P.enableKeys = (when = () => true) => document.addEventListener('keydown', e => {
     if (!when() || e.target.closest?.('input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
@@ -227,6 +239,7 @@
     else if (k === 'ArrowUp' && !e.ctrlKey) P.volumeBy(5);
     else if (k === 'ArrowDown' && !e.ctrlKey) P.volumeBy(-5);
     else if (e.code === 'KeyL' && !e.ctrlKey && !e.repeat) flow.send('like');
+    else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) { P.muted = !P.muted; showMute(); flow.send('mute'); }
     else done = false;
     if (done) e.preventDefault(); // also stops Space from pressing a focused button again
   }, true);

@@ -75,6 +75,9 @@ body.light .slider .knob { background: #24161F; box-shadow: 0 2px 6px rgba(36,22
 .bar { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--track, rgba(255,255,255,.22)); }
 .bar .pfill, .bar .vfill { position: absolute; inset: 0; border-radius: 2px; background: var(--fill, #fff); transform-origin: left; transform: scaleX(0); will-change: transform; }
 .seek, .volbar { cursor: pointer; }
+body.muted .vfill { opacity: .35; } /* muted: the level is kept, just dimmed */
+[data-mute] { cursor: pointer; border-radius: 6px; }
+[data-mute]:hover { color: var(--text); }
 .seek::before, .volbar::before { content: ''; position: absolute; left: 0; right: 0; top: -8px; bottom: -8px; } /* bigger hit area */
 .seek:hover, .seek.dragging, .volbar:hover, .volbar.dragging { height: 6px; }
 

@@ -195,8 +195,14 @@ internal sealed class WidgetSurface : WebSurface
             case "modes": _app.ShowModeMenu(ElementRect(msg)); break;
             case "fix": _app.ShowLyricsFix(ElementRect(msg)); break;
             case "hide": _app.HideWidget(); break;
-            case "cover": _app.ShowHome(); break;
-            case "sizeStart": StartSizing(); break; // an edge was pressed
+            case "cover": _app.TogglePanel(); break; // the cover opens the music panel (mockup)
+            case "home": _app.ShowHome(); break;
+            case "shape": // where the card is: the transparent margin around it lets clicks through
+                if (!msg.TryGetProperty("rects", out var rs) || rs.ValueKind != JsonValueKind.Array) { SetShape(null); break; }
+                SetShape(rs.EnumerateArray().Where(r => r.GetArrayLength() == 5)
+                    .Select(r => (r[0].GetSingle(), r[1].GetSingle(), r[2].GetSingle(), r[3].GetSingle(), r[4].GetSingle())).ToList());
+                break;
+            case "sizeStart": SetShape(null); StartSizing(); break; // an edge was pressed
             case "sizeEnd": EndSizing(msg); break;
             case "rects": TourRects = msg.Clone(); break;
             case "fps": _fps?.TrySetResult(msg.GetProperty("value").GetInt32()); break;

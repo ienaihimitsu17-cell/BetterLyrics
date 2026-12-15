@@ -25,25 +25,25 @@
   --text: #FFFFFF; --sub: rgba(255,255,255,.74); --dim: rgba(255,255,255,.44);
   --accent: #FFFFFF; --accent-text: #2A1020; --track: rgba(255,255,255,.25); --fill: #FFFFFF;
   --r: var(--user-r, 26px); --cover-r: 12px; --btn-r: 999px; --glow: 0 0 14px rgba(255,255,255,.28);
-  box-shadow: 0 14px 30px rgba(0,0,0,.42), inset 0 0 0 1px rgba(255,255,255,.12);
+  box-shadow: 0 3px 9px rgba(0,0,0,.32), inset 0 0 0 1px rgba(255,255,255,.12);
 }
 .card[data-style="album"] {
   --text: #FFFFFF; --sub: rgba(255,255,255,.78); --dim: rgba(255,255,255,.46);
   --accent: var(--tint); --accent-text: #3A1224; --track: rgba(255,255,255,.28); --fill: var(--tint);
   --r: var(--user-r, 22px); --cover-r: 16px; --btn-r: 999px; --glow: 0 0 14px rgba(255,230,200,.6);
-  box-shadow: 0 0 24px color-mix(in srgb, var(--p0) 50%, transparent), 0 12px 26px rgba(0,0,0,.3);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--p0) 45%, transparent), 0 3px 8px rgba(0,0,0,.25);
 }
 .card[data-style="minimal"] {
   --text: #1C1C1E; --sub: #5E5E63; --dim: #A8A8AE;
   --accent: var(--p0); --accent-text: #FFFFFF; --track: #E2E0DA; --fill: #1C1C1E;
   --r: min(var(--user-r, 10px), 14px); --cover-r: 6px; --btn-r: 6px; --glow: none;
-  box-shadow: 0 10px 26px rgba(0,0,0,.16), inset 0 0 0 1px #DEDCD6;
+  box-shadow: 0 3px 8px rgba(0,0,0,.14), inset 0 0 0 1px #DEDCD6;
 }
 .card[data-style="glass"] {
   --text: #FFFFFF; --sub: rgba(255,255,255,.66); --dim: rgba(255,255,255,.38);
   --accent: #FFFFFF; --accent-text: #1A1020; --track: rgba(255,255,255,.22); --fill: #FFFFFF;
   --r: var(--user-r, 18px); --cover-r: 12px; --btn-r: 999px; --glow: 0 0 12px rgba(255,220,200,.5);
-  box-shadow: 0 10px 30px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.22);
+  box-shadow: 0 3px 9px rgba(0,0,0,.24), inset 0 0 0 1px rgba(255,255,255,.22);
 }
 
 /* background layer; its opacity is the 위젯 투명도 setting */

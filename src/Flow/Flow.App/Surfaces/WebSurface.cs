@@ -173,6 +173,7 @@ internal abstract partial class WebSurface
         core.Navigate($"https://flow.ui/{_page}");
         await _pageReady.Task.WaitAsync(TimeSpan.FromSeconds(20));
         OnPageReady();
+        if (!IsShown) SetMemoryLow(true);
     }
 
     protected abstract void OnMessage(string type, JsonElement msg);
@@ -219,6 +220,7 @@ internal abstract partial class WebSurface
         var wasShown = IsShown;
         IsShown = true;
         if (Core is { IsSuspended: true } core) core.Resume();
+        SetMemoryLow(false);
         if (_cc != null) _cc.IsVisible = true;
         Composition.Commit();
         ShowWindow(Hwnd, NoActivate ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
@@ -269,6 +271,7 @@ internal abstract partial class WebSurface
         if (version != _visibilityVersion || IsClosed) return; // shown again meanwhile
         ShowWindow(Hwnd, Native.SW_HIDE);
         if (_cc != null) _cc.IsVisible = false; // the engine stops drawing while hidden
+        SetMemoryLow(true);
         if (_opt.AppWindow && Core != null)
         {
             try { await Core.TrySuspendAsync(); } catch (Exception) { }
@@ -283,6 +286,14 @@ internal abstract partial class WebSurface
         IsShown = false;
         ShowWindow(Hwnd, Native.SW_HIDE);
         if (_cc != null) _cc.IsVisible = false;
+        SetMemoryLow(true);
+    }
+
+    /// <summary>Hidden pages ask the browser engine to free what it can (caches, images); shown again, back to normal.</summary>
+    void SetMemoryLow(bool low)
+    {
+        try { if (Core != null) Core.MemoryUsageTargetLevel = low ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal; }
+        catch (Exception) { }
     }
 
     /// <summary>Resumes a hidden (suspended) page so messages sent before showing it are handled at once.</summary>
@@ -381,6 +392,31 @@ internal abstract partial class WebSurface
         ex = on ? ex | 0x20u /* WS_EX_TRANSPARENT */ | 0x80000u /* WS_EX_LAYERED */ : ex & ~(0x20u | 0x80000u);
         SetWindowLong(Hwnd, -20, (int)ex);
     }
+
+    /// <summary>
+    /// Limits the window to these rounded rectangles (CSS px): clicks outside them reach whatever is below
+    /// (the transparent margin around a card). Null = the whole window.
+    /// </summary>
+    protected void SetShape(IReadOnlyList<(float X, float Y, float W, float H, float R)>? shapes)
+    {
+        if (shapes == null || shapes.Count == 0) { SetWindowRgn(Hwnd, 0, true); return; }
+        var sc = CssScale;
+        nint all = 0;
+        foreach (var (x, y, w, h, r) in shapes)
+        {
+            var rgn = CreateRoundRectRgn((int)Math.Floor(x * sc), (int)Math.Floor(y * sc), (int)Math.Ceiling((x + w) * sc) + 1, (int)Math.Ceiling((y + h) * sc) + 1,
+                (int)Math.Round(r * 2 * sc), (int)Math.Round(r * 2 * sc));
+            if (all == 0) { all = rgn; continue; }
+            CombineRgn(all, all, rgn, 2 /* RGN_OR */);
+            DeleteObject(rgn);
+        }
+        if (SetWindowRgn(Hwnd, all, true) == 0) DeleteObject(all); // on success Windows owns the region
+    }
+
+    [DllImport("gdi32.dll")] static extern nint CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
+    [DllImport("gdi32.dll")] static extern int CombineRgn(nint dest, nint a, nint b, int mode);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(nint hwnd, nint rgn, bool redraw);
 
     void ResizeBrowser()
     {

@@ -54,11 +54,13 @@ internal sealed class FlowApp
         _introPending = autostart;
     }
 
-    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow }
+    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _panel, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow }
         .Concat(_pickers)
         .Where(s => s is { IsClosed: false }).Cast<WebSurface>();
 
     CaptionSurface? _caption;
+    PanelSurface? _panel;
+    MusicPage? _homePage;
     readonly List<PickerSurface> _pickers = [];
     string? _picking; // mode waiting for a monitor pick
 
@@ -198,6 +200,8 @@ internal sealed class FlowApp
                 _ = RefreshLikedAsync();
                 _ = RememberSongAsync();
                 _ = LoadSharpArtAsync(now.Key);
+                _ = RefreshVolumeAsync(0);
+                if (_panel is { IsShown: true }) { _ = SendQueueAsync(_panel); _ = SendRelatedAsync(_panel); }
             }
             if (changed && !string.IsNullOrEmpty(now.Title)) PopToast();
         }
@@ -430,12 +434,32 @@ internal sealed class FlowApp
         if (await Pear.LikeAsync()) await RefreshLikedAsync();
     }
 
-    async Task RefreshVolumeAsync()
+    /// <summary>Asks Pear for its volume; until Pear answers (it may still be starting) it asks again.</summary>
+    async Task RefreshVolumeAsync(int tries = 12)
     {
         var v = await Pear.GetVolumeAsync();
-        if (v == null) return;
-        _lastVolumeMessage = new { type = "volume", value = v.Value };
+        if (v == null)
+        {
+            if (tries > 0) UiThread.After(TimeSpan.FromSeconds(5), () => _ = RefreshVolumeAsync(tries - 1));
+            return;
+        }
+        _lastVolumeMessage = new { type = "volume", value = v.Value, muted = Pear.LastMuted };
         Broadcast(_lastVolumeMessage);
+    }
+
+    /// <summary>음소거 (M key, the speaker icon): Pear's own mute switch, so the volume level is kept.</summary>
+    public async Task ToggleMuteAsync()
+    {
+        if (!Media.Current.IsPear && Pear.LastVolume == null)
+        {
+            Native.keybd_event(0xAD, 0, 0, 0); // VK_VOLUME_MUTE for other players
+            Native.keybd_event(0xAD, 0, 2, 0);
+            return;
+        }
+        var muted = !Pear.LastMuted;
+        Broadcast(new { type = "volume", value = Pear.LastVolume ?? 50, muted }); // show it at once
+        if (await Pear.ToggleMuteAsync()) await Task.Delay(250);
+        await RefreshVolumeAsync(0);
     }
 
     /// <summary>Mouse wheel: Pear's volume in steps of 4; other players get the system volume keys.</summary>
@@ -447,8 +471,9 @@ internal sealed class FlowApp
             if (current != null)
             {
                 var next = Math.Clamp((_volumeTarget ?? current.Value) + direction * 4, 0, 100);
-                _lastVolumeMessage = new { type = "volume", value = next };
-                Broadcast(new { type = "volume", value = next, show = true });
+                _lastVolumeMessage = new { type = "volume", value = next, muted = false };
+                Broadcast(new { type = "volume", value = next, show = true, muted = false });
+                if (Pear.LastMuted) await Pear.ToggleMuteAsync(); // turning it up or down also unmutes
                 await SendVolumeAsync(next);
                 return;
             }
@@ -461,9 +486,13 @@ internal sealed class FlowApp
     public async Task SetVolumeAsync(int value, bool final)
     {
         value = Math.Clamp(value, 0, 100);
-        _lastVolumeMessage = new { type = "volume", value };
-        Broadcast(new { type = "volume", value, show = !final });
-        if (Media.Current.IsPear || Pear.LastVolume != null) await SendVolumeAsync(value);
+        _lastVolumeMessage = new { type = "volume", value, muted = false };
+        Broadcast(new { type = "volume", value, show = !final, muted = false });
+        if (Media.Current.IsPear || Pear.LastVolume != null)
+        {
+            if (final && Pear.LastMuted) { await Pear.ToggleMuteAsync(); _ = RefreshVolumeAsync(0); } // moving the bar unmutes
+            await SendVolumeAsync(value);
+        }
     }
 
     int? _volumeTarget;
@@ -509,6 +538,7 @@ internal sealed class FlowApp
             case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +1 : -1); return true;
             case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean()); return true;
             case "like": _ = LikeAsync(); return true;
+            case "mute": _ = ToggleMuteAsync(); return true;
         }
         return false;
     }
@@ -537,6 +567,7 @@ internal sealed class FlowApp
             case "openTour": StartTour(); return true;
             case "openFix": ShowLyricsFix(null); return true;
             case "openLyricsWindow": OpenLyricsWindow(); return true;
+            case "openPanel": TogglePanel("now"); return true;
             case "openHome": ShowHome(); return true;
             case "pearShow": PearProcess.Show(); return true;
             case "showWidget": ShowWidget(); return true;
@@ -598,6 +629,15 @@ internal sealed class FlowApp
     /// <summary>YouTube Music's own home rows (빠른 선곡, 다시 듣기, 자주 듣는 음악 …) under 바로 듣기.</summary>
     void PostShelves(MusicPage? page)
     {
+        _homePage = page ?? _homePage;
+        if (_home != null) SendShelves(_home, page);
+        if (_panel is { IsClosed: false }) SendShelves(_panel, page);
+    }
+
+    public void SendShelves(WebSurface to) => SendShelves(to, _homePage);
+
+    void SendShelves(WebSurface to, MusicPage? page)
+    {
         var shelves = (page?.Shelves ?? [])
             .Where(sh => !string.IsNullOrWhiteSpace(sh.Title) && sh.Items.Any(i => i.CanPlay || i.BrowseId != null))
             .Take(6)
@@ -607,7 +647,93 @@ internal sealed class FlowApp
                 items = sh.Items.Where(i => i.CanPlay || i.BrowseId != null).Take(14).Select(ItemJson).ToArray(),
             })
             .ToArray();
-        _home?.Post(new { type = "shelves", shelves, error = page == null });
+        to.Post(new { type = "shelves", shelves, error = page == null });
+    }
+
+    // ================================================================ music panel
+
+    public async void TogglePanel(string? tab = null)
+    {
+        try
+        {
+            if (_panel is not { IsClosed: false })
+            {
+                _panel = new PanelSurface(this);
+                await _panel.InitAsync();
+            }
+            else if (!_panel.IsReady) await _panel.Ready;
+            if (_panel.IsShown && tab == null) { _panel.Hide(); return; }
+            _panel.Open(tab);
+        }
+        catch (Exception ex) { Log.Write($"panel failed: {ex.Message}"); }
+    }
+
+    /// <summary>Panel opened: queue, related and (if not loaded yet) YouTube Music home.</summary>
+    public void RefreshPanel(PanelSurface p)
+    {
+        _ = SendQueueAsync(p);
+        _ = SendRelatedAsync(p);
+        if (_homePage != null) SendShelves(p);
+        else _ = LoadFeedAsync();
+    }
+
+    public async Task SendQueueAsync(WebSurface to)
+    {
+        var q = await Pear.QueueAsync();
+        to.Post(new
+        {
+            type = "queue",
+            error = q == null,
+            items = (q ?? []).Select(i => new
+            {
+                title = i.Title, sub = i.Artist, image = i.ThumbnailUrl, videoId = i.VideoId, duration = i.Duration,
+                index = i.QueueIndex, current = i.IsCurrent,
+            }).ToArray(),
+        });
+    }
+
+    public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action)
+    {
+        var ok = false;
+        try { ok = await action(); } catch (Exception) { }
+        if (!ok) to.Post(new { type = "toast", text = "Pear가 그 요청을 받지 않았어요" });
+        await Task.Delay(350);
+        await SendQueueAsync(to);
+    }
+
+    /// <summary>"이 곡에서 이어지는": a radio from this song, the artist's songs, related music.</summary>
+    public async Task SendRelatedAsync(WebSurface to)
+    {
+        var now = Media.Current;
+        var song = now.IsPear ? await Pear.CurrentSongAsync() : null;
+        if (song == null) { to.Post(new { type = "related", chips = Array.Empty<object>() }); return; }
+        var chips = new List<object>
+        {
+            new { kind = "radio", title = "비슷한 곡 라디오", image = song.Image, videoId = (string?)song.VideoId, playlistId = (string?)("RDAMVM" + song.VideoId), browseId = (string?)null },
+        };
+        try
+        {
+            if (await Pear.WatchNextAsync(song.VideoId) is { } wn)
+            {
+                if (wn.Artist != null) chips.Add(new { kind = "artist", title = $"{LyricsConvert.MainArtist(now.Artist)} 노래", image = song.Image, videoId = (string?)null, playlistId = (string?)null, browseId = (string?)wn.Artist });
+                if (wn.Related != null) chips.Add(new { kind = "related", title = "관련 음악", image = song.Image, videoId = (string?)null, playlistId = (string?)null, browseId = (string?)wn.Related });
+            }
+        }
+        catch (Exception) { }
+        to.Post(new { type = "related", chips });
+    }
+
+    /// <summary>내 음악: liked songs, saved playlists and albums.</summary>
+    public async Task SendLibraryAsync(WebSurface to)
+    {
+        var pl = Pear.BrowseAsync("FEmusic_liked_playlists");
+        var al = Pear.BrowseAsync("FEmusic_liked_albums");
+        MusicPage? p = null, a = null;
+        try { p = await pl; } catch (Exception) { }
+        try { a = await al; } catch (Exception) { }
+        object[] Items(MusicPage? page) => page?.Shelves.SelectMany(sh => sh.Items)
+            .Where(i => i.BrowseId != null && i.BrowseId != "VLLM" && i.PlaylistId != "LM").Take(60).Select(ItemJson).ToArray() ?? [];
+        to.Post(new { type = "library", playlists = Items(p), albums = Items(a), error = p == null && a == null });
     }
 
     static object ItemJson(MusicItem i) => new
@@ -959,6 +1085,8 @@ internal sealed class FlowApp
             if (!_fix.IsReady) await _fix.InitAsync();
             _lyricsWindow ??= new LyricsWindowSurface(this);
             if (!_lyricsWindow.IsReady) await _lyricsWindow.InitAsync();
+            _panel ??= new PanelSurface(this);
+            if (!_panel.IsReady) await _panel.InitAsync();
         }
         catch (Exception ex) { Log.Write($"prewarm: {ex.Message}"); }
     }
@@ -1244,7 +1372,7 @@ internal sealed class FlowApp
         _tray?.SetTooltip($"Flow — {song}\n모드 {_applied} · {usage.Short}");
     }
 
-    enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit, HideWidget }
+    enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit, HideWidget, Panel }
 
     static string Key(string action) => FlowSettings.Current.Hotkeys.TryGetValue(action, out var k) && k.Length > 0 ? "\t" + k : "";
 
@@ -1271,6 +1399,7 @@ internal sealed class FlowApp
         var items = new List<Services.MenuItem>
         {
             new((int)Cmd.Home, "메인 메뉴 열기"),
+            new((int)Cmd.Panel, "음악 패널 (대기열 · 내 음악)"),
             new((int)Cmd.LyricsWindow, "가사 창 열기"),
             new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"),
             Services.MenuItem.Separator,
@@ -1297,6 +1426,7 @@ internal sealed class FlowApp
         var items = new List<Services.MenuItem>
         {
             new((int)Cmd.Home, "메인 메뉴 열기"),
+            new((int)Cmd.Panel, "음악 패널"),
             Services.MenuItem.Separator,
             new((int)Cmd.Auto, "자동으로 돌아가기", S.AutoMode),
             new((int)Cmd.ModeA, "A 감상형" + Key("modeA"), _applied == "A"),
@@ -1352,6 +1482,7 @@ internal sealed class FlowApp
             case Cmd.Logs: Shell.Open(FlowPaths.Logs); break;
             case Cmd.Quit: Quit(); break;
             case Cmd.HideWidget: HideWidget(); break;
+            case Cmd.Panel: TogglePanel("now"); break;
         }
     }
 

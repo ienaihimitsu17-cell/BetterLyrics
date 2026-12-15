@@ -21,6 +21,7 @@ internal sealed class PearClient
 
     public int? LastVolume { get; private set; }
 
+    /// <summary>Pear's volume (0–100); the mute switch is separate (<see cref="LastMuted"/>).</summary>
     public async Task<int?> GetVolumeAsync()
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/volume", null);
@@ -29,11 +30,19 @@ internal sealed class PearClient
         {
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
             if (!doc.RootElement.TryGetProperty("state", out var st) || !st.TryGetDouble(out var v)) return null;
-            if (doc.RootElement.TryGetProperty("isMuted", out var m) && m.ValueKind == JsonValueKind.True) return LastVolume = 0;
-            if (v <= 0) return null; // Pear says 0 until its player reported a volume once
+            LastMuted = doc.RootElement.TryGetProperty("isMuted", out var m) && m.ValueKind == JsonValueKind.True;
+            if (v <= 0 && !LastMuted) return null; // Pear says 0 until its player reported a volume once
             return LastVolume = (int)Math.Round(Math.Clamp(v, 0, 100));
         }
         catch (JsonException) { return null; }
+    }
+
+    public bool LastMuted { get; private set; }
+
+    public async Task<bool> ToggleMuteAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/toggle-mute", null);
+        return r is { IsSuccessStatusCode: true };
     }
 
     public async Task<bool> SetVolumeAsync(int volume)
@@ -111,6 +120,46 @@ internal sealed class PearClient
         using var r = await SendAsync(HttpMethod.Post, "/api/v1/play-item", JsonSerializer.Serialize(body), 10);
         return r is { IsSuccessStatusCode: true };
     }
+
+    // ---- queue (이어서 재생) ----
+
+    /// <summary>Pear's play queue; IsCurrent marks the song playing now.</summary>
+    public async Task<List<MusicItem>?> QueueAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Get, "/api/v1/queue", null, 6);
+        if (r is not { IsSuccessStatusCode: true }) return null;
+        if (r.StatusCode == HttpStatusCode.NoContent) return [];
+        try { using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); return YtMusicParser.ParseQueue(doc.RootElement); }
+        catch (JsonException) { return null; }
+    }
+
+    public async Task<bool> PlayQueueIndexAsync(int index)
+    {
+        using var r = await SendAsync(HttpMethod.Patch, "/api/v1/queue", JsonSerializer.Serialize(new Dictionary<string, int> { ["index"] = index }));
+        return r is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<bool> MoveInQueueAsync(int from, int to)
+    {
+        using var r = await SendAsync(HttpMethod.Patch, $"/api/v1/queue/{from}", JsonSerializer.Serialize(new Dictionary<string, int> { ["toIndex"] = to }));
+        return r is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<bool> RemoveFromQueueAsync(int index)
+    {
+        using var r = await SendAsync(HttpMethod.Delete, $"/api/v1/queue/{index}", null);
+        return r is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<bool> ShuffleAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/shuffle", null);
+        return r is { IsSuccessStatusCode: true };
+    }
+
+    /// <summary>"Related" and artist pages for a song (YouTube Music's up-next panel).</summary>
+    public async Task<(string? Related, string? Artist)?> WatchNextAsync(string videoId) =>
+        await PostJsonAsync("/api/v1/watch-next", new Dictionary<string, string> { ["videoId"] = videoId }) is { } r ? YtMusicParser.ParseWatchNext(r) : null;
 
     /// <summary>Asks Pear to quit (used when "Flow와 같이 켜고 끄기" is on).</summary>
     public async Task QuitAsync()

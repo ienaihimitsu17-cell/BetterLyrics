@@ -212,7 +212,14 @@
         const canPlay = it.videoId || it.playlistId;
         return `<div class="it ${it.kind}" data-i="${i}" title="${flow.esc(it.title)}"><div class="im" style="background-image:url('${flow.esc(big(it.image)).replace(/'/g, '%27')}')">${canPlay ? `<span class="pb">${flow.iconFilled('play', 13)}</span>` : ''}</div><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div>`;
       }).join('')}</div></div>`).join('');
-    $('#shelves').innerHTML = html || `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:#5EC8FF"></i>YouTube Music</h2></div><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
+    const head = `<div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span><button class="link refresh" id="refreshFeed" title="YouTube Music 추천을 새로 받기">${flow.icon('refresh', 12, 2.4)} 새로고침</button></div>`;
+    $('#shelves').innerHTML = html ? head + html : head + `<div class="shelf"><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
+  });
+  document.addEventListener('click', e => {
+    const r = e.target.closest('#refreshFeed');
+    if (!r) return;
+    r.classList.add('spin');
+    flow.send('refreshFeed');
   });
   const clickItem = (it, playButton) => {
     if (!it) return;
@@ -286,6 +293,7 @@
       const cmd = b.dataset.cmd;
       if (cmd === 'settings') flow.send('openSettings', { page: 'general' });
       else if (cmd === 'lyricsWindow') flow.send('openLyricsWindow');
+      else if (cmd === 'panel') flow.send('openPanel');
       else flow.send(cmd); // close, minimize
       return;
     }
@@ -351,6 +359,7 @@
       if (type === 'like') flow.emit({ type: 'liked', value: !P.liked });
       if (type === 'widgetStyle') flow.emit({ type: 'theme', ...P.theme, style: data.value });
       if (type === 'widgetSize') flow.emit({ type: 'theme', ...P.theme, size: data.value });
+      if (type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['새로 받은 곡'].map((t, i) => shelfItem(t, 'Artist', 'song', i)) }] }), 400);
       if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', browseId: data.browseId, title: data.title, sub: '내 보관함', playlistId: data.playlistId || 'LM',
         items: Array.from({ length: 14 }, (_, i) => ({ title: ['Neon Tide', 'Golden Hour Static', 'Supernova', '밤양갱', 'Revolution'][i % 5] + (i > 4 ? ` ${i}` : ''), sub: ['Lumen', 'Paper Moons', 'aespa', 'BIBI', 'The Score'][i % 5], image: i % 2 ? art : cover2, videoId: 'v' + i, duration: `3:${String(10 + i).padStart(2, '0')}` })) }), 300);
     };

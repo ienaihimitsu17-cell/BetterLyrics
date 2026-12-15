@@ -14,7 +14,6 @@
   $('menuBtn').innerHTML = flow.icon('dots', 14, 2.6, '메뉴');
   $('hideBtn').innerHTML = flow.icon('close', 12, 2.4, '숨기기');
   $('modesBtn').innerHTML = flow.icon('layers', 18, 2, '모드');
-  $('volIcon').innerHTML = flow.icon('vol', 14, 2, '볼륨');
   P.bind(document);
 
   // ---------- lyrics ----------
@@ -80,6 +79,7 @@
     if (sizeChanged) {
       expanded = false;
       card.classList.remove('expanded');
+      holdFullShape(450);
       setTimeout(() => { fitLyrics(); reportRegions(); }, 360);
     } else setTimeout(fitLyrics, 0);
     reportRegions();
@@ -107,6 +107,7 @@
     if (!expanded) return;
     clearTimeout(collapseTimer);
     collapseTimer = setTimeout(() => {
+      holdFullShape(500);
       expanded = false;
       card.classList.remove('expanded');
       // Shrink the window after the card's animation.
@@ -122,7 +123,7 @@
   });
   document.documentElement.addEventListener('mouseleave', () => { setHover(false); scheduleCollapse(); });
 
-  $('homeBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('cover'); });
+  $('homeBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('home'); });
   $('menuBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('menu'); });
   $('hideBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('hide'); });
   const rectOf = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
@@ -189,7 +190,7 @@
 
   // ---------- show / hide motion ----------
   let first = true;
-  const restart = cls => { card.classList.remove('intro', 'showing', 'hiding'); void card.offsetWidth; card.classList.add(cls); };
+  const restart = cls => { card.classList.remove('intro', 'showing', 'hiding'); void card.offsetWidth; card.classList.add(cls); holdFullShape(cls === 'intro' ? 1800 : 500); };
   flow.on('visible', m => {
     if (!m.value) { restart('hiding'); return; }
     card.classList.add('ready');
@@ -201,7 +202,22 @@
   card.addEventListener('animationend', e => { if (e.target === card) card.classList.remove('intro', 'showing'); });
 
   // ---------- grab areas ----------
+  // The window only takes clicks on the card (plus a little for its shadow) and on the hover bar; the transparent
+  // margin lets clicks through to what is below. While the card moves or grows the whole window counts.
+  let shapeFull = 0;
+  const holdFullShape = ms => { shapeFull = Math.max(shapeFull, Date.now() + ms); sendShape(); setTimeout(sendShape, ms + 30); };
+  function sendShape() {
+    if (sizing || Date.now() < shapeFull) { flow.send('shape', { rects: null }); return; }
+    const c = card.getBoundingClientRect(), m = 10;
+    const r = parseFloat(getComputedStyle(card).borderTopLeftRadius) || 20;
+    const rects = [[c.left - m, c.top - m, c.width + 2 * m, c.height + 2 * m, r + m]];
+    if (document.body.classList.contains('hover')) { const b = $('bartop').getBoundingClientRect(); rects.push([b.left - 4, b.top - 4, b.width + 8, b.height + 30, 14]); }
+    flow.send('shape', { rects });
+  }
+  new MutationObserver(() => sendShape()).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
   function reportRegions() {
+    sendShape();
     const buttons = [...document.querySelectorAll('button, .seek, .volbar, .cover, .edge, .lyr-hit')];
     const drag = look.locked || look.modeC ? [] : [card];
     P.regions(drag, look.locked ? [card, $('bartop')] : [...buttons, $('bartop')]);

@@ -76,7 +76,7 @@
     <div class="row">
       <div class="cv" id="cv" title="메인 메뉴"></div>
       <div class="meta"><b id="title">재생 중인 곡 없음</b><span id="artist"></span></div>
-      <div class="vol"><span id="volIc"></span><div class="bar volbar"><div class="vfill"></div></div></div>
+      <div class="vol"><button data-mute data-size="14"></button><div class="bar volbar"><div class="vfill"></div></div></div>
       <div class="ctl"><button data-prev data-size="18"></button><button class="play" data-play data-size="16"></button><button data-next data-size="18"></button><button class="heart" data-like data-size="17"></button></div>
     </div>
   </div>
@@ -96,7 +96,6 @@
   $('gear').innerHTML = flow.icon('gear', 16, 2);
   $('pin').innerHTML = flow.icon('pin', 16, 2);
   $('close').innerHTML = flow.icon('close', 15, 2.2);
-  $('volIc').innerHTML = flow.icon('vol', 14, 2);
   let locked = false;
   const setLock = on => { locked = on; $('lock').innerHTML = flow.icon(on ? 'lock' : 'unlock', 16, 2); $('lock').classList.toggle('on', on); $('lock').title = on ? '위치 잠금 풀기' : '위치 잠금'; regions(); };
 

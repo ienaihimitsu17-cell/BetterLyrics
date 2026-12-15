@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 음악 패널</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  :root { --pad: 24px; }
+  .pan { position: absolute; inset: var(--pad); border-radius: 22px; overflow: hidden; display: flex; flex-direction: column;
+    background: #1A1220; box-shadow: 0 8px 26px rgba(0,0,0,.32), inset 0 0 0 1px rgba(255,255,255,.12); opacity: 0; isolation: isolate; }
+  .pan.ready { opacity: 1; }
+  .pan.showing { animation: pin .42s var(--spring) both; }
+  .pan.hiding { animation: pout .2s ease-in both; }
+  @keyframes pin { from { opacity: 0; transform: translateX(26px) scale(.98); } to { opacity: 1; transform: none; } }
+  @keyframes pout { to { opacity: 0; transform: translateX(16px); } }
+  #bg { z-index: -1; }
+  #bg .shade { background: linear-gradient(rgba(16,10,22,.18) 0, rgba(16,10,22,.72) 46%, rgba(16,10,22,.92)); }
+
+  /* header */
+  .ph { display: flex; align-items: center; gap: 8px; padding: 18px 18px 6px 20px; flex: none; }
+  .ph .kicker { flex: 1; font-size: 12px; font-weight: 800; letter-spacing: .06em; color: rgba(255,255,255,.75); }
+  .sbox { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 12px; border-radius: 999px; background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); color: var(--sub); width: 118px; transition: width .4s var(--spring), background .2s ease; cursor: text; }
+  .sbox.open, .sbox:focus-within { width: 260px; background: rgba(255,255,255,.16); }
+  .sbox input { all: unset; flex: 1; min-width: 0; font: 500 13px 'Noto Sans KR', sans-serif; color: #fff; }
+  .sbox input::placeholder { color: var(--sub); }
+  .sbox kbd { font: 700 10px 'Noto Sans KR', sans-serif; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.12); color: var(--sub); }
+  .sbox.open kbd, .sbox:focus-within kbd { display: none; }
+  .x { width: 34px; height: 34px; border-radius: 17px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.85); }
+  .x:hover { background: rgba(255,255,255,.2); }
+
+  /* tabs and the sub view share the middle */
+  .mid { flex: 1; min-height: 0; position: relative; }
+  .tab, .view { position: absolute; inset: 0; overflow-y: auto; padding: 8px 20px 16px; opacity: 0; visibility: hidden; transform: translateY(6px);
+    transition: opacity .22s ease, transform .4s var(--spring), visibility 0s linear .22s; }
+  .tab.on, .view.on { opacity: 1; visibility: visible; transform: none; transition: opacity .22s ease, transform .4s var(--spring), visibility 0s; }
+  .tab::-webkit-scrollbar, .view::-webkit-scrollbar, .hrow::-webkit-scrollbar { width: 6px; height: 6px; }
+  .tab::-webkit-scrollbar-thumb, .view::-webkit-scrollbar-thumb, .hrow::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 3px; }
+  h3 { font-size: 15px; font-weight: 900; display: flex; align-items: center; justify-content: space-between; margin: 20px 0 10px; }
+  h3 button { font-size: 12px; font-weight: 700; color: var(--sub); padding: 3px 6px; border-radius: 7px; }
+  h3 button:hover { color: #fff; background: rgba(255,255,255,.08); }
+  .msg { padding: 22px 6px; text-align: center; font-size: 12.5px; color: var(--sub); line-height: 1.6; }
+
+  /* 지금 */
+  .np { display: flex; gap: 16px; align-items: center; margin-top: 10px; }
+  .np .cv { width: 148px; height: 148px; border-radius: 16px; flex: none; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover; box-shadow: 0 16px 32px rgba(0,0,0,.45); }
+  .np .meta { flex: 1; min-width: 0; }
+  .np .t { font-size: 22px; font-weight: 900; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .np .a { font-size: 13px; font-weight: 700; color: var(--sub); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np .stack { height: 24px; margin-top: 12px; }
+  .prog { margin-top: 20px; }
+  .prog .bar { height: 4px; }
+  .times { display: flex; justify-content: space-between; margin-top: 7px; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
+  .ctl { display: flex; align-items: center; justify-content: space-between; margin: 16px 4px 0; }
+  .ctl button { width: 40px; height: 40px; border-radius: 20px; color: rgba(255,255,255,.92); }
+  .ctl button:hover { background: rgba(255,255,255,.1); }
+  .ctl .play { width: 54px; height: 54px; border-radius: 27px; background: #fff; color: #1A1020; }
+  .ctl .play:hover { background: #fff; transform: scale(1.05); }
+  .ctl .heart.liked { color: #FF5A7A; } .ctl .heart.liked svg { fill: #FF5A7A; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 11px; cursor: pointer; position: relative; }
+  .row:hover { background: rgba(255,255,255,.08); }
+  .row .th { width: 42px; height: 42px; border-radius: 8px; background: #2A2233 center / cover; flex: none; }
+  .row .tx { flex: 1; min-width: 0; line-height: 1.35; }
+  .row .tx b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .tx span { display: block; font-size: 11.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .d { font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .row.cur { background: rgba(255,122,89,.14); }
+  .row.cur .tx b { color: #FFB08F; }
+  .row .hd { width: 18px; color: rgba(255,255,255,.35); cursor: grab; display: flex; justify-content: center; flex: none; }
+  .row .rm { width: 26px; height: 26px; border-radius: 13px; color: var(--sub); opacity: 0; }
+  .row:hover .rm { opacity: 1; }
+  .row .rm:hover { background: rgba(255,255,255,.12); color: #fff; }
+  .row.dragging { background: rgba(255,255,255,.14); box-shadow: 0 10px 24px rgba(0,0,0,.4); z-index: 3; cursor: grabbing; }
+  .qrows .row { transition: transform .3s var(--spring); }
+  .qrows .row.dragging { transition: none; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border-radius: 999px; background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); font-size: 13px; font-weight: 800; }
+  .chip:hover { background: rgba(255,255,255,.15); }
+  .chip i { width: 28px; height: 28px; border-radius: 14px; background: linear-gradient(135deg, var(--c1, #FF8DC7), var(--c2, #7C6BFF)) center / cover; }
+
+  /* 둘러보기 */
+  .shelf { margin-bottom: 6px; }
+  .hrow { display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 10px; }
+  .it { width: 116px; flex: none; display: flex; flex-direction: column; gap: 6px; cursor: pointer; min-width: 0; }
+  .it .im { width: 116px; height: 116px; border-radius: 11px; background: #2A2233 center / cover; box-shadow: 0 6px 14px rgba(0,0,0,.3); transition: transform .4s var(--spring); }
+  .it.artist .im { border-radius: 58px; }
+  .it:hover .im { transform: translateY(-3px); }
+  .it b { font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .it span { font-size: 10.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .refresh { display: inline-flex; gap: 5px; align-items: center; }
+  .refresh.spin svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 내 음악 */
+  .liked { display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 16px; margin-top: 10px; cursor: pointer;
+    background: linear-gradient(120deg, rgba(255,90,122,.35), rgba(124,107,255,.3)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+  .liked:hover { filter: brightness(1.1); }
+  .liked .li { width: 56px; height: 56px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #FF5A7A, #A83273); color: #fff; flex: none; }
+  .liked b { display: block; font-size: 15px; }
+  .liked span { font-size: 12px; color: rgba(255,255,255,.75); }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid .it { width: auto; }
+  .grid .it .im { width: 100%; height: auto; aspect-ratio: 1; }
+
+  /* sub view (song list, full queue, search) */
+  .vh { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+  .back { width: 34px; height: 34px; border-radius: 17px; background: rgba(255,255,255,.1); flex: none; }
+  .back:hover { background: rgba(255,255,255,.2); }
+  .vh .vt { flex: 1; min-width: 0; }
+  .vh .vt b { display: block; font-size: 17px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vh .vt span { font-size: 11.5px; color: var(--sub); }
+  .vh .all { padding: 7px 13px; border-radius: 999px; background: #fff; color: #1A1020; font-size: 12px; font-weight: 800; gap: 5px; }
+  .kind { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px; background: rgba(255,255,255,.1); color: var(--sub); }
+
+  /* bottom: mini player (other tabs) and tab bar */
+  .mini { display: none; align-items: center; gap: 12px; margin: 0 14px 10px; padding: 9px 12px 9px 10px; border-radius: 16px; background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); flex: none; cursor: pointer; }
+  .pan[data-tab="browse"] .mini, .pan[data-tab="mine"] .mini, .pan.viewing .mini { display: flex; }
+  .mini .th { width: 38px; height: 38px; border-radius: 8px; background: linear-gradient(135deg, var(--p0), var(--p2)) center / cover; flex: none; }
+  .mini .tx { flex: 1; min-width: 0; line-height: 1.35; }
+  .mini .tx b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini .tx span { display: block; font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini button { width: 30px; height: 30px; border-radius: 15px; }
+  .mini button:hover { background: rgba(255,255,255,.12); }
+  .tabs { display: flex; margin: 0 14px 14px; padding: 4px; border-radius: 18px; background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); flex: none; position: relative; }
+  .tabs button { flex: 1; height: 38px; border-radius: 14px; gap: 7px; font-size: 13px; font-weight: 800; color: rgba(255,255,255,.72); position: relative; z-index: 1; transition: color .25s ease; }
+  .tabs button.on { color: #1A1020; }
+  .tabs .pill { position: absolute; top: 4px; bottom: 4px; border-radius: 14px; background: #fff; transition: left .45s var(--spring), width .45s var(--spring); padding: 0; }
+  .toast { position: absolute; left: 50%; bottom: 120px; transform: translate(-50%, 12px); opacity: 0; padding: 9px 14px; border-radius: 12px; background: rgba(20,14,26,.95); font-size: 12.5px; font-weight: 700; pointer-events: none; transition: opacity .25s ease, transform .4s var(--spring); z-index: 9; white-space: nowrap; }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+  /* light (밝기 테마) */
+  body.light .pan { background: #FBF6F2; box-shadow: 0 8px 26px rgba(60,30,50,.18), inset 0 0 0 1px rgba(36,22,31,.1); --text: #24161F; --sub: rgba(36,22,31,.64); --dim: rgba(36,22,31,.42); color: var(--text); }
+  body.light #bg .shade { background: linear-gradient(rgba(251,246,242,.1) 0, rgba(251,246,242,.82) 46%, rgba(251,246,242,.96)); }
+  body.light .ph .kicker { color: var(--sub); }
+  body.light .sbox, body.light .x, body.light .back, body.light .mini, body.light .tabs, body.light .chip { background: rgba(36,22,31,.06); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); color: var(--text); }
+  body.light .sbox input { color: var(--text); }
+  body.light .ctl button { color: var(--text); }
+  body.light .ctl .play { background: #24161F; color: #fff; }
+  body.light .row:hover, body.light .ctl button:hover { background: rgba(36,22,31,.06); }
+  body.light .tabs button { color: var(--sub); }
+  body.light .tabs .pill { background: #24161F; }
+  body.light .tabs button.on { color: #fff; }
+  body.light .vh .all { background: #24161F; color: #fff; }
+  body.light .liked span { color: rgba(36,22,31,.7); }
+  body.light .row.cur .tx b { color: #D0532F; }
+</style>
+</head>
+<body>
+<div class="pan" id="pan" data-tab="now">
+  <div id="bg"></div>
+  <header class="ph" id="ph">
+    <span class="kicker" id="kicker">지금 재생 중</span>
+    <label class="sbox" id="sbox"><span id="sIc"></span><input id="q" placeholder="검색" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
+    <button class="x" id="close" title="닫기 (Esc)"></button>
+  </header>
+
+  <div class="mid">
+    <!-- 지금 -->
+    <section class="tab on" data-tab="now">
+      <div class="np">
+        <div class="cv" id="cv"></div>
+        <div class="meta"><div class="t" id="t">재생 중인 곡 없음</div><div class="a" id="a"></div><div class="stack" id="lyr"></div></div>
+      </div>
+      <div class="prog"><div class="bar seek"><div class="pfill"></div></div><div class="times"><span class="pcur">0:00</span><span class="pdur">0:00</span></div></div>
+      <div class="ctl">
+        <button id="shuffle" title="섞기"></button>
+        <button data-prev data-size="22"></button>
+        <button class="play" data-play data-size="22"></button>
+        <button data-next data-size="22"></button>
+        <button class="heart" data-like data-size="20"></button>
+      </div>
+      <h3>이어서 재생 <button id="allQueue">전체 보기</button></h3>
+      <div id="upnext"><div class="msg">대기열을 불러오는 중…</div></div>
+      <h3>이 곡에서 이어지는</h3>
+      <div class="chips" id="chips"></div>
+    </section>
+
+    <!-- 둘러보기 -->
+    <section class="tab" data-tab="browse">
+      <h3>YouTube Music 추천 <button class="refresh" id="refresh" title="추천 새로 받기"></button></h3>
+      <div id="shelves"><div class="msg">추천을 불러오는 중…</div></div>
+    </section>
+
+    <!-- 내 음악 -->
+    <section class="tab" data-tab="mine">
+      <div class="liked" id="liked"><span class="li" id="likedIc"></span><div><b>좋아요 표시한 곡</b><span>내가 좋아요를 누른 노래 전부</span></div></div>
+      <h3>재생목록</h3>
+      <div class="grid" id="playlists"><div class="msg">불러오는 중…</div></div>
+      <h3>앨범</h3>
+      <div class="grid" id="albums"><div class="msg">불러오는 중…</div></div>
+    </section>
+
+    <!-- song list / full queue / search results -->
+    <section class="view" id="view">
+      <div class="vh"><button class="back" id="back" title="뒤로 (Esc)"></button><div class="vt"><b id="vtitle"></b><span id="vsub"></span></div><button class="all" id="vall" hidden></button></div>
+      <div id="vbody"></div>
+    </section>
+  </div>
+
+  <div class="mini" id="mini" title="지금 재생 중으로">
+    <div class="th" id="mcv"></div>
+    <div class="tx"><b id="mt">재생 중인 곡 없음</b><span id="ma"></span></div>
+    <button data-prev data-size="15"></button><button data-play data-size="15"></button><button data-next data-size="15"></button>
+  </div>
+  <nav class="tabs" id="tabs">
+    <span class="pill" id="tpill"></span>
+    <button data-tab="now" class="on"><span id="i1"></span>지금</button>
+    <button data-tab="browse"><span id="i2"></span>둘러보기</button>
+    <button data-tab="mine"><span id="i3"></span>내 음악</button>
+  </nav>
+  <div class="toast" id="toast"></div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script src="lyrics.js"></script>
+<script src="mood.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = flow.player;
+  const pan = $('pan');
+  const esc = flow.esc;
+  const bgUrl = u => u ? `url('${String(u).replace(/'/g, '%27')}')` : '';
+  const big = url => url ? url.replace(/=w\d+-h\d+/, '=w300-h300').replace(/=s\d+/, '=s300') : '';
+  flow.mood($('bg'));
+  P.bind(document);
+  P.followAppearance();
+  P.enableKeys(() => document.activeElement !== $('q'));
+  $('sIc').innerHTML = flow.icon('search', 14, 2.2);
+  $('close').innerHTML = flow.icon('close', 14, 2.4, '닫기');
+  $('back').innerHTML = `<span style="display:inline-flex;transform:scaleX(-1)">${flow.icon('chev', 16, 2.4, '뒤로')}</span>`;
+  $('shuffle').innerHTML = flow.icon('shuffle', 18, 2, '섞기');
+  $('likedIc').innerHTML = flow.iconFilled('heart', 26);
+  $('i1').innerHTML = flow.icon('music', 15, 2); $('i2').innerHTML = flow.icon('compass', 15, 2); $('i3').innerHTML = flow.icon('layers', 15, 2);
+  $('refresh').innerHTML = flow.icon('refresh', 13, 2.4) + '새로고침';
+
+  let toastT = 0;
+  const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2200); };
+  flow.on('toast', m => toast(m.text));
+
+  // ---------- tabs ----------
+  let tab = 'now';
+  const KICK = { now: '지금 재생 중', browse: '둘러보기', mine: '내 음악' };
+  const placePill = () => { const b = document.querySelector('.tabs button.on'); if (b) { $('tpill').style.left = b.offsetLeft + 'px'; $('tpill').style.width = b.offsetWidth + 'px'; } };
+  const go = t => {
+    tab = t; closeView(true);
+    pan.dataset.tab = t;
+    document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.dataset.tab === t));
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+    $('kicker').textContent = KICK[t];
+    placePill();
+    if (t === 'browse' && !shelvesLoaded) flow.send('home');
+    if (t === 'mine' && !libraryLoaded) flow.send('library');
+    if (t === 'now') { flow.send('queue'); lyr.relayout(); P.sync(); }
+  };
+  $('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) go(b.dataset.tab); });
+  $('mini').addEventListener('click', e => { if (!e.target.closest('button')) go('now'); });
+  flow.on('tab', m => go(m.value === 'now' || m.value === 'browse' || m.value === 'mine' ? m.value : 'now'));
+
+  // ---------- 지금 ----------
+  const lyr = P.addEngine(new flow.Lyrics($('lyr'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: .8, extra: false, seek: true }));
+  P.on('song', m => {
+    $('cv').style.backgroundImage = $('mcv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    $('t').textContent = $('mt').textContent = m.title || '재생 중인 곡 없음';
+    $('a').textContent = $('ma').textContent = m.artist || '';
+  });
+  $('shuffle').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
+  let queue = [];
+  const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" title="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" title="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
+  flow.on('queue', m => {
+    queue = m.items || [];
+    const cur = queue.findIndex(x => x.current);
+    const next = queue.slice(cur + 1, cur + 4);
+    $('upnext').innerHTML = m.error ? '<div class="msg">Pear에서 대기열을 받지 못했어요.</div>'
+      : next.length ? next.map(it => qRow(it, queue.indexOf(it), false)).join('') : '<div class="msg">다음 곡이 없어요.</div>';
+    if (view === 'queue') renderQueue();
+  });
+  $('upnext').addEventListener('click', e => { const r = e.target.closest('[data-q]'); if (r) flow.send('queuePlay', { index: queue[+r.dataset.q].index }); });
+  flow.on('related', m => {
+    const chips = m.chips || [];
+    const col = [['#FF8DC7', '#FF7A59'], ['#5EC8FF', '#7C6BFF'], ['#FFD27A', '#E2553F']];
+    $('chips').innerHTML = chips.length ? chips.map((c, i) => `<button class="chip" data-c="${i}"><i style="--c1:${col[i % 3][0]};--c2:${col[i % 3][1]}"></i>${esc(c.title)}</button>`).join('') : '<div class="msg" style="padding:6px 2px;text-align:left">Pear에서 재생하면 여기에 라디오와 관련 음악이 떠요.</div>';
+    $('chips').onclick = e => {
+      const b = e.target.closest('[data-c]'); if (!b) return;
+      const c = chips[+b.dataset.c];
+      if (c.browseId) openList(c.browseId, c.title, c.playlistId);
+      else { flow.send('play', { videoId: c.videoId, playlistId: c.playlistId }); toast(`${c.title} 재생`); }
+    };
+  });
+
+  // ---------- 둘러보기 ----------
+  let shelvesLoaded = false, items = [];
+  const itemHtml = (it, i) => `<div class="it ${it.kind}" data-i="${i}" title="${esc(it.title)}"><div class="im" style="background-image:${bgUrl(big(it.image))}"></div><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div>`;
+  const keep = it => items.push(it) - 1;
+  flow.on('shelves', m => {
+    $('refresh').classList.remove('spin');
+    if (!(m.shelves || []).length) { $('shelves').innerHTML = `<div class="msg">${m.error ? 'Pear에 연결되면 YouTube Music 추천이 여기 떠요.' : '추천이 아직 없어요.'}</div>`; return; }
+    shelvesLoaded = true;
+    $('shelves').innerHTML = m.shelves.map(sh => `<div class="shelf"><h3 style="margin-top:14px">${esc(sh.title)}</h3><div class="hrow">${sh.items.map(it => itemHtml(it, keep(it))).join('')}</div></div>`).join('');
+  });
+  $('refresh').addEventListener('click', () => { $('refresh').classList.add('spin'); flow.send('refreshFeed'); });
+  const clickItem = it => {
+    if (!it) return;
+    if (it.kind === 'song' || !it.browseId) {
+      if (!it.videoId && !it.playlistId) return;
+      flow.send('play', { videoId: it.videoId || null, playlistId: it.kind === 'song' ? null : it.playlistId || null });
+      toast(`${it.title} 재생`);
+    } else openList(it.browseId, it.title, it.playlistId);
+  };
+  document.addEventListener('click', e => { const it = e.target.closest('.it[data-i]'); if (it) clickItem(items[+it.dataset.i]); });
+
+  // ---------- 내 음악 ----------
+  let libraryLoaded = false;
+  flow.on('library', m => {
+    libraryLoaded = !m.error;
+    const grid = list => list.length ? list.map(it => itemHtml(it, keep(it))).join('') : '<div class="msg" style="grid-column:1/-1">없어요.</div>';
+    $('playlists').innerHTML = m.error ? '<div class="msg" style="grid-column:1/-1">Pear에 연결되고 로그인돼 있어야 보여요.</div>' : grid(m.playlists || []);
+    $('albums').innerHTML = m.error ? '' : grid(m.albums || []);
+  });
+  $('liked').addEventListener('click', () => openList('VLLM', '좋아요 표시한 곡', 'LM'));
+
+  // ---------- sub view: list / queue / search ----------
+  let view = null, list = null;
+  const showView = (title, sub) => {
+    $('vtitle').textContent = title; $('vsub').textContent = sub || '';
+    $('view').classList.add('on'); pan.classList.add('viewing');
+    document.querySelectorAll('.tab').forEach(s => s.classList.remove('on'));
+    $('view').scrollTop = 0;
+  };
+  function closeView(quiet) {
+    if (!view) return;
+    view = null; list = null;
+    $('view').classList.remove('on'); pan.classList.remove('viewing');
+    if (!quiet) document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.dataset.tab === tab));
+  }
+  $('back').addEventListener('click', () => closeView());
+  function openList(browseId, title, playlistId) {
+    view = 'list'; list = { browseId, playlistId, items: [] };
+    showView(title || '', '불러오는 중…');
+    $('vall').hidden = false; $('vall').innerHTML = flow.iconFilled('play', 11) + '전체 재생';
+    $('vbody').innerHTML = '<div class="msg">곡을 불러오는 중…</div>';
+    flow.send('openList', { browseId, title, playlistId: playlistId || null });
+  }
+  flow.on('list', m => {
+    if (view !== 'list' || !list || m.browseId !== list.browseId) return;
+    list.items = m.items || []; list.playlistId = m.playlistId || list.playlistId;
+    if (m.title) $('vtitle').textContent = m.title;
+    $('vsub').textContent = [m.sub, list.items.length ? `${list.items.length}곡` : ''].filter(Boolean).join(' · ');
+    $('vbody').innerHTML = list.items.length ? list.items.map((it, i) => `<div class="row${P.song && it.title === P.song.title ? ' cur' : ''}" data-l="${i}"><div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span></div>`).join('')
+      : `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요.' : '곡이 없어요.'}</div>`;
+  });
+  $('vall').addEventListener('click', () => {
+    if (view === 'list' && list) { const it = list.items[0]; flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null }); toast('전체 재생'); }
+  });
+  $('allQueue').addEventListener('click', () => { view = 'queue'; showView('이어서 재생', '끌어서 순서 바꾸기 · ×로 빼기'); $('vall').hidden = true; renderQueue(); flow.send('queue'); });
+  function renderQueue() { $('vbody').innerHTML = `<div class="qrows">${queue.map((it, i) => qRow(it, i, true)).join('')}</div>` || '<div class="msg">대기열이 비어 있어요.</div>'; }
+
+  // search
+  let sTimer = 0, results = [];
+  const q = $('q');
+  q.addEventListener('input', () => {
+    clearTimeout(sTimer);
+    const text = q.value.trim();
+    if (!text) { if (view === 'search') closeView(); return; }
+    sTimer = setTimeout(() => {
+      view = 'search'; showView(`"${text}" 검색`, '찾는 중…'); $('vall').hidden = true;
+      $('vbody').innerHTML = '<div class="msg">찾는 중…</div>';
+      flow.send('search', { q: text });
+    }, 280);
+  });
+  flow.on('results', m => {
+    if (view !== 'search' || m.query !== q.value.trim()) return;
+    results = m.items || [];
+    $('vsub').textContent = results.length ? `${results.length}개` : '';
+    $('vbody').innerHTML = results.length ? results.map((it, i) => `<div class="row" data-s="${i}"><div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}${it.duration ? ' · ' + esc(it.duration) : ''}</span></div>${it.kind ? `<span class="kind">${esc(it.kind)}</span>` : ''}</div>`).join('')
+      : `<div class="msg">${m.error ? 'Pear에 연결하지 못했어요.' : '찾는 결과가 없어요.'}</div>`;
+  });
+  q.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && results[0] && view === 'search') { flow.send('play', { videoId: results[0].videoId || null, playlistId: results[0].playlistId || null }); toast(`${results[0].title} 재생`); }
+    if (e.key === 'Escape') { e.stopPropagation(); q.value = ''; q.blur(); if (view === 'search') closeView(); }
+  });
+
+  $('vbody').addEventListener('click', e => {
+    if (e.target.closest('.hd')) return;
+    const rm = e.target.closest('.rm');
+    const qr = e.target.closest('[data-q]');
+    if (rm && qr) { flow.send('queueRemove', { index: queue[+qr.dataset.q].index }); qr.style.opacity = .3; return; }
+    if (qr) { flow.send('queuePlay', { index: queue[+qr.dataset.q].index }); return; }
+    const lr = e.target.closest('[data-l]');
+    if (lr && list) { const it = list.items[+lr.dataset.l]; flow.send('play', { videoId: it.videoId, playlistId: list.playlistId || null }); toast(`${it.title} 재생`); return; }
+    const sr = e.target.closest('[data-s]');
+    if (sr) { const it = results[+sr.dataset.s]; flow.send('play', { videoId: it.videoId || null, playlistId: it.playlistId || null }); toast(`${it.title} 재생`); }
+  });
+  // drag to reorder the queue
+  $('vbody').addEventListener('mousedown', e => {
+    const h = e.target.closest('.hd'); if (!h || e.button !== 0) return;
+    e.preventDefault();
+    const row = h.closest('.row'), rows = [...row.parentElement.children];
+    const from = rows.indexOf(row), y0 = e.clientY, hgt = row.getBoundingClientRect().height + 2;
+    let to = from;
+    row.classList.add('dragging');
+    const mm = ev => {
+      const dy = ev.clientY - y0;
+      row.style.transform = `translateY(${dy}px)`;
+      to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / hgt)));
+      rows.forEach((r, i) => { if (r !== row) r.style.transform = from < to && i > from && i <= to ? `translateY(${-hgt}px)` : from > to && i < from && i >= to ? `translateY(${hgt}px)` : ''; });
+    };
+    const mu = () => {
+      window.removeEventListener('mousemove', mm, true); window.removeEventListener('mouseup', mu, true);
+      rows.forEach(r => { r.style.transform = ''; r.classList.remove('dragging'); });
+      if (to !== from) {
+        // Pear moves by its own queue positions
+        const fromIdx = queue[from].index, toIdx = queue[to].index;
+        const [m] = queue.splice(from, 1); queue.splice(to, 0, m); renderQueue();
+        flow.send('queueMove', { from: fromIdx, to: toIdx });
+      }
+    };
+    window.addEventListener('mousemove', mm, true); window.addEventListener('mouseup', mu, true);
+  });
+
+  // ---------- window ----------
+  $('close').addEventListener('click', () => flow.send('close'));
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); return; }
+    if (e.key === 'Escape' && document.activeElement !== q) { if (view) closeView(); else flow.send('close'); }
+  });
+  const anim = cls => { pan.classList.remove('showing', 'hiding'); void pan.offsetWidth; pan.classList.add('ready', cls); };
+  P.on('visible', m => { anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(() => { placePill(); lyr.relayout(); P.sync(); regions(); }, 40); });
+  pan.addEventListener('animationend', e => { if (e.target === pan) regions(); });
+  function regions() {
+    const r = $('ph').getBoundingClientRect();
+    flow.send('regions', { drag: [[r.left, r.top, r.width, r.height]], nodrag: [...document.querySelectorAll('.ph button, .ph .sbox')].map(el => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }) });
+  }
+  window.addEventListener('resize', () => { placePill(); regions(); });
+  placePill();
+
+  if (flow.demo) {
+    window.__sent = [];
+    document.body.style.background = '#2a2f3a';
+    const qs = new URLSearchParams(location.search);
+    const art = (a, b) => { const c = document.createElement('canvas'); c.width = c.height = 120; const g = c.getContext('2d'); const lg = g.createLinearGradient(0, 0, 120, 120); lg.addColorStop(0, a); lg.addColorStop(1, b); g.fillStyle = lg; g.fillRect(0, 0, 120, 120); return c.toDataURL(); };
+    const A = art('#FF7A59', '#3B1E6E'), B = art('#2D6A8F', '#0E2A47'), C = art('#7C6BFF', '#FF8DC7');
+    let Q = [['Golden Hour Static', 'Paper Moons', A, true], ['Neon Harbor', 'Lumen Drive', B], ['Static Bloom', 'The Quiet Hours', C], ['밤양갱', 'BIBI', A], ['Supernova', 'aespa', B]].map(([title, sub, image, current], index) => ({ title, sub, image, current: !!current, index, videoId: 'v' + index, duration: '3:' + (20 + index) }));
+    flow.demoCommand = (type, d) => {
+      window.__sent.push({ type, ...d });
+      if (type === 'queue') flow.emit({ type: 'queue', items: Q });
+      if (type === 'queueMove') { const [m] = Q.splice(d.from, 1); Q.splice(Math.min(d.to, Q.length), 0, m); Q = Q.map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
+      if (type === 'queueRemove') { Q = Q.filter(x => x.index !== d.index).map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
+      if (type === 'home' || type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Ditto'].map((t, i) => ({ title: t, sub: 'Artist', kind: 'song', image: [A, B, C][i % 3], videoId: 's' + i })) }, { title: '다시 듣기', items: ['드라이브', '집중 모드', 'Afterglow'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [C, A, B][i], playlistId: 'PL' + i, browseId: 'VLPL' + i })) }] }), 300);
+      if (type === 'library') setTimeout(() => flow.emit({ type: 'library', playlists: ['드라이브', '새벽 감성', '운동'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [A, B, C][i], browseId: 'VLP' + i, playlistId: 'P' + i })), albums: ['Afterglow', 'Dream'].map((t, i) => ({ title: t, sub: '앨범', kind: 'album', image: [C, A][i], browseId: 'MPRE' + i })) }), 200);
+      if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', browseId: d.browseId, title: d.title, sub: '재생목록', playlistId: d.playlistId || 'PLX', items: Array.from({ length: 8 }, (_, i) => ({ title: '곡 ' + (i + 1), sub: 'Artist', image: [A, B, C][i % 3], videoId: 'l' + i, duration: '3:0' + i })) }), 200);
+      if (type === 'search') setTimeout(() => flow.emit({ type: 'results', query: d.q, items: [{ title: d.q, sub: 'Artist', image: A, videoId: 'r1', kind: '노래', duration: '3:10' }, { title: d.q + ' 모음', sub: 'Flow', image: B, playlistId: 'r2', kind: '재생목록' }] }), 200);
+    };
+    flow.emit({ type: 'theme', mood: 'album', blur: 60, appearance: qs.get('light') === '1' ? 'light' : 'dark' });
+    flow.emit({ type: 'song', title: 'Golden Hour Static', artist: 'Paper Moons', art: A, duration: 201000, position: 84000, at: Date.now(), playing: true, isPear: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
+    flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [{ t: 80000, e: 86000, text: '멈춘 시계 위로 노래가 흘러' }, { t: 86000, e: 92000, text: '오늘은 조금 천천히' }] });
+    flow.emit({ type: 'queue', items: Q });
+    flow.emit({ type: 'related', chips: [{ title: '비슷한 곡 라디오', videoId: 'v0', playlistId: 'RDAMVMv0' }, { title: 'Paper Moons 노래', browseId: 'UC1' }, { title: '관련 음악', browseId: 'MPTRt' }] });
+    flow.emit({ type: 'visible', value: true });
+    if (qs.get('tab')) flow.emit({ type: 'tab', value: qs.get('tab') });
+  }
+})();
+</script>
+</body>
+</html>

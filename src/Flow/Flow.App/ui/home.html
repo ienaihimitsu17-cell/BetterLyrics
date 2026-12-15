@@ -34,6 +34,7 @@
       <div class="results" id="results" hidden></div>
     </div>
     <div class="status" id="pearStatus"><i></i><span>Pear 연결 중</span></div>
+    <button class="iconbtn" data-cmd="panel" title="음악 패널 (대기열 · 내 음악)"><span class="ic" data-icon="music"></span></button>
     <button class="iconbtn" data-cmd="settings" title="설정"><span class="ic" data-icon="gear"></span></button>
     <button class="iconbtn" data-cmd="minimize" title="트레이로 숨기기"><span class="ic" data-icon="min"></span></button>
     <button class="iconbtn close" data-cmd="close" title="닫기 (Flow는 트레이에서 계속 돌아가요)"><span class="ic" data-icon="close"></span></button>
@@ -58,7 +59,7 @@
                 <button data-prev data-size="22"></button>
                 <button class="play" data-play data-size="22"></button>
                 <button data-next data-size="22"></button>
-                <div class="vol"><span class="ic" data-icon="vol"></span><div class="bar volbar"><div class="vfill"></div></div></div>
+                <div class="vol"><button data-mute data-size="20"></button><div class="bar volbar"><div class="vfill"></div></div></div>
                 <div class="upnext" id="upnext" hidden><div class="ucover"></div><div><span>다음 곡</span><b></b></div></div>
               </div>
             </div>

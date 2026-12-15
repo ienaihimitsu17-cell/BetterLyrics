@@ -196,6 +196,59 @@ internal sealed class ToastSurface : WebSurface
     }
 }
 
+// ====================================================================== music panel
+/// <summary>
+/// The music panel (mockup "음악 패널"): a tall flyout at the right edge with three tabs — 지금 (now playing, the
+/// queue, related radio), 둘러보기 (YouTube Music home, search) and 내 음악 (liked songs, playlists, albums).
+/// Opened from the widget's cover; closes when you click elsewhere.
+/// </summary>
+internal sealed class PanelSurface : WebSurface
+{
+    public const double W = 440, H = 800, Pad = 24;
+    readonly FlowApp _app;
+    static FlowSettings S => FlowSettings.Current;
+
+    public PanelSurface(FlowApp app) : base("panel.html", new SurfaceOptions { Popup = true, NoActivate = false }) => _app = app;
+
+    protected override void OnPageReady() => _app.Replay(this);
+
+    public void Open(string? tab)
+    {
+        var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
+        var sc = screen.Scale;
+        var work = screen.Work;
+        var h = Math.Min(H, work.Height / sc - 2 * Pad - 8);
+        var wpx = (int)Math.Round((W + 2 * Pad) * sc);
+        var hpx = (int)Math.Round((h + 2 * Pad) * sc);
+        SetBounds(work.Right - wpx, work.Bottom - hpx, wpx, hpx);
+        if (tab != null) Post(new { type = "tab", value = tab });
+        Show();
+        _app.RefreshPanel(this);
+    }
+
+    protected override void OnMessage(string type, JsonElement msg)
+    {
+        string? Str(string k) => msg.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        int Int(string k) => msg.TryGetProperty(k, out var v) && v.TryGetInt32(out var i) ? i : -1;
+        switch (type)
+        {
+            case "close": Hide(); return;
+            case "openList" when Str("browseId") is { Length: > 0 } bid: _ = _app.OpenListAsync(this, bid, Str("title"), Str("playlistId")); return;
+            case "queue": _ = _app.SendQueueAsync(this); return;
+            case "queuePlay": _ = _app.QueueActionAsync(this, () => _app.Pear.PlayQueueIndexAsync(Int("index"))); return;
+            case "queueMove": _ = _app.QueueActionAsync(this, () => _app.Pear.MoveInQueueAsync(Int("from"), Int("to"))); return;
+            case "queueRemove": _ = _app.QueueActionAsync(this, () => _app.Pear.RemoveFromQueueAsync(Int("index"))); return;
+            case "shuffle": _ = _app.QueueActionAsync(this, () => _app.Pear.ShuffleAsync()); return;
+            case "related": _ = _app.SendRelatedAsync(this); return;
+            case "library": _ = _app.SendLibraryAsync(this); return;
+            case "home": _app.SendShelves(this); return;
+            case "refreshFeed": _ = _app.LoadFeedAsync(); return;
+        }
+        if (_app.HandlePlayback(type, msg)) return;
+        if (_app.HandleCommon(type, msg) && type is "openHome" or "openSettings" or "openLyricsWindow" or "openFix") Hide();
+    }
+}
+
 // ====================================================================== C 게임형 (subtitles)
 /// <summary>
 /// Lyrics like subtitles at the bottom of the game screen. Clicks go through to the game, it never takes focus,

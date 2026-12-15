@@ -29,7 +29,7 @@ internal sealed class Hotkeys
         ["modeC"] = "Ctrl+Alt+3",
         ["modeD"] = "Ctrl+Alt+4",
         ["hideAll"] = "Ctrl+Alt+H",
-        ["toggle"] = "Ctrl+Alt+Space",
+        ["toggle"] = "Ctrl+Alt+P", // Ctrl+Alt+Space is often taken (IME, other players)
         ["next"] = "Ctrl+Alt+Right",
         ["prev"] = "Ctrl+Alt+Left",
         ["volUp"] = "Ctrl+Alt+Up",
