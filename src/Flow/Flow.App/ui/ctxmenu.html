@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 메뉴</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  /* Flow's own right-click / ⋯ / tray menu (instead of the plain Windows one). Submenus fly out beside it. */
+  body { --w: 252px; }
+  .m { position: absolute; width: var(--w); padding: 6px; border-radius: 14px; background: rgba(28,21,36,.97);
+    box-shadow: 0 10px 28px rgba(0,0,0,.32), inset 0 0 0 1px rgba(255,255,255,.12); display: flex; flex-direction: column; gap: 1px;
+    opacity: 0; transform: scale(.96); transition: opacity .16s ease, transform .3s var(--spring); }
+  .m.on { opacity: 1; transform: none; }
+  .m.sub { z-index: 2; }
+  .it { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px 0 8px; border-radius: 9px; font-size: 13px; font-weight: 600; text-align: left; width: 100%; box-sizing: border-box; }
+  .it:hover, .it.open, .it.kbd { background: rgba(255,255,255,.09); }
+  .it .ck { width: 16px; flex: none; display: flex; justify-content: center; color: #FF9B7A; }
+  .it .tx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .it .k { font-size: 11px; color: var(--dim); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .it .ar { color: var(--dim); display: flex; }
+  .it.off { opacity: .38; pointer-events: none; }
+  .it.on .tx { color: #FFB08F; }
+  .sp { height: 1px; margin: 4px 8px; background: rgba(255,255,255,.08); }
+
+  body.light { --text: #24161F; --sub: rgba(36,22,31,.64); --dim: rgba(36,22,31,.42); }
+  body.light .m { color: var(--text); background: rgba(255,251,248,.985); box-shadow: 0 10px 28px rgba(60,30,50,.18), inset 0 0 0 1px rgba(36,22,31,.1); }
+  body.light .it:hover, body.light .it.open, body.light .it.kbd { background: rgba(36,22,31,.06); }
+  body.light .it .ck, body.light .it.on .tx { color: #D0532F; }
+  body.light .sp { background: rgba(36,22,31,.08); }
+</style>
+</head>
+<body>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script>
+(() => {
+  const P = flow.player;
+  P.followAppearance();
+  const ROW = 33, SEP = 9, PAD = 12;
+  let root = null, sub = null, items = [], chosen = false;
+  const esc = flow.esc;
+
+  const heightOf = list => list.reduce((h, it) => h + (it.sep ? SEP : ROW), PAD);
+
+  function panel(list, x, y) {
+    const m = document.createElement('div');
+    m.className = 'm';
+    m.style.left = x + 'px'; m.style.top = y + 'px';
+    m.innerHTML = list.map((it, i) => it.sep ? '<div class="sp"></div>'
+      : `<button class="it${it.checked ? ' on' : ''}${it.enabled === false ? ' off' : ''}" data-i="${i}">
+           <span class="ck">${it.checked ? flow.icon('check', 13, 2.6) : ''}</span>
+           <span class="tx">${esc(it.text)}</span>
+           ${it.key ? `<span class="k">${esc(it.key)}</span>` : ''}
+           ${it.children ? `<span class="ar">${flow.icon('chev', 12, 2.4)}</span>` : ''}
+         </button>`).join('');
+    document.body.append(m);
+    requestAnimationFrame(() => m.classList.add('on'));
+    m.addEventListener('mousedown', e => e.preventDefault());
+    return m;
+  }
+
+  function openSub(btn, it) {
+    closeSub();
+    btn.classList.add('open');
+    const r = btn.getBoundingClientRect(), mr = root.getBoundingClientRect();
+    const w = 252, h = heightOf(it.children);
+    // to the right of the menu if there is room in the window, else to its left
+    let x = mr.right - 4;
+    if (x + w > innerWidth) x = mr.left - w + 4;
+    let y = Math.min(r.top - 6, innerHeight - h - 2);
+    sub = panel(it.children, Math.max(0, x), Math.max(0, y));
+    sub.classList.add('sub');
+    sub.addEventListener('click', e => pick(e, it.children));
+  }
+  function closeSub() { if (sub) { sub.remove(); sub = null; } root?.querySelectorAll('.it.open').forEach(b => b.classList.remove('open')); }
+
+  function pick(e, list) {
+    const b = e.target.closest('.it'); if (!b) return;
+    const it = list[+b.dataset.i];
+    if (!it || it.children || it.enabled === false || !it.id) return;
+    chosen = true;
+    flow.send('pick', { id: it.id });
+  }
+
+  flow.on('menu', m => {
+    document.querySelectorAll('.m').forEach(x => x.remove());
+    sub = null; chosen = false;
+    items = m.items || [];
+    root = panel(items, m.x, m.y);
+    root.addEventListener('click', e => pick(e, items));
+    let hoverT = 0;
+    root.addEventListener('mouseover', e => {
+      const b = e.target.closest('.it'); if (!b) return;
+      const it = items[+b.dataset.i];
+      clearTimeout(hoverT);
+      if (it?.children) hoverT = setTimeout(() => openSub(b, it), 120);
+      else hoverT = setTimeout(closeSub, 250);
+    });
+  });
+
+  // clicks on the empty (see-through) part of the window close the menu
+  document.addEventListener('mousedown', e => { if (!e.target.closest('.m')) flow.send('close'); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { if (sub) closeSub(); else flow.send('close'); }
+  });
+  flow.send('regions', { drag: [], nodrag: [] });
+
+  if (flow.demo) {
+    document.body.style.background = '#2a2f3a';
+    window.__sent = [];
+    flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
+    flow.emit({ type: 'menu', x: 20, y: 20, items: [
+      { id: 1, text: '메인 메뉴 열기' }, { id: 25, text: '음악 패널 (대기열 · 내 음악)' }, { sep: true },
+      { id: 0, text: '모드', children: [{ id: 6, text: '자동', checked: true }, { sep: true }, { id: 2, text: 'A 감상형', key: 'Ctrl+Alt+1' }, { id: 3, text: 'B 작업형', key: 'Ctrl+Alt+2', checked: true }] },
+      { id: 0, text: '잠자기 타이머', children: [{ id: 27, text: '15분 뒤' }, { id: 33, text: '끄기', checked: true, enabled: false }] },
+      { sep: true }, { id: 19, text: '설정' }, { id: 24, text: '위젯 숨기기' }] });
+  }
+})();
+</script>
+</body>
+</html>

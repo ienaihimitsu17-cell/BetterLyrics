@@ -50,8 +50,14 @@ internal sealed class FlowSettings
     /// <summary>The user set 일시정지하면 위젯 숨기기 themselves (earlier builds had it on without asking).</summary>
     public bool PauseHideChosen { get; set; }
     public bool SongToast { get; set; } = true;
-    /// <summary>B 작업형 모양: "widget" (the card) or "island" (a small pill at the top of the screen).</summary>
-    public string BLook { get; set; } = "widget";
+    /// <summary>Old name of <see cref="IslandOn"/> (when the island replaced the widget); read once, then dropped.</summary>
+    public string? BLook { get; set; }
+    /// <summary>섬: a small pill at the top centre with the line being sung, in every mode (alone in D).</summary>
+    public bool IslandOn { get; set; }
+    /// <summary>위젯 (B). Off: B shows only what else is on (taskbar lyrics, the island).</summary>
+    public bool WidgetOn { get; set; } = true;
+    /// <summary>작업표시줄 가사 (B).</summary>
+    public bool StripOn { get; set; } = true;
     /// <summary>미디어 키 · 소리 크기를 바꾸면 Flow의 작은 알림 (위쪽 가운데).</summary>
     public bool MediaFlyout { get; set; } = true;
     /// <summary>곡이 끝나기 10초 전에 다음 곡을 살짝 알려 줘요.</summary>
@@ -165,7 +171,8 @@ internal sealed class FlowSettings
     void Repair()
     {
         LyricsOrder ??= [];
-        if (BLook is not ("widget" or "island")) BLook = "widget";
+        if (BLook == "island") IslandOn = true;
+        BLook = null;
         PreferredPlayer ??= "";
         RecentSongs ??= [];
         LyricsEnabled ??= [];

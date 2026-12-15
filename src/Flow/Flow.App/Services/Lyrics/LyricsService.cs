@@ -326,7 +326,7 @@ internal sealed partial class LyricsService
 
     public static string CacheFolder => Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "lyrics")).FullName;
     static string Hash(string key) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(key)))[..20];
-    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".v3.json"); // v3: YouTube Music's own lyrics first, romanized versions left out
+    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".v4.json"); // v4: YouTube Music's own lyrics first (now really fetched), romanized versions left out
     static string PickFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".pick.json");
 
     static LyricsResult? ReadCache(string key)

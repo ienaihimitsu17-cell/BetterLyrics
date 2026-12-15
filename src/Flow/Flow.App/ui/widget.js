@@ -18,6 +18,14 @@
   P.bind(document);
   P.enableKeys(); // after a click on the widget: Space, arrows, M, L
 
+  // 다음 곡 (Flow sends it about 10 s before the end of a song)
+  let upT = 0;
+  flow.on('upnext', m => {
+    $('unT').textContent = [m.title, m.artist].filter(Boolean).join(' · ');
+    $('unCv').style.backgroundImage = m.image ? `url("${String(m.image).replace(/"/g, '%22')}")` : '';
+    $('upnext').classList.add('on'); clearTimeout(upT); upT = setTimeout(() => $('upnext').classList.remove('on'), 6000);
+  });
+
   // ---------- lyrics ----------
   // Lyrics size follows the card: measured from the room the lyrics get, times 설정 → 화면 → 글자 크기.
   const TEXT = { small: .88, normal: 1, large: 1.14 };

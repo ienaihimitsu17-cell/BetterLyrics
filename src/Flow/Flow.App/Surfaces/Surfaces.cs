@@ -441,6 +441,75 @@ internal sealed class PickerSurface : WebSurface
     }
 }
 
+// ====================================================================== Flow's own menus
+/// <summary>
+/// The ⋯ / right-click / tray menu drawn in Flow's style (instead of the plain Windows menu), with submenus
+/// that fly out beside it. Closes on a pick, Esc, or a click anywhere else.
+/// </summary>
+internal sealed class ContextMenuSurface : WebSurface
+{
+    const double MenuW = 252, Gap = 8, Row = 33, Sep = 9, Pad = 12;
+    Action<int>? _onPick;
+    readonly FlowApp _app;
+
+    public ContextMenuSurface(FlowApp app) : base("ctxmenu.html", new SurfaceOptions { Popup = true, NoActivate = false }) => _app = app;
+
+    protected override void OnPageReady() => _app.Replay(this); // the light/dark theme
+
+    static double HeightOf(IEnumerable<Services.MenuItem> items) => items.Sum(i => i.Text.Length == 0 && i.Id == 0 ? Sep : Row) + Pad;
+
+    static object[] Json(IEnumerable<Services.MenuItem> items) => items.Select(i =>
+    {
+        if (i.Id == 0 && i.Text.Length == 0 && i.Children == null) return (object)new { sep = true };
+        var parts = i.Text.Split('\t', 2);
+        return new { id = i.Id, text = parts[0], key = parts.Length > 1 ? parts[1] : null, @checked = i.Checked, enabled = i.Enabled, children = i.Children is { } c ? Json(c) : null };
+    }).ToArray();
+
+    /// <summary>Opens the menu at the mouse pointer.</summary>
+    public void Open(IReadOnlyList<Services.MenuItem> items, Action<int> onPick)
+    {
+        _onPick = onPick;
+        Native.GetCursorPos(out var cur);
+        var screen = Screens.At(cur.X, cur.Y);
+        var sc = screen.Scale;
+        var work = screen.Work;
+        var mainH = HeightOf(items);
+        var subH = items.Where(i => i.Children != null).Select(i => HeightOf(i.Children!)).DefaultIfEmpty(0).Max();
+        var winW = (MenuW * 2 + Gap * 2);
+        var winH = Math.Max(mainH, subH) + Gap * 2 + mainH; // room for a submenu opened from the last row
+        var wpx = (int)Math.Round(winW * sc);
+        var hpx = Math.Min((int)Math.Round(winH * sc), work.Height);
+        // the menu's corner at the pointer: to the right and down if there is room, else the other way
+        var roomRight = cur.X + wpx <= work.Right;
+        var roomDown = cur.Y + (int)Math.Round((mainH + Gap) * sc) <= work.Bottom;
+        var x = roomRight ? cur.X - (int)Math.Round(Gap * sc) : cur.X - wpx + (int)Math.Round(Gap * sc);
+        var y = roomDown ? cur.Y - (int)Math.Round(Gap * sc) : cur.Y - (int)Math.Round((mainH + Gap) * sc);
+        x = Math.Clamp(x, work.Left, work.Right - wpx);
+        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - hpx));
+        SetBounds(x, y, wpx, hpx);
+        // where the menu itself sits inside the window (CSS px)
+        var mx = roomRight ? Gap : winW - MenuW - Gap;
+        var my = (cur.Y - y) / sc + (roomDown ? 0 : -mainH);
+        my = Math.Clamp(my, 0, Math.Max(0, hpx / sc - mainH));
+        Post(new { type = "menu", items = Json(items), x = mx, y = my });
+        Show();
+    }
+
+    protected override void OnMessage(string type, JsonElement msg)
+    {
+        switch (type)
+        {
+            case "pick":
+                var id = msg.TryGetProperty("id", out var v) && v.TryGetInt32(out var n) ? n : 0;
+                HideNow();
+                var cb = _onPick; _onPick = null;
+                if (id != 0) cb?.Invoke(id);
+                break;
+            case "close": Hide(); break;
+        }
+    }
+}
+
 // ====================================================================== 섬 (island) and the media flyout
 /// <summary>
 /// A small black pill at the top centre of the B monitor with the line being sung (when B's look is "섬"),

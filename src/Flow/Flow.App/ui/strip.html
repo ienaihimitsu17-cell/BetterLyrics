@@ -26,6 +26,13 @@
   .time { font-size: 11px; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; flex: none; display: none; }
   body.wide .nextline, body.wide .time { display: block; }
   .ln .w .l { text-shadow: 0 0 10px rgba(255,255,255,.35); }
+  /* 다음 곡: slides over the line for a few seconds near the end of a song */
+  .upnext { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 6px; background: rgba(18,14,24,.92); border-radius: 10px;
+    font-size: 12.5px; font-weight: 700; color: #fff; opacity: 0; transform: translateY(100%); transition: opacity .3s ease, transform .5s var(--spring); pointer-events: none; }
+  .upnext.on { opacity: 1; transform: none; }
+  .upnext i { width: 24px; height: 24px; border-radius: 6px; flex: none; background: #2A2233 center / cover; }
+  .upnext em { font-style: normal; font-size: 10.5px; font-weight: 800; color: #FFB08F; flex: none; }
+  .upnext span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* level 1: three lines and a progress bar, above the taskbar */
   body.up .strip { top: 6px; bottom: 6px; border-radius: 16px; padding: 14px 16px; flex-direction: column; align-items: stretch; gap: 10px;
@@ -60,6 +67,7 @@
 </head>
 <body>
 <div class="strip" id="strip">
+  <div class="upnext" id="upnext"><i id="unCv"></i><em>다음 곡</em><span id="unT"></span></div>
   <div class="row1">
     <div class="cover" id="cover"></div>
     <div class="meta"><b id="title"></b><span id="artist"></span></div>
@@ -78,6 +86,18 @@
 <script src="flow.js"></script>
 <script src="player.js"></script>
 <script src="lyrics.js"></script>
+<script>
+  // 다음 곡 (Flow sends it about 10 s before the end of a song)
+  (() => {
+    let t = 0;
+    flow.on('upnext', m => {
+      const el = document.getElementById('upnext');
+      document.getElementById('unT').textContent = [m.title, m.artist].filter(Boolean).join(' · ');
+      document.getElementById('unCv').style.backgroundImage = m.image ? `url("${String(m.image).replace(/"/g, '%22')}")` : '';
+      el.classList.add('on'); clearTimeout(t); t = setTimeout(() => el.classList.remove('on'), 6000);
+    });
+  })();
+</script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);

@@ -163,7 +163,7 @@
       s.classList.toggle('hc', this.cfg.hAlign === 'center');
       s.classList.toggle('wrap', !!this.cfg.wrap); // long lines go on to a second row, between words
       // a duet: the second voice's lines go to the other side (when lines are left-aligned)
-      const duet = items.some(it => it.side === 2);
+      const duet = items.some(it => it.side === 2) && items.some(it => it.side !== 2 && !it.note);
       this.right = items.map(it => duet && it.side === 2);
       this.els = items.map(item => {
         const el = document.createElement('div');

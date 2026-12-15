@@ -64,8 +64,9 @@ internal static class SongRecognizer
                 if (output.Count >= want) done.TrySetResult();
             }
         });
-        var timeout = Task.Delay(TimeSpan.FromSeconds(seconds + 4), ct);
-        await Task.WhenAny(done.Task, timeout);
+        var until = DateTime.UtcNow.AddSeconds(seconds + 4);
+        while (!done.Task.IsCompleted && !loop.Failed && DateTime.UtcNow < until)
+            await Task.WhenAny(done.Task, Task.Delay(200, ct));
         if (loop.Failed) return null;
         lock (output)
         {

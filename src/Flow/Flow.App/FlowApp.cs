@@ -54,7 +54,7 @@ internal sealed class FlowApp
         _introPending = autostart;
     }
 
-    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _panel, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow, _island }
+    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _panel, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow, _island, _ctx }
         .Concat(_pickers)
         .Where(s => s is { IsClosed: false }).Cast<WebSurface>();
 
@@ -125,6 +125,7 @@ internal sealed class FlowApp
             return null;
         };
         Services.Lyrics.YouTubeMusicSource.LyricsPageId = Pear.LyricsPageIdAsync;
+        Services.Lyrics.YouTubeMusicSource.BrowseThroughPear = Pear.BrowseRawAsync;
 
         await Media.StartAsync();
         _ = RefreshVolumeAsync();
@@ -489,12 +490,22 @@ internal sealed class FlowApp
         else from?.Post(new { type = "toast", text = "YouTube Music에서 그 곡을 찾지 못했어요" });
     }
 
-    void SetBLook(string look)
+    void SetIsland(bool on)
     {
-        S.BLook = look;
+        S.IslandOn = on;
         FlowSettings.Save();
-        Log.Write($"B look: {look}");
-        if (_applied != "B") ApplyMode("B", auto: false); else Arrange();
+        Log.Write($"island {(on ? "on" : "off")}");
+        Arrange();
+        PushModes();
+        PushSettingsIfOpen();
+    }
+
+    void SetStrip(bool on)
+    {
+        S.StripOn = on;
+        FlowSettings.Save();
+        Arrange();
+        PushModes();
         PushSettingsIfOpen();
     }
 
@@ -574,7 +585,7 @@ internal sealed class FlowApp
             FlowSettings.Save();
             if (_panel is { IsClosed: false }) SendRecent(_panel);
         }
-        var next = await Pear.NextSongAsync();
+        var next = await Pear.NextSongAsync() ?? await NextFromQueueAsync();
         _nextSong = next;
         Broadcast(new { type = "next", title = next?.Title, artist = next?.Artist, image = next?.Image });
     }
@@ -1148,15 +1159,14 @@ internal sealed class FlowApp
 
         Screen? Picked(string m) => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(m) ?? "");
 
-        // B's look: the widget card, or the island at the top of the screen (the tour always uses the widget)
-        var islandLook = S.BLook == "island" && !_touring;
-        var islandOn = !hidden && !S.WidgetClosed && mode == "B" && islandLook;
+        // 섬: its own switch, in every mode (alone in D); never over a full-screen game
         var islandScreen = Picked("B") ?? work;
-        if (islandOn && !(fs != null && fs.Device == islandScreen.Device)) _ = ShowIslandAsync(islandScreen);
+        var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !(fs != null && fs.Device == islandScreen.Device);
+        if (islandOn) _ = ShowIslandAsync(islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
 
         // Widget (B)
-        var widgetOn = !hidden && !S.WidgetClosed && mode == "B" && !islandLook;
+        var widgetOn = !hidden && !S.WidgetClosed && mode == "B" && (S.WidgetOn || _touring);
         if (widgetOn && _widget != null)
         {
             _widget.PlaceFor(null);
@@ -1171,7 +1181,7 @@ internal sealed class FlowApp
         else if (_widget is { IsShown: true }) _widget.Hide();
 
         // Taskbar lyrics (B only)
-        var stripOn = !hidden && mode == "B" && _strip is { CanShow: true };
+        var stripOn = !hidden && mode == "B" && S.StripOn && _strip is { CanShow: true };
         if (stripOn && _strip != null)
         {
             _strip.Place();
@@ -1243,7 +1253,7 @@ internal sealed class FlowApp
     async Task ShowIslandAsync(Screen screen)
     {
         if (await EnsureIslandAsync() is not { } isl) return;
-        if (_applied == "B" && S.BLook == "island" && !S.HiddenAll && !_touring) isl.SetPersistent(true, screen);
+        if (S.IslandOn && !S.HiddenAll && !_touring) isl.SetPersistent(true, screen);
     }
 
     Screen FlyoutScreen() => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
@@ -1273,6 +1283,16 @@ internal sealed class FlowApp
     }
 
     PearClient.SongRef? _nextSong;
+
+    /// <summary>The song after the current one in Pear's queue.</summary>
+    async Task<PearClient.SongRef?> NextFromQueueAsync()
+    {
+        var q = await Pear.QueueAsync();
+        if (q is not { Count: > 0 }) return null;
+        var cur = q.FindIndex(i => i.IsCurrent);
+        var n = cur >= 0 && cur + 1 < q.Count ? q[cur + 1] : null;
+        return n?.VideoId is { } id ? new PearClient.SongRef(id, n.Title, n.Artist ?? "", n.ThumbnailUrl, null) : null;
+    }
     string? _upNextShownFor;
 
     /// <summary>Once a second: about 10 s before the end, a quiet "다음 곡" on the island.</summary>
@@ -1284,8 +1304,20 @@ internal sealed class FlowApp
         var left = (now.DurationMs - Media.PositionNow()) / 1000;
         if (left is > 11 or < 7) return;
         _upNextShownFor = now.Key;
-        if (_nextSong is { } n && !SameTitle(n.Title, now.Title))
-            Flash(new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 4500 });
+        _ = ShowUpNextAsync(now);
+    }
+
+    async Task ShowUpNextAsync(NowPlaying now)
+    {
+        var n = now.IsPear ? await Pear.NextSongAsync() ?? await NextFromQueueAsync() ?? _nextSong : null;
+        if (n == null || SameTitle(n.Title, now.Title) || Media.Current.Key != now.Key) { Log.Write("up next: no next song known"); return; }
+        Log.Write($"up next: {n.Title}");
+        var msg = new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 };
+        // on the island (when it's on), and always on the widget / taskbar lyrics too
+        if (_island is { Persistent: true, IsShown: true } || _widget is not { IsShown: true } && _strip is not { IsShown: true }) Flash(msg);
+        var up = new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image };
+        _widget?.Post(up);
+        _strip?.Post(up);
     }
 
     // ---------------------------------------------------------------- 따라갈 플레이어
@@ -1388,7 +1420,7 @@ internal sealed class FlowApp
 
     void PopToast()
     {
-        if (_island is { Persistent: true } && _applied == "B") { if (S.SongToast) Flash(new { type = "flash", kind = "media", ms = 3200 }); return; }
+        if (_island is { Persistent: true, IsShown: true }) { if (S.SongToast) Flash(new { type = "flash", kind = "media", ms = 3200 }); return; }
         if (!S.SongToast || S.HiddenAll || _applied == "D" || _toast == null) return;
         if (_fullscreen != null && _applied != "C") return; // never over a game
         Screen screen;
@@ -1456,6 +1488,8 @@ internal sealed class FlowApp
             _panel ??= new PanelSurface(this);
             if (!_panel.IsReady) await _panel.InitAsync();
             if (S.MediaFlyout || S.UpNext) await EnsureIslandAsync();
+            _ctx ??= new ContextMenuSurface(this);
+            if (!_ctx.IsReady) await _ctx.InitAsync();
         }
         catch (Exception ex) { Log.Write($"prewarm: {ex.Message}"); }
     }
@@ -1592,6 +1626,7 @@ internal sealed class FlowApp
         node.Remove("pearToken");
         node.Remove("lastSong");
         node.Remove("recentSongs");
+        node.Remove("bLook");
         node["pearDiscord"] = PearPlugins.IsEnabled("discord");
         node["pearCrossfade"] = PearPlugins.IsEnabled("crossfade");
         to.Post(new
@@ -1646,7 +1681,9 @@ internal sealed class FlowApp
             case "pearHidden": S.PearHidden = B(); break;
             case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
             case "songToast": S.SongToast = B(); break;
-            case "bLook": S.BLook = Str() == "island" ? "island" : "widget"; FlowSettings.Save(); if (_applied == "B") Arrange(); break;
+            case "islandOn": SetIsland(B()); break;
+            case "stripOn": SetStrip(B()); break;
+            case "widgetOn": S.WidgetOn = B(); S.WidgetClosed = false; FlowSettings.Save(); Arrange(); PushModes(); break;
             case "mediaFlyout": S.MediaFlyout = B(); if (S.MediaFlyout) { MediaKeys.Start(); Audio.WatchSpeakerVolume(); } else MediaKeys.Stop(); break;
             case "upNext": S.UpNext = B(); break;
             case "stageReactive": S.StageReactive = B(); UpdateStageReactive(); break;
@@ -1786,7 +1823,7 @@ internal sealed class FlowApp
     }
 
     enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit, HideWidget, Panel,
-        SleepOff, Sleep15, Sleep30, Sleep45, Sleep60, Sleep90, SleepSong, Recognize, LookWidget, LookIsland }
+        SleepOff, Sleep15, Sleep30, Sleep45, Sleep60, Sleep90, SleepSong, Recognize, IslandToggle, StripToggle, WidgetToggle }
 
     Services.MenuItem SleepMenu()
     {
@@ -1840,8 +1877,8 @@ internal sealed class FlowApp
             {
                 new((int)Cmd.Auto, "자동", S.AutoMode),
                 Services.MenuItem.Separator,
-                new((int)Cmd.LookWidget, "B 모양 · 위젯", S.BLook == "widget"),
-                new((int)Cmd.LookIsland, "B 모양 · 섬 (화면 위 가운데)", S.BLook == "island"),
+                new((int)Cmd.IslandToggle, "섬 (화면 위 가운데)", S.IslandOn),
+                new((int)Cmd.StripToggle, "작업표시줄 가사", S.StripOn),
                 Services.MenuItem.Separator,
                 new((int)Cmd.ModeA, "A 감상형" + Key("modeA"), _applied == "A"),
                 new((int)Cmd.ModeB, "B 작업형" + Key("modeB"), _applied == "B"),
@@ -1855,7 +1892,25 @@ internal sealed class FlowApp
         items.Add(PlayerMenu());
         items.Add(new((int)Cmd.Settings, "설정"));
         items.Add(new((int)Cmd.HideWidget, "위젯 숨기기"));
-        Run((Cmd)PopupMenu.Show(_host.Handle, items));
+        ShowMenu(items);
+    }
+
+    ContextMenuSurface? _ctx;
+
+    /// <summary>Flow's own menu at the pointer (the plain Windows one only if that can't open).</summary>
+    async void ShowMenu(List<Services.MenuItem> items)
+    {
+        try
+        {
+            if (_ctx is not { IsClosed: false }) { _ctx = new ContextMenuSurface(this); await _ctx.InitAsync(); }
+            else if (!_ctx.IsReady) await _ctx.Ready;
+            _ctx.Open(items, id => Run((Cmd)id));
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"menu failed, using the Windows one: {ex.Message}");
+            Run((Cmd)PopupMenu.Show(_host.Handle, items));
+        }
     }
 
     void ShowTrayMenu()
@@ -1875,6 +1930,10 @@ internal sealed class FlowApp
             new((int)Cmd.ModeD, "D 숨김" + Key("modeD"), _applied == "D"),
             new((int)Cmd.HideAll, "가사 창 모두 숨기기" + Key("hideAll"), S.HiddenAll),
             Services.MenuItem.Separator,
+            new((int)Cmd.IslandToggle, "섬 (화면 위 가운데)", S.IslandOn),
+            new((int)Cmd.WidgetToggle, "위젯", S.WidgetOn),
+            new((int)Cmd.StripToggle, "작업표시줄 가사", S.StripOn),
+            Services.MenuItem.Separator,
             new(0, "위젯", Children: SizeAndStyleItems().ToList()),
             new((int)Cmd.LyricsWindow, "가사 창 열기"),
             new((int)Cmd.Fix, "가사 고치기"),
@@ -1886,7 +1945,7 @@ internal sealed class FlowApp
             Services.MenuItem.Separator,
             new((int)Cmd.Quit, "Flow 끝내기"),
         };
-        Run((Cmd)PopupMenu.Show(_host.Handle, items));
+        ShowMenu(items);
     }
 
     void Run(Cmd cmd)
@@ -1931,8 +1990,9 @@ internal sealed class FlowApp
             case Cmd.Sleep90: SetSleep(90); break;
             case Cmd.SleepSong: SetSleep(-1); break;
             case Cmd.Recognize: RecognizeNow(); break;
-            case Cmd.LookWidget: SetBLook("widget"); break;
-            case Cmd.LookIsland: SetBLook("island"); break;
+            case Cmd.IslandToggle: SetIsland(!S.IslandOn); break;
+            case Cmd.StripToggle: SetStrip(!S.StripOn); break;
+            case Cmd.WidgetToggle: S.WidgetOn = !S.WidgetOn; S.WidgetClosed = false; FlowSettings.Save(); Arrange(); PushModes(); PushSettingsIfOpen(); break;
             case >= (Cmd)PlayerCmdBase: ChoosePlayer((int)cmd - PlayerCmdBase - 1); break;
         }
     }

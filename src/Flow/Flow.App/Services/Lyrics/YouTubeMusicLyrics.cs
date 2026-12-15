@@ -18,6 +18,8 @@ internal sealed class YouTubeMusicSource : ILyricsSource
     public static Func<SongQuery, CancellationToken, Task<string?>>? CurrentVideoId;
     /// <summary>Set by Flow: the lyrics page id ("MPLYt…") of a video, through Pear's signed-in YouTube Music.</summary>
     public static Func<string, Task<string?>>? LyricsPageId;
+    /// <summary>Set by Flow: a YouTube Music page through Pear (the plain lyrics text, if timed ones can't be had).</summary>
+    public static Func<string, Task<JsonElement?>>? BrowseThroughPear;
 
     const string Api = "https://music.youtube.com/youtubei/v1/";
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
@@ -32,38 +34,75 @@ internal sealed class YouTubeMusicSource : ILyricsSource
         pageId ??= await PageIdDirectAsync(videoId, ct);
         if (string.IsNullOrEmpty(pageId)) { Log.Write($"lyrics: YouTube Music has no lyrics page for {q.Title}"); return []; }
 
-        // 1) timed lines, as the phone app gets them
+        // 1) timed lines, as YouTube Music's phone app gets them (the way ytmusicapi does)
         var lines = new List<LyricLine>();
-        if (await PostAsync("browse", new { browseId = pageId, context = new { client = new { clientName = "26", clientVersion = "7.01.05", hl = "ko" } } }, ct) is { } timed)
+        var visitor = await VisitorIdAsync(ct);
+        foreach (var client in new object[]
         {
-            foreach (var t in FindArrays(timed, "timedLyricsData"))
-            {
-                foreach (var l in t.EnumerateArray())
-                {
-                    var text = Str(l, "lyricLine")?.Trim() ?? "";
-                    if (!l.TryGetProperty("cueRange", out var cue)) continue;
-                    if (!double.TryParse(Str(cue, "startTimeMilliseconds"), out var s)) continue;
-                    double.TryParse(Str(cue, "endTimeMilliseconds"), out var e);
-                    lines.Add(new LyricLine(s, e > s ? e : s + 3000, text == "♪" ? "" : text));
-                }
-                if (lines.Count > 0) break;
-            }
+            new { clientName = "ANDROID_MUSIC", clientVersion = "7.21.50", hl = "ko", gl = "KR" },
+            new { clientName = "26", clientVersion = "7.01.05", hl = "ko", gl = "KR" },
+        })
+        {
+            if (await PostAsync("browse", new { browseId = pageId, context = new { client } }, visitor, ct) is not { } timed) continue;
+            lines = TimedLines(timed);
             if (lines.Count == 0) lines = PlainLines(timed);
+            if (lines.Count > 0) break;
         }
-        // 2) the plain text, as the website shows it
-        if (lines.Count == 0 && await PostAsync("browse", new { browseId = pageId, context = WebClient }, ct) is { } plain)
-            lines = PlainLines(plain);
+        // 2) the plain text, as the website shows it: through Pear (signed in), else directly
+        if (lines.Count == 0 && BrowseThroughPear != null && await BrowseThroughPear(pageId) is { } viaPear) lines = PlainLines(viaPear);
+        if (lines.Count == 0 && await PostAsync("browse", new { browseId = pageId, context = WebClient }, visitor, ct) is { } plain) lines = PlainLines(plain);
         if (lines.Count == 0) { Log.Write($"lyrics: YouTube Music lyrics page {pageId} gave no lines"); return []; }
 
         // the song's own name and length: this is the recording that is playing
         return [LyricsConvert.Make(q, Id, videoId, q.Title, q.Artist, q.DurationMs > 0 ? (double?)q.DurationMs : null, lines)];
     }
 
-    static object WebClient => new { client = new { clientName = "WEB_REMIX", clientVersion = "1.20241127.01.00", hl = "ko" } };
+    static object WebClient => new { client = new { clientName = "WEB_REMIX", clientVersion = "1." + DateTime.UtcNow.AddDays(-2).ToString("yyyyMMdd") + ".01.00", hl = "ko", gl = "KR" } };
+
+    static List<LyricLine> TimedLines(JsonElement root)
+    {
+        var lines = new List<LyricLine>();
+        foreach (var t in FindArrays(root, "timedLyricsData"))
+        {
+            foreach (var l in t.EnumerateArray())
+            {
+                var text = Str(l, "lyricLine")?.Trim() ?? "";
+                if (!l.TryGetProperty("cueRange", out var cue)) continue;
+                if (!double.TryParse(Str(cue, "startTimeMilliseconds"), out var start)) continue;
+                double.TryParse(Str(cue, "endTimeMilliseconds"), out var end);
+                lines.Add(new LyricLine(start, end > start ? end : start + 3000, text == "♪" ? "" : text));
+            }
+            if (lines.Count > 0) break;
+        }
+        return lines;
+    }
+
+    static string? _visitor;
+    static DateTime _visitorAt;
+
+    /// <summary>YouTube Music's visitor id (from its home page), which its API expects from apps that aren't signed in.</summary>
+    static async Task<string?> VisitorIdAsync(CancellationToken ct)
+    {
+        if (_visitor != null && DateTime.UtcNow - _visitorAt < TimeSpan.FromHours(6)) return _visitor;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://music.youtube.com/");
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            using var r = await Http.SendAsync(req, ct);
+            var html = await r.Content.ReadAsStringAsync(ct);
+            var m = System.Text.RegularExpressions.Regex.Match(html, "\"VISITOR_DATA\"\\s*:\\s*\"([^\"]+)\"");
+            if (m.Success) { _visitor = m.Groups[1].Value; _visitorAt = DateTime.UtcNow; }
+            else Log.Write("lyrics: YouTube Music visitor id not found");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"lyrics: YouTube Music home failed: {ex.Message}"); }
+        return _visitor;
+    }
+
+    const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0";
 
     /// <summary>Without Pear: the "lyrics" tab of the song's watch page.</summary>
     static async Task<string?> PageIdDirectAsync(string videoId, CancellationToken ct) =>
-        await PostAsync("next", new { videoId, context = WebClient }, ct) is { } next ? LyricsTab(next) : null;
+        await PostAsync("next", new { videoId, context = WebClient }, await VisitorIdAsync(ct), ct) is { } next ? LyricsTab(next) : null;
 
     /// <summary>The browse id of the lyrics tab in a "next" (watch page) answer.</summary>
     public static string? LyricsTab(JsonElement root)
@@ -90,18 +129,20 @@ internal sealed class YouTubeMusicSource : ILyricsSource
         return [];
     }
 
-    static async Task<JsonElement?> PostAsync(string path, object body, CancellationToken ct)
+    static async Task<JsonElement?> PostAsync(string path, object body, string? visitor, CancellationToken ct)
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, Api + path + "?prettyPrint=false")
+            using var req = new HttpRequestMessage(HttpMethod.Post, Api + path + "?alt=json")
             {
                 Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
             };
-            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            req.Headers.TryAddWithoutValidation("Accept", "*/*");
             req.Headers.TryAddWithoutValidation("Origin", "https://music.youtube.com");
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            if (!string.IsNullOrEmpty(visitor)) req.Headers.TryAddWithoutValidation("X-Goog-Visitor-Id", visitor);
             using var r = await Http.SendAsync(req, ct);
-            if (!r.IsSuccessStatusCode) return null;
+            if (!r.IsSuccessStatusCode) { Log.Write($"lyrics: YouTube Music {path} answered {(int)r.StatusCode}"); return null; }
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
             return doc.RootElement.Clone();
         }
