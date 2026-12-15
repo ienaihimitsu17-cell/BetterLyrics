@@ -37,6 +37,7 @@ internal sealed class FlowApp
     LyricsState? _lyrics;
     object? _lastSongMessage, _lastLyricsMessage;
     object? _lastVolumeMessage, _lastLikedMessage;
+    VolumeController _volume = null!;
     RecentSong? _continueFrom; // what was playing when Flow last ran
 
     public MediaService Media { get; } = new();
@@ -73,6 +74,10 @@ internal sealed class FlowApp
         Log.Write($"--- Flow {typeof(FlowApp).Assembly.GetName().Version} starting{(_autostart ? " (with Windows)" : "")}");
         FlowSettings.Load();
         _continueFrom = S.LastSong;
+        _volume = new VolumeController(Pear, S.LastVolume, PearPlugins.IsEnabled("crossfade"));
+        _volume.Changed += ShowVolume;
+        _volume.Confirmed += level => { S.LastVolume = level; FlowSettings.Save(); };
+        _volume.Diverged += VolumeDiverged;
 
         _host.Message += OnHostMessage;
         _hotkeys = new Hotkeys(_host);
@@ -83,7 +88,7 @@ internal sealed class FlowApp
         _tray.LeftClick += ShowHome;
         _tray.RightClick += ShowTrayMenu;
 
-        if (S.PearWithFlow) PearProcess.EnsureRunning(S.PearHidden);
+        if (S.PearWithFlow) EnsurePear();
         Startup.Apply(S.StartWithWindows);
 
         Media.Changed += OnSongChanged;
@@ -130,7 +135,6 @@ internal sealed class FlowApp
         Log.Write(PearPlugins.VolumeReport());
         await Media.StartAsync();
         if (_quitting) return;
-        _ = RefreshVolumeAsync();
         StartVolumePolling();
         _idleTimer = UiThread.Every(TimeSpan.FromMinutes(1), ReleaseIdleScreens);
         MediaKeys.Pressed += OnMediaKey;
@@ -204,7 +208,12 @@ internal sealed class FlowApp
 
     void OnSongChanged(NowPlaying now)
     {
+        if (_quitting) return;
         var changed = _lastSongMessage == null || now.Key != _lyricsKey;
+        var connected = now.IsPear && !_volume.IsPear;
+        _volume.Player(now.IsPear, now.Playing, changed);
+        if (_volume.Fading && !now.Playing && Media.IsPaused) _volume.EndFade(paused: true);
+        if (connected || (changed && now.IsPear)) _ = _volume.RefreshAsync(connected ? 12 : 0);
         _lastSongMessage = new
         {
             type = "song",
@@ -230,7 +239,6 @@ internal sealed class FlowApp
                 _ = RefreshLikedAsync();
                 _ = RememberSongAsync();
                 _ = LoadSharpArtAsync(now.Key);
-                _ = RefreshVolumeAsync(0);
                 if (_panel is { IsShown: true }) { _ = SendQueueAsync(_panel); _ = SendRelatedAsync(_panel); }
             }
             if (changed && !string.IsNullOrEmpty(now.Title)) PopToast();
@@ -469,7 +477,6 @@ internal sealed class FlowApp
     DateTime? _sleepAt;
     bool _sleepEndOfSong;
     string? _sleepSongKey;
-    int? _sleepFadeFrom;
     const double SleepFadeSeconds = 8;
 
     // ---------------------------------------------------------------- 지금 나오는 곡 찾기
@@ -534,7 +541,7 @@ internal sealed class FlowApp
     /// <summary>minutes &gt; 0: after that long; -1: when this song ends; 0: off.</summary>
     public void SetSleep(int minutes)
     {
-        StopSleepFade();
+        _volume.EndFade();
         _sleepEndOfSong = minutes < 0;
         _sleepAt = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
         _sleepSongKey = minutes < 0 ? Media.Current.Key : null;
@@ -558,6 +565,7 @@ internal sealed class FlowApp
     /// <summary>Once a second (from ModeTick).</summary>
     void SleepTick()
     {
+        if (_volume.AwaitingPause && Media.Current.IsPear && Media.IsPaused) _volume.EndFade(paused: true);
         if (_sleepAt == null && !_sleepEndOfSong) return;
         var now = Media.Current;
         double left;
@@ -568,30 +576,27 @@ internal sealed class FlowApp
         }
         else left = (_sleepAt!.Value - DateTime.UtcNow).TotalSeconds;
 
-        if (left > SleepFadeSeconds) return;
-        if (now.Playing && left > 0.9 && PearVolume && _vol is int v)
+        // A backward seek or manual pause interrupts the fade, not the end-of-song timer.
+        if (left > SleepFadeSeconds)
         {
-            _sleepFadeFrom ??= v;
-            _ownVolumeUntil = DateTime.UtcNow.AddSeconds(3); // the fading level is not the user's volume
-            _ = SendVolumeAsync((int)Math.Round(_sleepFadeFrom.Value * Math.Clamp((left - 0.9) / (SleepFadeSeconds - 0.9), 0, 1)));
+            _volume.EndFade();
             return;
         }
-        if (left > 0.9) return;
-        // time: pause, then put the volume back
+        if (!now.Playing && (left > 0.9 || (_sleepEndOfSong && now.Key == _sleepSongKey)))
+        {
+            if (_volume.Fading && now.IsPear && Media.IsPaused) _volume.EndFade(paused: true);
+            return;
+        }
+        if (left > 0.9)
+        {
+            if (now.IsPear) _volume.Fade((left - 0.9) / (SleepFadeSeconds - 0.9));
+            return;
+        }
         _sleepAt = null;
         _sleepEndOfSong = false;
-        Log.Write("sleep timer: paused");
-        if (now.Playing) _ = Media.TogglePlayAsync();
-        UiThread.After(TimeSpan.FromSeconds(1.2), StopSleepFade);
+        _volume.WaitForPause();
+        _ = Media.PauseAsync();
         PushSleep();
-    }
-
-    void StopSleepFade()
-    {
-        if (_sleepFadeFrom is not int from) return;
-        _sleepFadeFrom = null;
-        _ownVolumeUntil = DateTime.UtcNow.AddSeconds(3);
-        _ = SendVolumeAsync(from);
     }
 
     async Task RememberSongAsync()
@@ -627,164 +632,80 @@ internal sealed class FlowApp
     }
 
     // ---------------------------------------------------------------- volume
-    // Flow keeps its own idea of Pear's volume and mute switch (_vol, _muted) and changes it only by what it does
-    // itself or by a real change in what Pear reports. Pear's report can lag or never come (it only updates when
-    // its player says so), so Flow never takes an unchanged old report over what it just set, and every step
-    // (keys, wheel, ↑/↓ in any screen) is counted from Flow's value, not from whatever a screen last showed.
-    int? _vol;
-    bool _muted;
-    int? _reportVol;
-    bool? _reportMuted;
-    DateTime _ownVolumeUntil;
-
-    void ShowVolume(bool show = false)
+    void EnsurePear()
     {
-        var value = _vol ?? -1; // -1: not known yet (the screens then don't pretend it is 0)
-        _lastVolumeMessage = new { type = "volume", value, muted = _muted };
-        if (show && _vol != null) Broadcast(new { type = "volume", value, muted = _muted, show = true });
+        if (!PearProcess.IsRunning()) _volume.Reset(starting: true);
+        PearProcess.EnsureRunning(S.PearHidden);
+    }
+
+    void ShowVolume(bool show)
+    {
+        var value = _volume.Level ?? -1;
+        var muted = _volume.Muted;
+        _lastVolumeMessage = new { type = "volume", value, muted };
+        if (show && value >= 0) Broadcast(new { type = "volume", value, muted, show = true });
         else Broadcast(_lastVolumeMessage);
     }
 
-    /// <summary>Asks Pear for its volume. Until Pear answers (it may still be starting) it asks again.</summary>
-    async Task RefreshVolumeAsync(int tries = 12)
-    {
-        var r = await Pear.GetVolumeAsync();
-        for (var i = 0; i < tries && r?.Level == null && r?.Muted != true; i++)
-        {
-            await Task.Delay(5000);
-            if (_quitting) return;
-            r = await Pear.GetVolumeAsync();
-        }
-        if (_quitting || r is not { } report) return;
-        if (report.Level == null && !report.Muted)
-        {
-            // Only a full retry cycle ending in an empty reply can restore a saved level.
-            // A failed request or a single poll says nothing about the player's current volume.
-            if (tries > 0 && _reportMuted == null && _vol == null && !_muted && PearVolume
-                && S.LastVolume is int saved and >= 0 and <= 100)
-            {
-                _vol = saved;
-                ShowVolume();
-                await SendVolumeAsync(saved);
-            }
-            return;
-        }
-        var changed = report.Level != _reportVol || report.Muted != _reportMuted;
-        if (changed) Log.Write($"volume: Pear says {report.Level}{(report.Muted ? " (muted)" : "")}; Flow shows {(_vol?.ToString() ?? "?")}{(DateTime.UtcNow < _ownVolumeUntil ? " (just set by Flow)" : "")}");
-        _reportVol = report.Level;
-        _reportMuted = report.Muted;
-        if (DateTime.UtcNow < _ownVolumeUntil) return; // Flow just changed it: Pear's answer may still be the old one
-        if (_vol == null || changed)
-        {
-            if (_vol == report.Level && _muted == report.Muted) return;
-            _vol = report.Level;
-            _muted = report.Muted;
-            ShowVolume();
-        }
-    }
-
-    /// <summary>Every few seconds while Flow is on screen: picks up a volume changed inside Pear itself.</summary>
     void StartVolumePolling()
     {
         _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(4), () =>
         {
-            if (_quitting || !Media.Current.IsPear || !Live.Any(x => x.IsShown)) return;
-            _ = RefreshVolumeAsync(0);
+            if (!_quitting && Media.Current.IsPear && Live.Any(x => x.IsShown)) _ = _volume.RefreshAsync();
         });
     }
 
-    void OwnVolumeChange()
+    static void SystemVolumeKey(byte key)
     {
-        _ownVolumeUntil = DateTime.UtcNow.AddSeconds(2.5);
-        var version = ++_volumeSaveVersion;
-        UiThread.After(TimeSpan.FromSeconds(2), () => { if (version == _volumeSaveVersion && _vol is int v && S.LastVolume != v) { S.LastVolume = v; FlowSettings.Save(); } });
-    }
-    int _volumeSaveVersion;
-
-    bool PearVolume => Media.Current.IsPear;
-
-    /// <summary>음소거 (M key, the speaker icon): Pear's own mute switch, so the volume level is kept.</summary>
-    public async Task ToggleMuteAsync()
-    {
-        if (!PearVolume)
-        {
-            Native.keybd_event(0xAD, 0, 0, 0); // VK_VOLUME_MUTE for other players
-            Native.keybd_event(0xAD, 0, 2, 0);
-            return;
-        }
-        await SetMutedAsync(!_muted);
-    }
-
-    async Task SetMutedAsync(bool muted)
-    {
-        if (_muted == muted) return;
-        _muted = muted;
-        OwnVolumeChange();
-        ShowVolume();
-        if (!await Pear.ToggleMuteAsync()) Log.Write("mute: Pear did not take it");
-    }
-
-    /// <summary>Wheel, ↑/↓, Ctrl+Alt+↑/↓: Pear's volume in steps; other players get the system volume keys.</summary>
-    public async Task NudgeVolumeAsync(int step, bool flash = false)
-    {
-        if (PearVolume)
-        {
-            if (_vol == null) await RefreshVolumeAsync(0);
-            if (!PearVolume || _vol is not int from) return;
-            await ChangeVolumeAsync(Math.Clamp(from + step, 0, 100), show: true, final: true);
-            if (flash && S.MediaFlyout && PearVolume && _vol is int v)
-                Flash(new { type = "flash", kind = "volume", level = v, muted = _muted });
-            return;
-        }
-        byte key = step > 0 ? (byte)0xAF : (byte)0xAE; // VK_VOLUME_UP / DOWN
         Native.keybd_event(key, 0, 0, 0);
         Native.keybd_event(key, 0, 2 /* KEYUP */, 0);
     }
 
-    public Task SetVolumeAsync(int value, bool final) => ChangeVolumeAsync(Math.Clamp(value, 0, 100), show: !final, final);
-
-    async Task ChangeVolumeAsync(int value, bool show, bool final)
+    public Task ToggleMuteAsync()
     {
-        if (!PearVolume) return; // system keys only support relative changes
-        _vol = value;
-        OwnVolumeChange();
-        ShowVolume(show);
-        if (final && _muted) await SetMutedAsync(false); // turning it up or down also unmutes
-        if (PearVolume) await SendVolumeAsync(value);
+        if (Media.Current.IsPear) return _volume.ToggleAsync();
+        SystemVolumeKey(0xAD);
+        return Task.CompletedTask;
     }
 
-    int? _volumeTarget;
-    bool _volumeSending;
-
-    /// <summary>
-    /// Sends volume changes one at a time and always ends on the newest value, so a fast drag or quick wheel
-    /// turns never leave Pear on an older value that happened to arrive last.
-    /// </summary>
-    async Task SendVolumeAsync(int value)
+    public async Task NudgeVolumeAsync(int step, bool flash = false)
     {
-        _volumeTarget = value;
-        if (_volumeSending) return;
-        _volumeSending = true;
-        try
+        if (!Media.Current.IsPear)
         {
-            int sent = -1;
-            while (_volumeTarget is int want && want != sent)
-            {
-                if (!await Pear.SetVolumeAsync(want)) Log.Write($"volume: Pear did not take {want}");
-                sent = want;
-            }
-            if (_sleepFadeFrom == null) // read it back: does Pear hold what Flow set? (logged when it doesn't)
-                UiThread.After(TimeSpan.FromSeconds(1.2), async () =>
-                {
-                    if (await Pear.GetVolumeAsync() is { Level: int back } && Math.Abs(back - sent) > 2 && _volumeTarget == null)
-                        Log.Write($"volume: Flow set {sent} but Pear reports {back}");
-                });
+            SystemVolumeKey(step > 0 ? (byte)0xAF : (byte)0xAE);
+            return;
         }
-        finally
+        await _volume.NudgeAsync(step);
+        if (flash && S.MediaFlyout && Media.Current.IsPear && _volume.Level is int v)
+            Flash(new { type = "flash", kind = "volume", level = v, muted = _volume.Muted });
+    }
+
+    public Task SetVolumeAsync(int value, bool final) =>
+        Media.Current.IsPear ? _volume.SetAsync(value, final) : Task.CompletedTask;
+
+    bool _warnedCrossfade, _warningPending;
+
+    void VolumeDiverged()
+    {
+        _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
+        if (!_warnedCrossfade && _volume.Crossfade) _warningPending = true;
+        ShowVolumeWarning();
+    }
+
+    void ShowVolumeWarning()
+    {
+        if (!_warningPending || _quitting || S.HiddenAll || _touring || _toast is not { IsReady: true, IsClosed: false }) return;
+        var screen = Screens.Roles().Work;
+        if (_fullscreen?.Device == screen.Device)
         {
-            _volumeSending = false;
-            _volumeTarget = null;
+            var free = Screens.All().FirstOrDefault(s => s.Device != screen.Device);
+            if (free == null) return;
+            screen = free;
         }
+        _warningPending = false;
+        if (!_volume.Crossfade) return;
+        _warnedCrossfade = true;
+        _toast.Pop(screen, S.ToastPosition, warning: true);
     }
 
     /// <summary>Playback commands shared by every screen.</summary>
@@ -1427,6 +1348,7 @@ internal sealed class FlowApp
         var fsNow = Screens.OwnWindowInFront() ? _fullscreen : Screens.FullscreenScreen();
         var fsChanged = fsNow?.Device != _fullscreen?.Device;
         _fullscreen = fsNow;
+        ShowVolumeWarning();
 
         var idle = Native.IdleSeconds();
         _desired = fsNow != null && S.AutoGame ? "C" : S.AutoIdle && idle >= S.IdleMinutes * 60 ? "A" : "B";
@@ -1688,10 +1610,14 @@ internal sealed class FlowApp
     {
         var name = id == "discord" ? "Discord에 듣는 곡 표시" : "크로스페이드";
         if (PearProcess.IsRunning()) from.Post(new { type = "toast", text = $"{name}를 바꾸려고 Pear를 잠깐 다시 켜요" });
+        _volume.Reset(starting: true);
         var ok = await PearPlugins.SetAsync(id, on, Pear);
+        if (_quitting) return;
+        _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
+        _volume.Reset(starting: true);
         from.Post(new { type = "toast", text = ok ? $"{name} {(on ? "켰어요" : "껐어요")}" : $"{name}를 바꾸지 못했어요 · 로그를 봐 주세요" });
         if (ok && on && id == "discord") Log.Write("Discord: needs the Discord app running on this PC");
-        UiThread.After(TimeSpan.FromSeconds(4), () => _ = RefreshVolumeAsync());
+        _ = _volume.RefreshAsync(12);
         PushSettingsIfOpen();
     }
 
@@ -1831,10 +1757,15 @@ internal sealed class FlowApp
                 break;
             case "hotkeysDefault": S.Hotkeys = Hotkeys.Defaults(); _hotkeys?.Apply(); break;
             // 연결
-            case "pearWithFlow": S.PearWithFlow = B(); if (S.PearWithFlow) PearProcess.EnsureRunning(S.PearHidden); break;
+            case "pearWithFlow": S.PearWithFlow = B(); if (S.PearWithFlow) EnsurePear(); break;
             case "pearOnly": S.PearOnly = B(); Media.Refresh(); break;
-            case "pearPort": S.PearPort = Math.Clamp(I(), 1, 65535); Pear.Forget(); break;
-            case "pearReconnect": Pear.Forget(); _ = RefreshVolumeAsync(); break;
+            case "pearPort":
+            case "pearReconnect":
+                if (key == "pearPort") S.PearPort = Math.Clamp(I(), 1, 65535);
+                Pear.Forget();
+                _volume.Reset(starting: true);
+                _ = _volume.RefreshAsync(12);
+                break;
             // 도움말 · 정보
             case "hints": S.Hints = B(); break;
             case "openLogs": Shell.Open(FlowPaths.Logs); break;
@@ -1862,7 +1793,7 @@ internal sealed class FlowApp
     public async Task CheckSetupAsync(FirstRunSurface to)
     {
         to.Post(new { type = "checks", pear = (bool?)null, signedIn = (bool?)null, lyrics = (bool?)null });
-        if (S.PearWithFlow) PearProcess.EnsureRunning(S.PearHidden);
+        if (S.PearWithFlow) EnsurePear();
         bool? pear = null;
         for (var i = 0; i < 6 && pear != true; i++)
         {
@@ -2107,6 +2038,7 @@ internal sealed class FlowApp
         _modeTimer?.Dispose();
         _idleTimer?.Dispose();
         _volumeTimer?.Dispose();
+        _volume.Player(false, false, false);
         _syncTimer?.Dispose();
         _hotkeys?.Release();
         _tray?.Dispose();

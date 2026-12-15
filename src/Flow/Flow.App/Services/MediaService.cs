@@ -262,6 +262,32 @@ internal sealed class MediaService
     /// <summary>Picks the session again (after "Pear만 읽기" changed).</summary>
     public void Refresh() => QueueRefresh(pickSession: true);
 
+    public bool IsPaused
+    {
+        get
+        {
+            try
+            {
+                var session = _session;
+                if (session == null || session.SourceAppUserModelId != Current.Source) return false;
+                return session.GetPlaybackInfo()?.PlaybackStatus is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused
+                    or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped;
+            }
+            catch (Exception) { return false; } // a disappearing session is not a pause confirmation
+        }
+    }
+
+    public async Task PauseAsync()
+    {
+        var session = _session;
+        try
+        {
+            if (session == null || session.SourceAppUserModelId != Current.Source || IsPaused) return;
+            if (!await session.TryPauseAsync()) Log.Write("sleep timer: pause was not accepted");
+        }
+        catch (Exception ex) { Log.Write($"sleep timer: pause failed: {ex.Message}"); }
+    }
+
     public async Task TogglePlayAsync() { if (_session != null) await _session.TryTogglePlayPauseAsync(); }
     public async Task NextAsync() { if (_session != null) await _session.TrySkipNextAsync(); }
     public async Task PreviousAsync() { if (_session != null) await _session.TrySkipPreviousAsync(); }

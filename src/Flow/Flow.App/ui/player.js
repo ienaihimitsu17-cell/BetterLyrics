@@ -268,21 +268,28 @@
     });
   }
 
-  let volDragging = false, volSendTimer = 0;
+  let volDragging = false, volSendTimer = 0, lastVolumeSent = 0;
   function bindVolume(bar) {
-    dragBar(bar, f => {
-      if (P.song?.isPear === false) return;
+    dragBar(bar, (f, start) => {
+      if (P.song?.isPear === false || (!start && !volDragging)) return;
       volDragging = true;
       const v = Math.round(f * 100);
       showLevel(v);
       clearTimeout(volSendTimer);
-      volSendTimer = setTimeout(() => flow.send('volume', { value: v, live: true }), 40);
+      const send = () => {
+        lastVolumeSent = performance.now();
+        flow.send('volume', { value: v, live: true });
+      };
+      const wait = 40 - (performance.now() - lastVolumeSent);
+      if (start || wait <= 0) send();
+      else volSendTimer = setTimeout(send, wait);
     }, f => {
       if (!volDragging) return;
       volDragging = false;
       clearTimeout(volSendTimer);
       const v = Math.round(f * 100);
       P.volume = v;
+      showLevel(v);
       flow.send('volume', { value: v });
     });
   }
