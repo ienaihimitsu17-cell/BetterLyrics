@@ -270,8 +270,7 @@ internal sealed class MediaService
             {
                 var session = _session;
                 if (session == null || session.SourceAppUserModelId != Current.Source) return false;
-                return session.GetPlaybackInfo()?.PlaybackStatus is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused
-                    or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped;
+                return session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused;
             }
             catch (Exception) { return false; } // a disappearing session is not a pause confirmation
         }

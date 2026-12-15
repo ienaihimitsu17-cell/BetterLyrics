@@ -16,6 +16,7 @@ internal sealed class PearClient : IVolumeTransport
     readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     readonly SemaphoreSlim _authLock = new(1, 1);
     DateTime _unreachableUntil;
+    int _connection; // Forget may run while a request or the authorization dialog is in flight
 
     string BaseUrl => $"http://127.0.0.1:{FlowSettings.Current.PearPort}";
 
@@ -185,6 +186,7 @@ internal sealed class PearClient : IVolumeTransport
     /// <summary>Forgets the access token so Pear asks to allow Flow again.</summary>
     public void Forget()
     {
+        _connection++;
         FlowSettings.Current.PearToken = "";
         FlowSettings.Save();
         _unreachableUntil = DateTime.MinValue;
@@ -217,10 +219,11 @@ internal sealed class PearClient : IVolumeTransport
     async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3)
     {
         if (DateTime.UtcNow < _unreachableUntil) return null;
+        var connection = _connection;
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var token = await TokenAsync();
-            if (token == null) return null;
+            var token = await TokenAsync(connection);
+            if (connection != _connection || token == null) return null;
             try
             {
                 using var req = new HttpRequestMessage(method, BaseUrl + path);
@@ -228,9 +231,11 @@ internal sealed class PearClient : IVolumeTransport
                 if (json != null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
                 var res = await _http.SendAsync(req, cts.Token);
+                if (connection != _connection) { res.Dispose(); return null; }
                 if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                 {
                     res.Dispose();
+                    if (FlowSettings.Current.PearToken != token) continue;
                     FlowSettings.Current.PearToken = "";
                     FlowSettings.Save();
                     continue;
@@ -239,22 +244,24 @@ internal sealed class PearClient : IVolumeTransport
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
-                _unreachableUntil = DateTime.UtcNow.AddSeconds(10);
+                if (connection == _connection) _unreachableUntil = DateTime.UtcNow.AddSeconds(10);
                 return null;
             }
         }
         return null;
     }
 
-    async Task<string?> TokenAsync()
+    async Task<string?> TokenAsync(int connection)
     {
         if (FlowSettings.Current.PearToken is { Length: > 0 } saved) return saved;
         await _authLock.WaitAsync();
         try
         {
+            if (connection != _connection) return null;
             if (FlowSettings.Current.PearToken is { Length: > 0 } again) return again;
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) }; // the user answers Pear's dialog
             using var res = await client.PostAsync($"{BaseUrl}/auth/{ClientId}", null);
+            if (connection != _connection) return null;
             if (!res.IsSuccessStatusCode)
             {
                 Log.Write($"Pear refused Flow ({(int)res.StatusCode})");
@@ -263,7 +270,7 @@ internal sealed class PearClient : IVolumeTransport
             }
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
             var token = doc.RootElement.TryGetProperty("accessToken", out var t) ? t.GetString() : null;
-            if (string.IsNullOrEmpty(token)) return null;
+            if (connection != _connection || string.IsNullOrEmpty(token)) return null;
             FlowSettings.Current.PearToken = token;
             FlowSettings.Save();
             Log.Write("Pear allowed Flow");
@@ -271,7 +278,7 @@ internal sealed class PearClient : IVolumeTransport
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            _unreachableUntil = DateTime.UtcNow.AddSeconds(15);
+            if (connection == _connection) _unreachableUntil = DateTime.UtcNow.AddSeconds(15);
             return null;
         }
         finally { _authLock.Release(); }

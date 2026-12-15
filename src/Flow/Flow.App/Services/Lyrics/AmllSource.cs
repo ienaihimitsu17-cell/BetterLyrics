@@ -20,11 +20,12 @@ internal sealed class AmllSource : ILyricsSource
 
     async Task<AmllIndex?> IndexAsync(CancellationToken ct)
     {
+        Task load;
         await _gate.WaitAsync(ct);
         try
         {
-            if (_refresh is { IsCompleted: false } || DateTime.UtcNow < _checkAfter) return _index;
-            if (_index == null && File.Exists(IndexPath))
+            if (DateTime.UtcNow < _checkAfter) return _index;
+            if (_index == null && _refresh == null && File.Exists(IndexPath))
             {
                 try
                 {
@@ -40,24 +41,22 @@ internal sealed class AmllSource : ILyricsSource
                     Log.Write($"AMLL index read failed: {ex.Message}");
                 }
             }
-            if (_index == null)
-            {
-                _index = await DownloadAsync(MinimumEntries, ct);
-                _checkAfter = DateTime.UtcNow + (_index == null ? RetryAfter : FreshFor);
-            }
-            else if (DateTime.UtcNow >= _checkAfter)
-            {
-                // A song change should not abort a shared refresh. The next lookup takes the new snapshot.
-                _refresh = RefreshAsync(Math.Max(MinimumEntries, _index.Count * 9 / 10));
-            }
-            return _index;
+            if (DateTime.UtcNow < _checkAfter) return _index;
+            if (_refresh is not { IsCompleted: false })
+                _refresh = RefreshAsync(Math.Max(MinimumEntries, (_index?.Count ?? 0) * 9 / 10));
+            if (_index != null) return _index;
+            load = _refresh;
         }
         finally { _gate.Release(); }
+
+        // Even the first download belongs to the database. A skip cancels only this waiter.
+        await load.WaitAsync(ct);
+        return _index;
     }
 
     async Task RefreshAsync(int minimum)
     {
-        var updated = await DownloadAsync(minimum, CancellationToken.None);
+        var updated = await DownloadAsync(minimum);
         await _gate.WaitAsync();
         try
         {
@@ -67,13 +66,12 @@ internal sealed class AmllSource : ILyricsSource
         finally { _gate.Release(); }
     }
 
-    async Task<AmllIndex?> DownloadAsync(int minimum, CancellationToken ct)
+    async Task<AmllIndex?> DownloadAsync(int minimum)
     {
         var tmp = IndexPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var token = timeout.Token;
             using var response = await _http.GetAsync($"{Base}/metadata/raw-lyrics-index.jsonl", HttpCompletionOption.ResponseHeadersRead, token);
             response.EnsureSuccessStatusCode();
@@ -85,7 +83,7 @@ internal sealed class AmllSource : ILyricsSource
             File.Move(tmp, IndexPath, overwrite: true);
             return index;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
             Log.Write($"AMLL index download failed: {ex.Message}");
             return null;

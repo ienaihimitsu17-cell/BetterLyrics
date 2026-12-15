@@ -95,7 +95,11 @@ internal sealed class FlowApp
         Log.Write($"--- Flow {typeof(FlowApp).Assembly.GetName().Version} starting{(_autostart ? " (with Windows)" : "")}");
         FlowSettings.Load();
         _continueFrom = S.LastSong;
-        _volume = new VolumeController(Pear, S.LastVolume, PearPlugins.IsEnabled("crossfade"));
+        _volume = new VolumeController(Pear, S.LastVolume, PearPlugins.IsEnabled("crossfade"), S.InterruptedFade)
+        {
+            StillPaused = () => Media.Current.IsPear && Media.IsPaused,
+        };
+        S.InterruptedFade = null;
         _volume.Changed += ShowVolume;
         _volume.Confirmed += level => { S.LastVolume = level; FlowSettings.Save(); };
         _volume.Diverged += VolumeDiverged;
@@ -143,7 +147,11 @@ internal sealed class FlowApp
         }
 
         // YouTube Music's own lyrics: found by the playing video (from Pear), so they are always this recording
-        Services.Lyrics.YouTubeMusicSource.CurrentVideoId = async (q, ct) =>
+        // Source searches run on workers. Keep Pear's auth and backoff state on the UI thread.
+        var ui = TaskScheduler.FromCurrentSynchronizationContext();
+        Task<T> OnUi<T>(Func<Task<T>> work) =>
+            Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.None, ui).Unwrap();
+        Services.Lyrics.YouTubeMusicSource.CurrentVideoId = (q, ct) => OnUi<string?>(async () =>
         {
             if (!Media.Current.IsPear) return null;
             for (var i = 0; i < 8; i++) // Pear may still be on the previous song for a moment
@@ -152,9 +160,9 @@ internal sealed class FlowApp
                 await Task.Delay(400, ct);
             }
             return null;
-        };
-        Services.Lyrics.YouTubeMusicSource.LyricsPageId = Pear.LyricsPageIdAsync;
-        Services.Lyrics.YouTubeMusicSource.BrowseThroughPear = Pear.BrowseRawAsync;
+        });
+        Services.Lyrics.YouTubeMusicSource.LyricsPageId = id => OnUi(() => Pear.LyricsPageIdAsync(id));
+        Services.Lyrics.YouTubeMusicSource.BrowseThroughPear = id => OnUi(() => Pear.BrowseRawAsync(id));
 
         Log.Write(PearPlugins.VolumeReport());
         await Media.StartAsync();
@@ -247,7 +255,6 @@ internal sealed class FlowApp
         var changed = _lastSongMessage == null || now.Key != _lyricsKey;
         var connected = now.IsPear && !_volume.IsPear;
         _volume.Player(now.IsPear, now.Playing, changed);
-        if (_volume.Fading && !now.Playing && Media.IsPaused) _volume.EndFade(paused: true);
         if (connected || (changed && now.IsPear)) _ = _volume.RefreshAsync(connected ? 12 : 0);
         _lastSongMessage = new
         {
@@ -527,6 +534,7 @@ internal sealed class FlowApp
     DateTime? _sleepAt;
     bool _sleepEndOfSong;
     string? _sleepSongKey;
+    string? _pauseSource;
     const double SleepFadeSeconds = 8;
 
     // ---------------------------------------------------------------- 지금 나오는 곡 찾기
@@ -591,7 +599,7 @@ internal sealed class FlowApp
     /// <summary>minutes &gt; 0: after that long; -1: when this song ends; 0: off.</summary>
     public void SetSleep(int minutes)
     {
-        _volume.EndFade();
+        _volume.EndFade(cancelWait: true);
         _sleepEndOfSong = minutes < 0;
         _sleepAt = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
         _sleepSongKey = minutes < 0 ? Media.Current.Key : null;
@@ -615,7 +623,9 @@ internal sealed class FlowApp
     /// <summary>Once a second (from ModeTick).</summary>
     void SleepTick()
     {
-        if (_volume.AwaitingPause && Media.Current.IsPear && Media.IsPaused) _volume.EndFade(paused: true);
+        if (_volume.AwaitingPause && _pauseSource != Media.Current.Source) _volume.EndFade(cancelWait: true);
+        if ((_volume.AwaitingPause || (_volume.IsPear && _volume.Recovery != null)) && _volume.PauseTick(Media.IsPaused))
+            _ = Media.PauseAsync();
         if (_sleepAt == null && !_sleepEndOfSong) return;
         var now = Media.Current;
         double left;
@@ -632,18 +642,14 @@ internal sealed class FlowApp
             _volume.EndFade();
             return;
         }
-        if (!now.Playing && (left > 0.9 || (_sleepEndOfSong && now.Key == _sleepSongKey)))
-        {
-            if (_volume.Fading && now.IsPear && Media.IsPaused) _volume.EndFade(paused: true);
-            return;
-        }
         if (left > 0.9)
         {
-            if (now.IsPear) _volume.Fade((left - 0.9) / (SleepFadeSeconds - 0.9));
+            if (now.IsPear && now.Playing) _ = _volume.FadeAsync((left - 0.9) / (SleepFadeSeconds - 0.9));
             return;
         }
         _sleepAt = null;
         _sleepEndOfSong = false;
+        _pauseSource = now.Source;
         _volume.WaitForPause();
         _ = Media.PauseAsync();
         PushSleep();
@@ -1672,7 +1678,9 @@ internal sealed class FlowApp
         if (_quitting) return;
         _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
         _volume.Reset(starting: true);
-        from.Post(new { type = "toast", text = ok ? $"{name} {(on ? "켰어요" : "껐어요")}" : $"{name}를 바꾸지 못했어요 · 로그를 봐 주세요" });
+        var text = ok ? $"{name} {(on ? "켰어요" : "껐어요")}" : $"{name}를 바꾸지 못했어요 · 로그를 봐 주세요";
+        if (from is ToastSurface) Flash(new { type = "flash", kind = "next", label = "Pear 설정", title = text, ms = 4000 });
+        else from.Post(new { type = "toast", text });
         if (ok && on && id == "discord") Log.Write("Discord: needs the Discord app running on this PC");
         _ = _volume.RefreshAsync(12);
         PushSettingsIfOpen();
@@ -2110,6 +2118,7 @@ internal sealed class FlowApp
         _idleTimer?.Dispose();
         _volumeTimer?.Dispose();
         _volume.Player(false, false, false);
+        S.InterruptedFade = _volume.Recovery;
         _syncTimer?.Dispose();
         _hotkeys?.Release();
         _tray?.Dispose();

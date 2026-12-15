@@ -7,13 +7,16 @@ internal interface IVolumeTransport
     Task<bool> ToggleMuteAsync();
 }
 
+// Only restore if Pear is still at our exact temporary output.
+internal sealed record FadeRecovery(int From, int Output);
+
 /// <summary>
 /// Runs on the UI thread. Writes share a single queue with room for the newest intent. Readbacks
 /// can take their time without holding up the next key or slider movement.
 /// </summary>
-internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool crossfade)
+internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool crossfade, FadeRecovery? recovery = null)
 {
-    enum Kind { Level, Mute, Preview, Fade, Restore, Fallback }
+    enum Kind { Level, Mute, Preview, Fade, Restore }
 
     sealed class Operation(long id, int generation, Kind kind, int? level, bool muted, bool playing)
     {
@@ -24,7 +27,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         public readonly bool Muted = muted;
         public readonly bool Playing = playing;
         public readonly DateTime Started = DateTime.UtcNow;
-        public bool Retry, LevelSent;
+        public int? Before, EarlyLevel;
+        public bool Retry, LevelSent, SawChange, RequirePause;
         public string Early = "-", Settled = "-";
     }
 
@@ -46,13 +50,17 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     long _id, _read;
     bool _writing, _sentMute, _everReported, _playing;
     DateTime _startupUntil, _trackChanged;
-    int? _fadeFrom;
-    bool _fadeCancelled;
-    public bool Fading => _fadeFrom != null;
+    DateTime _firstZero;
+    bool _fadeCancelled, _fadeReading;
+    int _pauseTicks, _pausedSamples;
+    public FadeRecovery? Recovery { get; private set; } = recovery is { From: > 0 and <= 100, Output: >= 0 } && recovery.Output < recovery.From ? recovery : null;
+    public bool Fading { get; private set; }
+    public Func<bool>? StillPaused { get; init; }
     public bool AwaitingPause { get; private set; }
 
     public void Player(bool isPear, bool playing, bool trackChanged)
     {
+        if (playing || trackChanged) _pausedSamples = 0;
         _playing = playing;
         if (trackChanged) _trackChanged = DateTime.UtcNow;
         if (isPear == IsPear) return;
@@ -69,8 +77,11 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         Observed = null;
         ObservedAt = default;
         _sentMute = false;
-        _fadeFrom = null;
-        AwaitingPause = _fadeCancelled = false;
+        // Retain the temporary output across player switches and Pear restarts. A
+        // matching, paused Pear can recover it later without raising a playing track.
+        Fading = AwaitingPause = _fadeCancelled = false;
+        _pauseTicks = _pausedSamples = 0;
+        _firstZero = default;
         if (starting) _startupUntil = DateTime.UtcNow.AddSeconds(6);
         Display(null, false);
     }
@@ -89,44 +100,53 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         catch (Exception ex) { Log.Write($"volume read failed: {ex.GetType().Name}"); return null; }
     }
 
+    bool Valid((int? Level, bool Muted)? reading)
+    {
+        if (reading is not { } r || (r.Level == null && !r.Muted)) { _firstZero = default; return false; }
+        _everReported = true;
+        // The placeholder can outlive the process startup delay. A second stable
+        // sample distinguishes it from a single zero at the end of that delay.
+        if (r.Level == 0 && !r.Muted && _startupUntil != default)
+        {
+            var now = DateTime.UtcNow;
+            if (now < _startupUntil) return false;
+            if (_firstZero == default) _firstZero = now;
+            if ((now - _firstZero).TotalSeconds < 1) return false;
+        }
+        _startupUntil = default;
+        return true;
+    }
+
     void Observe((int? Level, bool Muted) report)
     {
+        // A reconnect can reach two paused ticks before the first usable sample.
+        if (Observed == null && Recovery != null && _pausedSamples == 2) _pausedSamples = 0;
         Observed = report;
         ObservedAt = DateTime.UtcNow;
-        _everReported = true;
         _sentMute = report.Muted;
-        Display(report.Level, report.Muted);
+        if (Recovery != null && report.Level is int actual && actual != Recovery.Output)
+            Recovery = null;
+        Display(report.Muted && Recovery != null ? Recovery.From : report.Level, report.Muted);
     }
 
     public async Task RefreshAsync(int retries = 0)
     {
-        if (!IsPear || _pending != null || _fadeFrom != null) return;
-        var read = ++_read;
+        if (!IsPear || _pending != null || Fading || _fadeReading) return;
         var generation = Generation;
         for (var i = 0; ; i++)
         {
+            var read = ++_read;
             var r = await ReadAsync();
             if (read != _read || generation != Generation) return;
-            if (r is { } report && (report.Level != null || report.Muted))
+            if (r is { } report && Valid(report))
             {
-                _everReported = true;
-                // Pear also uses 0/false before its first volume event. Never restore over it.
-                if (report.Level != 0 || report.Muted || Observed != null || DateTime.UtcNow >= _startupUntil)
-                {
-                    Observe(report);
-                    return;
-                }
-            }
-            if (i >= retries)
-            {
-                if (retries > 0 && r is { Level: null, Muted: false } && !_everReported && Level == null
-                    && !Muted && LastConfirmed is int fallback and >= 0 and <= 100)
-                    await RequestAsync(Kind.Fallback, fallback, false);
+                Observe(report);
                 return;
             }
+            // An empty report is not permission to write an old saved level.
+            if (i >= retries) return;
             await Task.Delay(5000);
-            if (generation != Generation || _pending != null || _fadeFrom != null || Level != null) return;
-            read = ++_read;
+            if (generation != Generation || _pending != null || Fading || _fadeReading || Level != null) return;
         }
     }
 
@@ -135,15 +155,28 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (!IsPear) return;
         var generation = Generation;
         var id = _id;
-        if (Level == null) await RefreshAsync();
-        if (generation == Generation && id == _id && Level is int level)
-            await SetAsync(Math.Clamp(level + step, 0, 100), true, show: true);
+        var level = Level;
+        if (Recovery != null) level = Math.Min(Recovery.Output, level ?? Recovery.Output);
+        if (step < 0 && _pending?.EarlyLevel is int early) level = Math.Min(early, level ?? early);
+        var pending = _pending != null;
+        if (step < 0 || (!pending && (Fading || level == null || DateTime.UtcNow - ObservedAt > TimeSpan.FromSeconds(3))))
+        {
+            var read = ++_read;
+            var r = await ReadAsync();
+            if (generation != Generation || id != _id || read != _read || !Valid(r) || r is not { Level: int current } report) return;
+            if (Fading || pending) level = Math.Min(current, level ?? current);
+            else { Observe(report); level = current; }
+            if (report.Muted && step < 0) return;
+        }
+        if (level is int value && !(Muted && step < 0))
+            await SetAsync(Math.Clamp(value + step, 0, 100), true, show: true);
     }
 
     public Task SetAsync(int value, bool final, bool show = false)
     {
         if (!IsPear) return Task.CompletedTask;
         CancelRestore();
+        Recovery = null;
         // A click or a stationary release often ends on the very same live value.
         if (final && !show && _pending is { Kind: Kind.Preview, Muted: false } drag && drag.Level == value)
         {
@@ -156,48 +189,105 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     public Task ToggleAsync()
     {
         if (!IsPear) return Task.CompletedTask;
-        // A mute arriving behind a queued slider change carries that level forward.
+        // Muting a fade must silence it immediately. Keep its original level for
+        // explicit unmute; writing a higher level now could itself unmute Pear.
         var level = _pending?.Kind is Kind.Level or Kind.Preview or Kind.Mute ? _pending.Level : null;
         CancelRestore();
+        if (Muted && Recovery != null) level = Recovery.From;
         return RequestAsync(Kind.Mute, level, !Muted);
     }
 
     void CancelRestore()
     {
-        if (_fadeFrom == null) return;
-        _fadeFrom = null;
-        _fadeCancelled = true;
-        AwaitingPause = false;
+        if (Fading || _fadeReading || AwaitingPause) _fadeCancelled = true;
+        Fading = AwaitingPause = false;
+        _pauseTicks = _pausedSamples = 0;
     }
 
-    // The temporary output level is never the user's level or the starting point for a key press.
-    public void Fade(double fraction)
+    // Only eight ticks per sleep. Sample even when all windows are hidden, and
+    // never send an upward step if the user or another fader lowered the output.
+    public async Task FadeAsync(double fraction)
     {
-        if (!IsPear || _fadeCancelled || AwaitingPause || Muted || Level is not int level || level == 0) return;
-        _fadeFrom ??= level;
-        var target = (int)Math.Round(_fadeFrom.Value * Math.Clamp(fraction, 0, 1));
-        _ = RequestAsync(Kind.Fade, target, Muted);
+        if (!IsPear || _fadeCancelled || AwaitingPause || _pending != null || _fadeReading) return;
+        var read = ++_read;
+        _fadeReading = true;
+        var r = await ReadAsync();
+        _fadeReading = false;
+        if (read != _read || !Valid(r) || r is not { } report) return;
+        if (Fading && Recovery != null && (report.Muted || report.Level < Recovery.Output))
+        {
+            CancelRestore();
+            Observe(report);
+            return;
+        }
+        if (!Fading) Observe(report);
+        if (report.Muted || report.Level is not int current || current == 0 || (!Fading && Recovery != null)) return;
+        var from = Recovery?.From ?? current;
+        var limit = Math.Min(current, Recovery?.Output ?? current);
+        var target = Math.Min(limit, (int)Math.Round(from * Math.Clamp(fraction, 0, 1)));
+        if (target >= limit) return;
+        Fading = true;
+        Recovery = new(from, target);
+        await RequestAsync(Kind.Fade, target, false);
     }
 
-    public void WaitForPause() => AwaitingPause = _fadeFrom != null;
-
-    public void EndFade(bool paused = false)
+    public void WaitForPause()
     {
-        if (AwaitingPause && !paused) return;
-        AwaitingPause = _fadeCancelled = false;
-        if (_fadeFrom is not int level) return;
-        _fadeFrom = null;
-        _ = RequestAsync(Kind.Restore, level, Muted);
+        if (_fadeReading) _read++;
+        AwaitingPause = true;
+        _pauseTicks = _pausedSamples = 0;
     }
 
-    Task RequestAsync(Kind kind, int? level, bool muted, bool show = false)
+    // Called once per second, never from media change notifications (which arrive in bursts).
+    public bool PauseTick(bool paused)
+    {
+        if (paused && _pausedSamples == 2) return false;
+        _pausedSamples = paused ? _pausedSamples + 1 : 0;
+        if (_pausedSamples == 2)
+        {
+            AwaitingPause = Fading = false;
+            // The serialized writer can queue this behind the final fade POST.
+            if (IsPear && Recovery != null && !Muted && (_pending == null || _pending.Kind == Kind.Fade))
+                _ = RequestAsync(Kind.Restore, Recovery.From, false, requirePause: true);
+            return false;
+        }
+        if (!AwaitingPause) return false;
+        if (++_pauseTicks >= 8)
+        {
+            Log.Write("sleep timer: pause unconfirmed; leaving output unchanged");
+            CancelRestore();
+            if (Recovery != null) Display(Recovery.Output, Muted);
+            return false;
+        }
+        return !paused && _pauseTicks % 2 == 0;
+    }
+
+    public void EndFade(bool cancelWait = false)
+    {
+        if (_fadeReading) _read++;
+        if (AwaitingPause)
+        {
+            if (!cancelWait) return;
+            CancelRestore();
+            if (Recovery != null) Display(Recovery.Output, Muted);
+        }
+        _fadeCancelled = false;
+        if (!Fading || Recovery == null) return;
+        Fading = false;
+        _ = RequestAsync(Kind.Restore, Recovery.From, false);
+    }
+
+    Task RequestAsync(Kind kind, int? level, bool muted, bool show = false, bool requirePause = false)
     {
         _read++;
         // A following mute inherits the level for confirmation, even if its POST is still in flight.
-        var sent = kind == Kind.Mute && level != null && _pending?.LevelSent == true;
+        var sent = kind == Kind.Mute && level != null && _pending?.LevelSent == true && _pending.Level == level;
+        var before = _pending == null ? Observed?.Level : null;
         Finish("superseded");
-        _pending = new Operation(++_id, Generation, kind, level, muted, _playing) { LevelSent = sent };
-        if (kind != Kind.Fade) Display(level ?? Level, muted, show);
+        _pending = new Operation(++_id, Generation, kind, level, muted, _playing) {
+            LevelSent = sent, RequirePause = requirePause, Before = before
+        };
+        if (kind is not (Kind.Fade or Kind.Restore)) Display(level ?? Level, muted, show);
         return WriteAsync();
     }
 
@@ -222,14 +312,31 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
                 bool ok = true;
                 try
                 {
-                    // Unmute before setting a new level. If the user muted last, apply that last.
-                    if (!op.Muted) ok = await ApplyMuteAsync(op);
-                    if (op == _pending && !op.LevelSent && op.Level is int target)
+                    if (op.Kind == Kind.Restore || (op.Kind == Kind.Mute && !op.Muted && Recovery != null))
+                    {
+                        // A reset, seek or mute may be followed by an outside volume change.
+                        var r = await ReadAsync();
+                        if (op != _pending) continue;
+                        if (!Valid(r) || r is not { } actual || Recovery == null || actual.Level != Recovery.Output ||
+                            actual.Muted != (op.Kind == Kind.Mute) ||
+                            (op.RequirePause && (_pausedSamples < 2 || StillPaused?.Invoke() == false)))
+                        {
+                            if (r is { } seen && _startupUntil == default) Observe(seen);
+                            else Display(Recovery?.Output, _sentMute);
+                            Finish("restore skipped");
+                            continue;
+                        }
+                        _sentMute = actual.Muted;
+                    }
+                    if (!op.LevelSent && op.Level is int target)
                     {
                         op.LevelSent = true;
-                        ok &= await pear.SetVolumeAsync(target);
+                        ok = await pear.SetVolumeAsync(target);
                     }
-                    if (op == _pending && op.Muted) ok &= await ApplyMuteAsync(op);
+                    // A lower target must reach Pear before an unmute. Never toggle
+                    // after a failed level write, or after a newer request took over.
+                    if (op == _pending && (ok || op.Muted)) ok &= await ApplyMuteAsync(op);
+                    if (op == _pending && ok && op.Kind == Kind.Restore) Display(op.Level, false);
                 }
                 catch (Exception ex) { Log.Write($"volume write failed: {ex.GetType().Name}"); ok = false; }
                 if (op != _pending) continue;
@@ -255,9 +362,14 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         var r = await ReadAsync();
         if (op != _pending || retry != op.Retry) return null;
         var text = r is { } value ? Format(value.Level, value.Muted) : "unavailable";
-        if (delay == 300) op.Early = op.Retry ? $"{op.Early}/{text}" : text;
+        if (delay == 300)
+        {
+            op.EarlyLevel = r?.Level;
+            op.Early = op.Retry ? $"{op.Early}/{text}" : text;
+        }
         else op.Settled = op.Retry ? $"{op.Settled}/{text}" : text;
         if (r?.Level != null || r?.Muted == true) _everReported = true;
+        if (r is { } seen && (seen.Level != op.Before || seen.Muted != op.Muted)) op.SawChange = true;
         return r;
     }
 
@@ -266,7 +378,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         _ = SampleAsync(op, 300);
         var r = await SampleAsync(op, 1500);
         if (op != _pending) return;
-        if (r is not { } report || (report.Level == null && !report.Muted))
+        if (!Valid(r) || r is not { } report)
         {
             if (ok && !_everReported && r != null) Save(op);
             else if (!ok) Display(Observed?.Level, Observed?.Muted ?? false);
@@ -275,7 +387,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         }
 
         var mismatch = op.Level is int target && report.Level is int actual && Math.Abs(target - actual) > 2;
-        if (mismatch && !op.Retry && op.Kind != Kind.Fallback)
+        // A third value (or a value that changed back) may be a newer outside edit.
+        if (mismatch && !op.Retry && op.Kind == Kind.Level && !op.SawChange && report.Level == op.Before && !report.Muted)
         {
             op.Retry = true;
             op.LevelSent = false;

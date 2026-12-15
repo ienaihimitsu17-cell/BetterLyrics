@@ -15,6 +15,7 @@ internal sealed partial class LyricsService
 {
     readonly Dictionary<LyricsSource, ILyricsSource> _sources;
     readonly ConcurrentDictionary<string, List<LyricsResult>> _candidates = new();
+    readonly Dictionary<string, int> _cacheEpoch = [];
     Prefs _prefs;
     Timer? _offsetSave;
 
@@ -85,10 +86,12 @@ internal sealed partial class LyricsService
         var pick = _prefs.Picks.GetValueOrDefault(song.Key);
         if (pick == "none") return Task.FromResult(LyricsState.Hidden(song.Key));
         var order = EnabledSources().ToArray();
-        return Task.Run(() => FindAsync(Query(song), pick != null, order, ct), ct);
+        int epoch;
+        lock (_cacheEpoch) epoch = _cacheEpoch.GetValueOrDefault(song.Key);
+        return Task.Run(() => FindAsync(Query(song), pick != null, order, epoch, ct), ct);
     }
 
-    async Task<LyricsState> FindAsync(SongQuery q, bool hasPick, LyricsSource[] order, CancellationToken ct)
+    async Task<LyricsState> FindAsync(SongQuery q, bool hasPick, LyricsSource[] order, int epoch, CancellationToken ct)
     {
         if (hasPick)
         {
@@ -127,7 +130,7 @@ internal sealed partial class LyricsService
         if (best.r == null) return LyricsState.None(q.Key);
         Log.Write($"lyrics: {best.r.Source} ({best.r.SyncLabel}, match {best.r.Score:0.00}, length {Fit(best.r, q)}) for {q.Title}");
         ct.ThrowIfCancellationRequested();
-        if (settings.LyricsCache) WriteCache(best.r);
+        if (settings.LyricsCache) WriteCache(best.r, epoch, ct);
         return new LyricsState(q.Key, best.r, "ok");
     }
 
@@ -216,7 +219,11 @@ internal sealed partial class LyricsService
     public void ClearPick(string key)
     {
         if (_prefs.Picks.Remove(key)) SavePrefs();
-        try { File.Delete(CacheFile(key)); } catch (Exception) { }
+        lock (_cacheEpoch)
+        {
+            _cacheEpoch[key] = _cacheEpoch.GetValueOrDefault(key) + 1;
+            try { File.Delete(CacheFile(key)); } catch (Exception) { }
+        }
     }
 
     static async Task<LyricsResult?> FromPickAsync(SongQuery q, CancellationToken ct)
@@ -358,9 +365,22 @@ internal sealed partial class LyricsService
         catch (Exception) { return null; }
     }
 
-    static void WriteCache(LyricsResult r)
+    void WriteCache(LyricsResult r, int epoch, CancellationToken ct)
     {
-        try { File.WriteAllText(CacheFile(r.Key), JsonSerializer.Serialize(r, Json)); } catch (Exception) { }
+        // Keep serialization and file writes off the UI lock. Only publication
+        // races "다시 찾기", which must invalidate older searches for this key.
+        string? tmp = null;
+        try
+        {
+            var path = CacheFile(r.Key);
+            tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(r, Json));
+            lock (_cacheEpoch)
+                if (!ct.IsCancellationRequested && epoch == _cacheEpoch.GetValueOrDefault(r.Key))
+                    File.Move(tmp, path, overwrite: true);
+        }
+        catch (Exception ex) { Log.Write($"lyrics cache write failed: {ex.Message}"); }
+        finally { if (tmp != null) try { File.Delete(tmp); } catch (Exception) { } }
     }
 
     static void WritePick(LyricsResult r)
