@@ -56,6 +56,11 @@ internal sealed class FlowSettings
     public bool IslandOn { get; set; }
     /// <summary>위젯 (B). Off: B shows only what else is on (taskbar lyrics, the island).</summary>
     public bool WidgetOn { get; set; } = true;
+    /// <summary>Where the island sits: its centre as a share of the monitor's width, at the top or the bottom.</summary>
+    public double IslandX { get; set; } = 0.5;
+    public bool IslandBottom { get; set; }
+    /// <summary>The monitor the island was dragged to ("" = the B monitor).</summary>
+    public string IslandMonitor { get; set; } = "";
     /// <summary>작업표시줄 가사 (B).</summary>
     public bool StripOn { get; set; } = true;
     /// <summary>미디어 키 · 소리 크기를 바꾸면 Flow의 작은 알림 (위쪽 가운데).</summary>
@@ -174,6 +179,8 @@ internal sealed class FlowSettings
         if (BLook == "island") IslandOn = true;
         BLook = null;
         PreferredPlayer ??= "";
+        IslandMonitor ??= "";
+        if (IslandX is < 0 or > 1 || double.IsNaN(IslandX)) IslandX = 0.5;
         RecentSongs ??= [];
         LyricsEnabled ??= [];
         Hotkeys ??= [];

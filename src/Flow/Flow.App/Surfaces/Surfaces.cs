@@ -532,13 +532,84 @@ internal sealed class IslandSurface : WebSurface
         Post(new { type = "island", persistent = _persistent });
     }
 
-    void PlaceOn(Screen screen)
+    static FlowSettings S => FlowSettings.Current;
+
+    // Where it may rest: shares of the monitor's width, at the top or the bottom (just above the taskbar).
+    static readonly double[] Stops = [0.12, 0.25, 1.0 / 3, 0.5, 2.0 / 3, 0.75, 0.88];
+
+    (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom)
     {
-        _on = screen;
         var sc = screen.Scale;
         var w = (int)Math.Round(W * sc);
         var h = (int)Math.Round(H * sc);
-        SetBounds(screen.Work.Left + (screen.Work.Width - w) / 2, screen.Work.Top, w, h);
+        var work = screen.Work;
+        var x = Math.Clamp(work.Left + (int)Math.Round(fx * work.Width) - w / 2, work.Left, work.Right - w);
+        var y = bottom ? work.Bottom - h : work.Top;
+        return (x, y, w, h);
+    }
+
+    void PlaceOn(Screen screen)
+    {
+        _on = screen;
+        var (x, y, w, h) = Spot(screen, S.IslandX, S.IslandBottom);
+        SetBounds(x, y, w, h);
+        Post(new { type = "anchor", bottom = S.IslandBottom });
+    }
+
+    // ---- dragging: it follows the pointer, pulled like a magnet to the nearby resting spots ----
+    protected override bool OnMoving(ref Native.RECT rect)
+    {
+        var screen = Screens.At((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+        var (fx, bottom, dist) = Nearest(screen, rect);
+        var snap = (int)Math.Round(48 * screen.Scale);
+        if (dist > snap) return false;
+        var (x, y, w, h) = Spot(screen, fx, bottom);
+        rect = new Native.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
+        return true;
+    }
+
+    /// <summary>The resting spot nearest to where the window is (and how far, in pixels).</summary>
+    (double Fx, bool Bottom, double Dist) Nearest(Screen screen, Native.RECT rect)
+    {
+        var best = (Fx: 0.5, Bottom: false, Dist: double.MaxValue);
+        foreach (var bottom in new[] { false, true })
+            foreach (var fx in Stops)
+            {
+                var (x, y, _, _) = Spot(screen, fx, bottom);
+                var d = Math.Sqrt(Math.Pow(x - rect.Left, 2) + Math.Pow(y - rect.Top, 2));
+                if (d < best.Dist) best = (fx, bottom, d);
+            }
+        return best;
+    }
+
+    protected override void OnMoved() // dropped: glide to the nearest resting spot
+    {
+        var rect = WindowRect();
+        var screen = Screens.At((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
+        var (fx, bottom, _) = Nearest(screen, rect);
+        S.IslandX = fx;
+        S.IslandBottom = bottom;
+        S.IslandMonitor = screen.Device;
+        FlowSettings.Save();
+        _on = screen;
+        Post(new { type = "anchor", bottom });
+        var (tx, ty, w, h) = Spot(screen, fx, bottom);
+        Glide(rect.Left, rect.Top, tx, ty, w, h);
+    }
+
+    IDisposable? _glide;
+    void Glide(int fromX, int fromY, int toX, int toY, int w, int h)
+    {
+        _glide?.Dispose();
+        var start = DateTime.UtcNow;
+        const double ms = 260;
+        _glide = UiThread.Every(TimeSpan.FromMilliseconds(8), () =>
+        {
+            var t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / ms);
+            var e = 1 - Math.Pow(1 - t, 3); // ease out
+            SetBounds((int)Math.Round(fromX + (toX - fromX) * e), (int)Math.Round(fromY + (toY - fromY) * e), w, h);
+            if (t >= 1) { _glide?.Dispose(); _glide = null; }
+        });
     }
 
     /// <summary>The island as B's look (true) or only for flyouts (false).</summary>

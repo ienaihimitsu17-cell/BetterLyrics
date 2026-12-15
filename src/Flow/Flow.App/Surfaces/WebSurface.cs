@@ -41,7 +41,11 @@ internal abstract partial class WebSurface
     public static Task<CoreWebView2Environment> Environment => _environment ??= CoreWebView2Environment.CreateAsync(
         null, FlowPaths.WebData, new CoreWebView2EnvironmentOptions
         {
-            AdditionalBrowserArguments = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI --force-color-profile=srgb",
+            // Lyrics are timed to the millisecond: the engine must never slow a window's timers down because it
+            // thinks the window is in the background or covered (small, see-through or click-through windows
+            // like the island, the widget and the taskbar lyrics look "covered" to it).
+            AdditionalBrowserArguments = "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling"
+                + " --force-color-profile=srgb --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
         });
 
     protected static readonly JsonSerializerOptions Json = new()

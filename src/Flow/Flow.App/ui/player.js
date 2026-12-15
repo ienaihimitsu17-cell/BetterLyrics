@@ -75,8 +75,18 @@
   P.kick = () => {
     sync();
     clearInterval(clockTimer);
-    if (P.song?.playing && P.visible) clockTimer = setInterval(updateClock, 250);
+    if (P.song?.playing && P.visible) clockTimer = setInterval(tick, 250);
   };
+  // 4 times a second: the clock, and a safety net — if the line timer was held back (a busy or covered
+  // window), the lines catch up at once instead of lagging behind the song.
+  function tick() {
+    updateClock();
+    const pos = P.position();
+    for (const e of P.engines) {
+      if (e.plain || !e.lines?.length) continue;
+      if (e.find(pos + (e.offset || 0)) !== e.index) { sync(); break; }
+    }
+  }
 
   // ---- messages ----
   flow.on('song', m => {

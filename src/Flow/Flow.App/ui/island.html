@@ -13,6 +13,11 @@
     transition: left .6s var(--spring), width .6s var(--spring), height .6s var(--spring), border-radius .6s var(--spring), opacity .3s ease, transform .6s var(--spring);
     --text: #fff; --sub: rgba(255,255,255,.66); --dim: rgba(255,255,255,.42); --track: rgba(255,255,255,.2); }
   .isl.gone { opacity: 0; transform: translateY(-14px) scale(.9); pointer-events: none; }
+  /* dragged to the bottom of the screen: it rests on the bottom edge and grows upward */
+  body.bottom .isl { top: auto; bottom: 10px; }
+  body.bottom .isl.gone { transform: translateY(14px) scale(.9); }
+  .isl { cursor: grab; }
+  .isl button, .isl .bar, .isl .cv, .isl .stack { cursor: pointer; }
   .isl.big { border-radius: 28px; }
   .part { position: absolute; inset: 0; opacity: 0; pointer-events: none; filter: blur(4px); transition: opacity .18s ease, filter .18s ease; }
   .part.on { opacity: 1; pointer-events: auto; filter: none; transition: opacity .35s ease .14s, filter .4s ease .14s; }
@@ -128,9 +133,17 @@
     isl.classList.toggle('big', v === 'player');
     if (v === 'player') setTimeout(() => { big.relayout(); P.sync(); }, 60);
     sendShape(v ? 500 : 0);
+    clearTimeout(regT); regT = setTimeout(sendRegions, 650);
     if (!v) { clearTimeout(idleT); idleT = setTimeout(() => { if (!view()) flow.send('idle'); }, 420); }
   }
-  let idleT = 0;
+  let idleT = 0, regT = 0;
+  // grab the island anywhere but its buttons and bars to move it (Flow snaps it to the nearest resting spot)
+  function sendRegions() {
+    const v = view();
+    if (!v) { P.regions([], []); return; }
+    P.regions([isl], [...isl.querySelectorAll('.part.on button, .part.on .bar, .part.on .cv, #player .stack')]);
+  }
+  flow.on('anchor', m => { document.body.classList.toggle('bottom', !!m.bottom); sendShape(500); }); 
 
   // the pill grows with the line being sung (within limits)
   const measure = document.createElement('canvas').getContext('2d');
@@ -193,11 +206,12 @@
     const v = view();
     if (!v) { flow.send('shape', { rects: [] }); return; }
     const W = parseFloat(isl.style.width) || 300, H = parseFloat(isl.style.height) || 38;
-    if (Date.now() < fullUntil) { const [mw, mh] = [Math.max(W, 520), Math.max(H, 172)]; flow.send('shape', { rects: [[innerWidth / 2 - mw / 2 - 8, 2, mw + 16, mh + 16, 28]] }); return; }
-    flow.send('shape', { rects: [[innerWidth / 2 - W / 2 - 4, 6, W + 8, H + 8, Math.min(H / 2, 28) + 4]] });
+    const bottom = document.body.classList.contains('bottom');
+    const top = h => bottom ? innerHeight - 10 - h : 10;
+    if (Date.now() < fullUntil) { const [mw, mh] = [Math.max(W, 520), Math.max(H, 180)]; flow.send('shape', { rects: [[innerWidth / 2 - mw / 2 - 8, top(mh) - 8, mw + 16, mh + 16, 28]] }); return; }
+    flow.send('shape', { rects: [[innerWidth / 2 - W / 2 - 4, top(H) - 4, W + 8, H + 8, Math.min(H / 2, 28) + 4]] });
   }
-  flow.send('regions', { drag: [], nodrag: [] });
-  P.on('visible', m => { if (m.value) render(); });
+  P.on('visible', m => { if (m.value) { render(); pill.relayout(); big.relayout(); P.sync(); } });
 
   if (flow.demo) {
     document.body.style.background = 'linear-gradient(160deg,#3a4a6a,#1a2030)';

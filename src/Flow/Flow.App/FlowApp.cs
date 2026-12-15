@@ -641,6 +641,7 @@ internal sealed class FlowApp
             return;
         }
         var changed = report.Value != _reportVol || report.Muted != _reportMuted;
+        if (changed) Log.Write($"volume: Pear says {report.Value}{(report.Muted ? " (muted)" : "")}; Flow shows {(_vol?.ToString() ?? "?")}{(DateTime.UtcNow < _ownVolumeUntil ? " (just set by Flow)" : "")}");
         _reportVol = report.Value;
         _reportMuted = report.Muted;
         if (DateTime.UtcNow < _ownVolumeUntil) return; // Flow just changed it: Pear's answer may still be the old one
@@ -748,6 +749,12 @@ internal sealed class FlowApp
                 if (!await Pear.SetVolumeAsync(want)) Log.Write($"volume: Pear did not take {want}");
                 sent = want;
             }
+            if (_sleepFadeFrom == null) // read it back: does Pear hold what Flow set? (logged when it doesn't)
+                UiThread.After(TimeSpan.FromSeconds(1.2), async () =>
+                {
+                    if (await Pear.GetVolumeAsync() is { } back && Math.Abs(back.Value - sent) > 2 && _volumeTarget == null)
+                        Log.Write($"volume: Flow set {sent} but Pear reports {back.Value}");
+                });
         }
         finally
         {
@@ -1160,7 +1167,7 @@ internal sealed class FlowApp
         Screen? Picked(string m) => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(m) ?? "");
 
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
-        var islandScreen = Picked("B") ?? work;
+        var islandScreen = Screens.ByDevice(S.IslandMonitor) ?? Picked("B") ?? work;
         var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !(fs != null && fs.Device == islandScreen.Device);
         if (islandOn) _ = ShowIslandAsync(islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
@@ -1256,7 +1263,7 @@ internal sealed class FlowApp
         if (S.IslandOn && !S.HiddenAll && !_touring) isl.SetPersistent(true, screen);
     }
 
-    Screen FlyoutScreen() => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
+    Screen FlyoutScreen() => Screens.ByDevice(S.IslandMonitor) ?? Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
 
     /// <summary>Shows a flyout on the island (volume, media, next song, a recognized song) for a moment.</summary>
     async void Flash(object message)

@@ -127,8 +127,17 @@ internal static class PearPlugins
         catch (Exception) { return false; }
     }
 
+    static readonly SemaphoreSlim Gate = new(1, 1);
+
     /// <summary>Turns a Pear plugin on or off; restarts Pear if it is running. Returns false if it could not.</summary>
     public static async Task<bool> SetAsync(string id, bool on, PearClient pear)
+    {
+        await Gate.WaitAsync(); // one change (and one Pear restart) at a time
+        try { return await SetCoreAsync(id, on, pear); }
+        finally { Gate.Release(); }
+    }
+
+    static async Task<bool> SetCoreAsync(string id, bool on, PearClient pear)
     {
         if (IsEnabled(id) == on) return true;
         var wasRunning = PearProcess.IsRunning();
@@ -154,10 +163,15 @@ internal static class PearPlugins
             File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             File.Move(tmp, path, overwrite: true);
             ok = true;
-            Log.Write($"Pear plugin {id}: {(on ? "on" : "off")}");
+            Log.Write($"Pear plugin {id}: {(on ? "on" : "off")} ({path})");
         }
         catch (Exception ex) { Log.Write($"Pear plugin {id} change failed: {ex.Message}"); }
         if (wasRunning) PearProcess.EnsureRunning(FlowSettings.Current.PearHidden);
+        if (ok)
+        {
+            await Task.Delay(6000); // did Pear keep it after starting?
+            if (IsEnabled(id) != on) { Log.Write($"Pear plugin {id}: Pear changed it back"); ok = false; }
+        }
         return ok;
     }
 }
