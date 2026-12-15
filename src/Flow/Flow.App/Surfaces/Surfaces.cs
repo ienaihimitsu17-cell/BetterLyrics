@@ -56,7 +56,8 @@ internal sealed class StripSurface : WebSurface
         _height = _level == 0 ? _bar.Height : (int)Math.Round(178 * _scale);
         _top = _level == 0 ? _bar.Top : _bar.Bottom - _height - (int)Math.Round(4 * _scale);
         _width = Math.Min(S.StripWidth, MaxWidth);
-        var left = S.StripLeft ?? (Screens.TaskbarCentered() ? (int)Math.Round(12 * _scale) : (int)(_bar.Width * .3));
+        var left = S.StripLeft is int saved ? (int)Math.Round(saved * _scale / (S.StripScale is > 0 ? S.StripScale.Value : _scale))
+            : (Screens.TaskbarCentered() ? (int)Math.Round(12 * _scale) : (int)(_bar.Width * .3));
         _left = Math.Clamp(left, 0, _bar.Width - Pixels(_width));
         Position();
         return true;
@@ -116,7 +117,7 @@ internal sealed class StripSurface : WebSurface
     {
         _moving = false;
         _left = Math.Clamp(ContentRect().Left - _bar.Left, 0, _bar.Width - Pixels(_width));
-        S.StripLeft = _left;
+        S.StripLeft = _left; S.StripScale = _scale;
         FlowSettings.Save();
         Position();
     }
@@ -169,7 +170,7 @@ internal sealed class StripSurface : WebSurface
                 if (changed)
                 {
                     S.StripWidth = _width;
-                    S.StripLeft = _left;
+                    S.StripLeft = _left; S.StripScale = _scale;
                     FlowSettings.Save();
                 }
                 break;
@@ -302,10 +303,10 @@ internal sealed class PanelSurface : WebSurface
         var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
         var sc = screen.Scale;
         var work = screen.Work;
-        var w = (int)Math.Round(W * sc);
-        var h = Math.Min((int)Math.Round(H * sc), work.Height - (int)(24 * sc));
+        var w = Math.Min((int)Math.Round(W * sc), work.Width);
+        var h = Math.Max(1, Math.Min((int)Math.Round(H * sc), work.Height - (int)(24 * sc)));
         var m = (int)Math.Round(16 * sc);
-        Move(work.Right - w - m, work.Bottom - h - m, w, h);
+        Move(Math.Max(work.Left, work.Right - w - m), Math.Max(work.Top, work.Bottom - h - m), w, h);
     }
 
     static bool Overlaps(Native.RECT r, Native.RECT work) => r.Left < work.Right - 40 && r.Right > work.Left + 40 && r.Top < work.Bottom - 40 && r.Top >= work.Top - 10;
@@ -468,7 +469,7 @@ internal sealed class PickerSurface : WebSurface
 
     public void Open(Screen screen, object info)
     {
-        Device = screen.Device;
+        Device = screen.Id;
         var b = screen.Bounds;
         SetBounds(b.Left, b.Top, b.Width, b.Height);
         Post(_info = info);
@@ -480,6 +481,7 @@ internal sealed class PickerSurface : WebSurface
 
     protected override void OnMessage(string type, JsonElement msg)
     {
+        if (!IsShown) return;
         var never = msg.TryGetProperty("never", out var n) && n.ValueKind == JsonValueKind.True;
         switch (type)
         {
@@ -649,7 +651,7 @@ internal sealed class IslandSurface : WebSurface
         S.IslandX = fx;
         S.IslandBottom = bottom;
         S.IslandY = offY;
-        S.IslandMonitor = screen.Device;
+        S.IslandMonitor = screen.Id;
         FlowSettings.Save();
         _on = screen;
         Post(new { type = "anchor", bottom });
@@ -688,7 +690,7 @@ internal sealed class IslandSurface : WebSurface
     {
         _persistent = on;
         if (on) _flash = null;
-        if (on && (!IsShown || _on?.Device != screen.Device)) PlaceOn(screen);
+        if (on && (!IsShown || _on != screen)) PlaceOn(screen);
         if (on && !IsShown) Show();
         else Post(new { type = "island", persistent = on });
     }
@@ -698,7 +700,7 @@ internal sealed class IslandSurface : WebSurface
     /// <summary>Shows a flyout (volume, media, next song) for a moment.</summary>
     public void Flash(object message, Screen screen)
     {
-        if (!IsShown || _on?.Device != screen.Device && !_persistent) PlaceOn(screen);
+        if (!IsShown || _on != screen && !_persistent) PlaceOn(screen);
         if (!_persistent) _flash = message; // the transient island needs its own dismissal timer after a reload
         if (!IsShown) Show(); else Post(message);
     }
@@ -728,15 +730,21 @@ internal sealed class StageSurface : WebSurface
 {
     readonly FlowApp _app;
 
+    Screen? _placed;
+    int _generation;
+
     public StageSurface(FlowApp app) : base("stage.html", new SurfaceOptions { NoActivate = true }) => _app = app;
 
     public void ShowOn(Screen screen)
     {
+        if (IsShown && _placed == screen && _generation == Screens.Generation) return;
+        _generation = Screens.Generation;
+        _placed = screen;
         var embedded = EmbedInWallpaper(true);
         if (!embedded) Log.Write("A: wallpaper layer missing, showing behind every window instead");
         var b = screen.Bounds;
         SetBounds(b.Left, b.Top, b.Width, b.Height);
-        Show(new { type = "intro" });
+        if (!IsShown) Show(new { type = "intro" });
         // Without the wallpaper layer it must still never cover the apps in use: keep it at the very bottom.
         if (!embedded) Native.SetWindowPos(Hwnd, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
     }

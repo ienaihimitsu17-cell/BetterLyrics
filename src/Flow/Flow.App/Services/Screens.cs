@@ -4,52 +4,82 @@ using Microsoft.Win32;
 
 namespace Flow.Services;
 
-/// <summary>One monitor: its device name (stable id), friendly model name, and areas in physical pixels.</summary>
+/// <summary>Physical desktop pixels. Device is the current shell name, Id survives display renumbering.</summary>
 internal sealed record Screen(string Device, string Name, Native.RECT Bounds, Native.RECT Work, bool Primary, nint Handle)
 {
-    public double Scale
-    {
-        get
-        {
-            GetDpiForMonitor(Handle, 0, out var dx, out _);
-            return dx > 0 ? dx / 96.0 : 1;
-        }
-    }
+    public string Id { get; init; } = Device;
+    public double Scale { get; init; } = ReadScale(Handle);
 
+    static double ReadScale(nint handle) => handle != 0 && GetDpiForMonitor(handle, 0, out var dx, out _) == 0 && dx > 0 ? dx / 96.0 : 1;
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(nint hmonitor, int type, out uint dpiX, out uint dpiY);
 }
 
 /// <summary>Monitors, taskbars, the wallpaper layer and full-screen detection.</summary>
 internal static partial class Screens
 {
-    // ---------------------------------------------------------------- monitors
+    // Publish a complete snapshot. Failed enumerations during docking keep the last good
+    // coordinates until the next retry. A cold start has no valid target for overlays yet.
+    static readonly Screen Fallback = new("", "", new() { Right = 1, Bottom = 1 }, new() { Right = 1, Bottom = 1 }, true, 0);
+    static IReadOnlyList<Screen> _screens = [];
+    public static int Generation { get; private set; }
+    public static bool Available { get; private set; }
 
-    public static List<Screen> All()
+    public static bool Refresh(bool force = false)
+    {
+        _attempted = true;
+        force |= !Available;
+        var next = Enumerate();
+        Available = next.Count > 0;
+        if (!Available || !force && _screens.SequenceEqual(next)) return false;
+        _screens = next.AsReadOnly();
+        Generation++;
+        return true;
+    }
+
+    public static IReadOnlyList<Screen> All()
+    {
+        if (!_attempted) Refresh();
+        return _screens;
+    }
+    static bool _attempted;
+
+    static List<Screen> Enumerate()
     {
         var names = FriendlyNames();
         var list = new List<Screen>();
-        EnumDisplayMonitors(0, 0, (h, _, _, _) =>
+        if (!EnumDisplayMonitors(0, 0, (h, _, _, _) =>
         {
             var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
-            if (GetMonitorInfoEx(h, ref info))
+            if (GetMonitorInfoEx(h, ref info) && info.rcMonitor.Width > 0 && info.rcMonitor.Height > 0)
             {
                 var device = info.szDevice;
-                list.Add(new Screen(device, names.TryGetValue(device, out var n) && n.Length > 0 ? n : device.Replace(@"\\.\", ""),
-                    info.rcMonitor, info.rcWork, (info.dwFlags & 1) != 0, h));
+                var (name, id) = names.GetValueOrDefault(device);
+                var work = info.rcWork.Width > 0 && info.rcWork.Height > 0 ? info.rcWork : info.rcMonitor;
+                list.Add(new Screen(device, string.IsNullOrEmpty(name) ? device.Replace(@"\\.\", "") : name,
+                    info.rcMonitor, work, (info.dwFlags & 1) != 0, h) { Id = id ?? device });
             }
             return true;
-        }, 0);
+        }, 0)) return [];
         return list.OrderBy(s => s.Bounds.Left).ThenBy(s => s.Bounds.Top).ToList();
     }
 
-    public static Screen Primary() => All().FirstOrDefault(s => s.Primary) ?? All().First();
-
-    public static Screen? ByDevice(string device) => string.IsNullOrEmpty(device) ? null : All().FirstOrDefault(s => s.Device == device);
+    public static Screen Primary() => All().FirstOrDefault(s => s.Primary) ?? All().FirstOrDefault() ?? Fallback;
+    public static Screen? ByDevice(string device) => string.IsNullOrEmpty(device) ? null : All().FirstOrDefault(s => s.Id == device || s.Device == device);
 
     public static Screen At(int x, int y)
     {
-        var all = All();
-        return all.FirstOrDefault(s => x >= s.Bounds.Left && x < s.Bounds.Right && y >= s.Bounds.Top && y < s.Bounds.Bottom) ?? all.First(s => s.Primary);
+        Screen? nearest = null;
+        var best = double.PositiveInfinity;
+        foreach (var s in All())
+        {
+            var b = s.Bounds;
+            double dx = (double)x - Math.Clamp(x, b.Left, b.Right - 1);
+            double dy = (double)y - Math.Clamp(y, b.Top, b.Bottom - 1);
+            var distance = dx * dx + dy * dy;
+            if (distance == 0) return s;
+            if (distance < best) { best = distance; nearest = s; }
+        }
+        return nearest ?? Fallback;
     }
 
     public static Screen Of(nint hwnd)
@@ -59,9 +89,9 @@ internal static partial class Screens
     }
 
     /// <summary>Monitor models ("TFG27Q32PM") by GDI device name, from the display configuration.</summary>
-    static Dictionary<string, string> FriendlyNames()
+    static Dictionary<string, (string Name, string? Id)> FriendlyNames()
     {
-        var map = new Dictionary<string, string>();
+        var map = new Dictionary<string, (string Name, string? Id)>();
         try
         {
             if (GetDisplayConfigBufferSizes(2 /* QDC_ONLY_ACTIVE_PATHS */, out var nPath, out var nMode) != 0) return map;
@@ -88,7 +118,11 @@ internal static partial class Screens
                         if (DisplayConfigGetDeviceInfo(src) != 0 || DisplayConfigGetDeviceInfo(tgt) != 0) continue;
                         var gdi = Marshal.PtrToStringUni(src + 20) ?? "";
                         var friendly = Marshal.PtrToStringUni(tgt + 36) ?? "";
-                        if (gdi.Length > 0) map[gdi] = friendly;
+                        // Cloned targets share a desktop. Only use a target id for a unique mapping.
+                        var path = Marshal.PtrToStringUni(tgt + 164) ?? "";
+                        var id = path.Length == 0 || map.ContainsKey(gdi) ? null :
+                            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())))[..24];
+                        if (gdi.Length > 0) map[gdi] = (friendly, id);
                     }
                     finally { Marshal.FreeHGlobal(src); Marshal.FreeHGlobal(tgt); }
                 }
@@ -113,7 +147,7 @@ internal static partial class Screens
     {
         var all = All();
         var s = FlowSettings.Current;
-        var work = ByDevice(s.WorkMonitor) ?? all.FirstOrDefault(x => x.Primary) ?? all[0];
+        var work = ByDevice(s.WorkMonitor) ?? Primary();
         var game = ByDevice(s.GameMonitor);
         if (game == null || game.Device == work.Device) game = all.FirstOrDefault(x => x.Device != work.Device) ?? work;
         return (work, game);
@@ -131,8 +165,8 @@ internal static partial class Screens
             list.Add((h, r, Of(h)));
         }
         Add(FindWindow("Shell_TrayWnd", null));
-        var child = 0;
-        while ((child = (int)FindWindowEx(0, child, "Shell_SecondaryTrayWnd", null)) != 0) Add(child);
+        nint child = 0;
+        while ((child = FindWindowEx(0, child, "Shell_SecondaryTrayWnd", null)) != 0) Add(child);
         return list;
     }
 
@@ -159,21 +193,24 @@ internal static partial class Screens
         return pid == (uint)Environment.ProcessId;
     }
 
-    /// <summary>The monitor whose whole area is covered by the foreground window (a game, a full-screen video), or null.</summary>
-    public static Screen? FullscreenScreen()
+    public static Screen? FullscreenScreen() => Fullscreen().FirstOrDefault();
+
+    // Prefer the monitor Windows assigns to a spanning foreground window for the caption.
+    public static Screen[] Fullscreen()
     {
         var hwnd = GetForegroundWindow();
-        if (hwnd == 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return null;
+        if (hwnd == 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return [];
         GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == (uint)Environment.ProcessId) return null;
+        if (pid == (uint)Environment.ProcessId) return [];
         var name = new StringBuilder(256);
         GetClassName(hwnd, name, name.Capacity);
-        if (Array.IndexOf(ShellClasses, name.ToString()) >= 0) return null;
-        if (!Native.GetWindowRect(hwnd, out var r)) return null;
-        var s = Of(hwnd);
-        var m = s.Bounds;
-        return r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom ? s : null;
+        if (Array.IndexOf(ShellClasses, name.ToString()) >= 0 || !Native.GetWindowRect(hwnd, out var r)) return [];
+        return Covered(r, Native.MonitorFromWindow(hwnd, 2));
     }
+
+    internal static Screen[] Covered(Native.RECT r, nint preferred) => All().Where(s =>
+        r.Left <= s.Bounds.Left && r.Top <= s.Bounds.Top && r.Right >= s.Bounds.Right && r.Bottom >= s.Bounds.Bottom)
+        .OrderByDescending(s => s.Handle == preferred).ToArray();
 
     // ---------------------------------------------------------------- wallpaper layer
 
@@ -197,9 +234,6 @@ internal static partial class Screens
         }, 0);
         return found;
     }
-
-    /// <summary>Top-left of the virtual screen (WorkerW's client origin).</summary>
-    public static (int X, int Y) VirtualOrigin() => (Native.GetSystemMetrics(76 /* SM_XVIRTUALSCREEN */), Native.GetSystemMetrics(77));
 
     // ---------------------------------------------------------------- Win32
 

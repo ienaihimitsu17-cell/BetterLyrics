@@ -10,10 +10,11 @@ internal sealed partial class FlowApp
     async void Flash(object message)
     {
         var screen = FlyoutScreen();
-        if (_fullscreen != null && _fullscreen.Device == screen.Device) return; // never over a game
+        if (!Screens.Available || Covered(screen)) return; // never over a game
         if (S.HiddenAll) return;
-        if (await ReadyAsync(Island) is { } isl && _fullscreen?.Device != screen.Device && !S.HiddenAll)
-            isl.Flash(message, screen);
+        if (await ReadyAsync(Island) is not { } isl || S.HiddenAll || !Screens.Available) return;
+        screen = FlyoutScreen();
+        if (!Covered(screen)) isl.Flash(message, screen);
     }
 
     void OnMediaKey(MediaKeys.Key key)
@@ -78,7 +79,7 @@ internal sealed partial class FlowApp
                 var island = await ReadyAsync(Island);
                 if (island == null || !CanShowNext(track)) return;
                 var screen = FlyoutScreen();
-                if (_fullscreen?.Device == screen.Device) return;
+                if (!Screens.Available || Covered(screen)) return;
                 island.Flash(new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 }, screen);
                 track.UpNextShown |= island.IsShown;
             }
@@ -91,14 +92,17 @@ internal sealed partial class FlowApp
 
     void PopToast()
     {
+        // In C the only display belongs to the game, including during focus changes.
+        if (_applied == "C" && Screens.All().Count < 2) return;
         if (_island is { Persistent: true, IsShown: true }) { if (S.SongToast) Flash(new { type = "flash", kind = "media", ms = 3200 }); return; }
-        if (!S.SongToast || S.HiddenAll || _applied == "D") return;
-        if (_fullscreen != null && _applied != "C") return; // never over a game
+        if (!Screens.Available || !S.SongToast || S.HiddenAll || _applied == "D") return;
+        if (Fullscreen != null && _applied != "C") return; // never over a game
         Screen screen;
         var corner = S.ToastPosition;
-        if (_applied == "C" && _fullscreen != null)
+        if (_applied == "C" && Fullscreen != null)
         {
-            screen = Screens.All().FirstOrDefault(s => s.Device != _fullscreen.Device) ?? Screens.Roles().Work;
+            if (FreeScreen() is not { } free) return;
+            screen = free;
             corner = ToastCorner.BottomLeft; // mockup C: bottom-left of the free monitor
         }
         else screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;

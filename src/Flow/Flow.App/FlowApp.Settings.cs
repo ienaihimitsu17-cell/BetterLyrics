@@ -40,15 +40,20 @@ internal sealed partial class FlowApp
         node.Remove("lastSong");
         node.Remove("recentSongs");
         node.Remove("bLook");
+        node["workMonitor"] = Screens.ByDevice(S.WorkMonitor)?.Id ?? "";
+        node["gameMonitor"] = Screens.ByDevice(S.GameMonitor)?.Id ?? "";
+        var assignments = S.ModeMonitors.Where(kv => Screens.ByDevice(kv.Value) != null).ToDictionary();
+        if (S.WidgetAnchor != null) assignments["B"] = WidgetSurface.SavedAnchor().Screen.Id;
+        node["modeMonitors"] = JsonSerializer.SerializeToNode(assignments);
         node["pearDiscord"] = PearPlugins.IsEnabled("discord");
         node["pearCrossfade"] = PearPlugins.IsEnabled("crossfade");
         to.Post(new
         {
             type = "settings",
             s = node,
-            monitors = Screens.All().Select(m => new { device = m.Device, name = m.Name, primary = m.Primary, w = m.Bounds.Width, h = m.Bounds.Height, x = m.Bounds.Left }).ToArray(),
-            work = work.Device,
-            game = game.Device,
+            monitors = Screens.All().Select(m => new { device = m.Id, name = m.Name, primary = m.Primary, w = m.Bounds.Width, h = m.Bounds.Height, x = m.Bounds.Left, y = m.Bounds.Top }).ToArray(),
+            work = work.Id,
+            game = game.Id,
             sources = S.LyricsOrder.Select(x => new { id = x.ToString(), name = LyricsSourceInfo.Name(x), desc = LyricsSourceInfo.Description(x), on = S.LyricsEnabled.Contains(x), available = x != LyricsSource.AppleMusic }).ToArray(),
             hotkeys = Hotkeys.Actions.Select(a => new { id = a.Id, label = a.Label, keys = S.Hotkeys.GetValueOrDefault(a.Id, ""), failed = _hotkeys?.Failed.Contains(a.Id) == true }).ToArray(),
             cached = LyricsService.CachedCount(),
@@ -112,7 +117,7 @@ internal sealed partial class FlowApp
             case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;
             case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;
             case "gameMonitor": S.GameMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.WorkMonitor = ""; Arrange(); break;
-            case "resetLayout": S.WidgetRight = S.WidgetBottom = null; S.WidgetWidth = S.WidgetHeight = null; S.StripLeft = null; S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
+            case "resetLayout": S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null; S.WidgetWidth = S.WidgetHeight = null; S.StripLeft = null; S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
             case "saveLayoutB": // the widget and strip positions are saved whenever they are moved; confirm it
                 from.Post(new { type = "toast", text = "지금 위젯과 작업표시줄 가사 위치를 B 배치로 저장했어요" });
                 break;

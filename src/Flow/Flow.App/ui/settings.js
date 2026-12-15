@@ -107,7 +107,9 @@
   // monitors
   const renderScreens = () => {
     const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
-    const pos = i => mons.length === 1 ? '' : i === 0 ? '왼쪽 · ' : i === mons.length - 1 ? '오른쪽 · ' : '가운데 · ';
+    const stacked = mons.some((m, i) => i && m.x < mons[i - 1].x + mons[i - 1].w);
+    const pos = i => mons.length === 1 ? '' : stacked || mons.length > 3 ? (i + 1) + '번 · '
+      : i === 0 ? '왼쪽 · ' : i === mons.length - 1 ? '오른쪽 · ' : '가운데 · ';
     const mm = S.modeMonitors || {};
     const onA = mm.A || data.work, onB = mm.B || data.work, onC = mm.C || data.game;
     $('#screens').innerHTML = mons.map((m, i) => {

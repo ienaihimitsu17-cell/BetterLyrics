@@ -172,17 +172,19 @@ internal sealed partial class FlowApp
 
     public async void ShowModeMenu(Native.RECT? anchor)
     {
+        var generation = Screens.Generation;
         var menu = await ReadyAsync(() => _menu is { IsClosed: false } ? _menu : _menu = new ModeMenuSurface(this));
-        menu?.Open(anchor);
+        if (generation == Screens.Generation) menu?.Open(anchor);
     }
 
     public async void ShowLyricsFix(Native.RECT? anchor, JsonElement request = default)
     {
+        var generation = Screens.Generation;
         var revision = _lyricsRevision;
         int? line = request.ValueKind == JsonValueKind.Object && request.TryGetProperty("revision", out var rev) &&
             rev.GetInt32() == revision && request.TryGetProperty("line", out var index) ? index.GetInt32() : null;
         var fix = await ReadyAsync(Fix);
-        if (fix == null) return;
+        if (fix == null || generation != Screens.Generation) return;
         fix.Selection = revision == _lyricsRevision ? line : null;
         if (fix.IsShown) _ = LoadCandidatesAsync(fix);
         fix.Open(anchor);

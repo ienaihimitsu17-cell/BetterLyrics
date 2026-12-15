@@ -61,7 +61,14 @@ internal sealed partial class FlowApp
     string _applied = "";
     string _desired = "B";
     int _stableTicks;
-    Screen? _fullscreen;
+    Screen[] _covered = [];
+    Screen? Fullscreen => _covered.FirstOrDefault();
+    bool Covered(Screen screen) => _covered.Any(s => s.Device == screen.Device);
+    Screen? FreeScreen()
+    {
+        var work = Screens.Roles().Work;
+        return !Covered(work) ? work : Screens.All().FirstOrDefault(s => !Covered(s));
+    }
     DateTime _speakerQuietUntil = DateTime.UtcNow.AddSeconds(5);
 
     DateTime? _sleepAt;
@@ -83,6 +90,9 @@ internal sealed partial class FlowApp
         var started = System.Diagnostics.Stopwatch.StartNew();
         Log.Write($"--- Flow {typeof(FlowApp).Assembly.GetName().Version} starting{(_autostart ? " (with Windows)" : "")}");
         FlowSettings.Load();
+        Screens.Refresh();
+        BindMonitors();
+        _covered = Screens.Fullscreen();
         _continueFrom = S.LastSong;
         _volume = new VolumeController(Pear, S.LastVolume, PearPlugins.IsEnabled("crossfade"), S.InterruptedFade)
         {
@@ -99,6 +109,7 @@ internal sealed partial class FlowApp
         _hotkeys.Apply();
 
         _tray = new Tray(_host);
+        _tray.ShellRestarted += () => QueueDisplayRefresh(force: true);
         _tray.LeftClick += ShowHome;
         _tray.RightClick += ShowTrayMenu;
 
@@ -158,7 +169,7 @@ internal sealed partial class FlowApp
         _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample(WebSurface.ControllerCount)));
         _modeTimer = UiThread.Every(TimeSpan.FromSeconds(1), ModeTick);
         Log.Write($"ready in {started.ElapsedMilliseconds}ms");
-        _ = Task.Run(LogDisplays);
+        LogDisplays();
     }
 
     public async void Quit()

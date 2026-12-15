@@ -10,7 +10,7 @@ internal sealed partial class FlowApp
     bool _pauseHidden;
 
     /// <summary>
-    /// A: big lyrics on the wallpaper. B: widget + taskbar lyrics. C: large widget on the monitor without the game.
+    /// A: big lyrics on the wallpaper. B: widget + taskbar lyrics. C: game captions.
     /// D: nothing. Choosing by hand stops "자동" until it is turned back on.
     /// </summary>
     public void ApplyMode(string mode, bool auto, bool first = false)
@@ -44,6 +44,7 @@ internal sealed partial class FlowApp
             ApplyMode(mode, auto: false);
             return;
         }
+        var generation = Screens.Generation;
         _picking = mode;
         try
         {
@@ -51,14 +52,14 @@ internal sealed partial class FlowApp
             while (_pickers.Count < screens.Count) _pickers.Add(new PickerSurface(this));
             var pickers = _pickers.ToArray();
             await Task.WhenAll(pickers.Select(p => p.InitAsync()));
-            if (_quitting || _picking != mode) return;
+            if (_quitting || _picking != mode || generation != Screens.Generation) return;
             if (!_pickers.SequenceEqual(pickers) || pickers.Any(p => !p.IsReady))
             {
                 MonitorPicked(null, false);
                 return;
             }
             var (work, game) = Screens.Roles();
-            var current = mode == "B" ? WidgetScreen.Device : S.ModeMonitors.GetValueOrDefault(mode) ?? (mode == "C" ? game.Device : work.Device);
+            var current = mode == "B" ? WidgetScreen.Id : Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(mode) ?? "")?.Id ?? (mode == "C" ? game.Id : work.Id);
             var (name, what) = mode switch
             {
                 "A" => ("A 감상형", "바탕화면에 큰 가사"),
@@ -69,11 +70,13 @@ internal sealed partial class FlowApp
             for (var i = 0; i < sorted.Count; i++)
             {
                 var sc = sorted[i];
-                var where = sorted.Count == 2 ? (i == 0 ? "왼쪽 모니터" : "오른쪽 모니터") : $"{i + 1}번째 모니터";
+                var where = sorted.Count != 2 ? $"{i + 1}번째 모니터"
+                    : sorted[0].Bounds.Right <= sorted[1].Bounds.Left ? (i == 0 ? "왼쪽 모니터" : "오른쪽 모니터")
+                    : sc.Bounds.Top == sorted.Min(s => s.Bounds.Top) ? "위쪽 모니터" : "아래쪽 모니터";
                 pickers[i].Open(sc, new
                 {
                     type = "pick", mode, modeName = name, what, screen = sc.Name, where,
-                    size = $"{sc.Bounds.Width}×{sc.Bounds.Height}", primary = sc.Primary, current = sc.Device == current,
+                    size = $"{sc.Bounds.Width}×{sc.Bounds.Height}", primary = sc.Primary, current = sc.Id == current,
                 });
             }
             foreach (var p in pickers.Skip(sorted.Count)) p.HideNow();
@@ -81,7 +84,7 @@ internal sealed partial class FlowApp
         catch (Exception ex)
         {
             Log.Write($"monitor picker failed: {ex.Message}");
-            if (_quitting || _picking != mode) return;
+            if (_quitting || _picking != mode || generation != Screens.Generation) return;
             MonitorPicked(null, false);
             ApplyMode(mode, auto: false);
         }
@@ -93,14 +96,15 @@ internal sealed partial class FlowApp
         var mode = _picking;
         _picking = null;
         foreach (var p in _pickers) p.Hide();
+        if (mode == null) return;
         if (neverAsk) { S.AskMonitor = false; FlowSettings.Save(); }
-        if (mode == null || device == null) return;
+        if (device == null || Screens.ByDevice(device) == null) return;
         var before = S.ModeMonitors.GetValueOrDefault(mode);
         S.ModeMonitors[mode] = device;
         if (mode == "B")
         {
             // The card may have been dragged to a different monitor since the last pick.
-            if (WidgetScreen.Device != device) S.WidgetRight = S.WidgetBottom = null;
+            if (WidgetScreen.Id != device || S.WidgetAnchor?.Monitor != device) { S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null; }
             if (before != device) S.StripLeft = null;
         }
         FlowSettings.Save();
@@ -120,17 +124,17 @@ internal sealed partial class FlowApp
     /// <summary>Shows and places every screen for the current mode, fullscreen apps and pause state.</summary>
     void Arrange()
     {
-        if (_quitting) return;
+        if (_quitting || Screens.All().Count == 0 || !Screens.Available) return;
         var mode = _applied;
         var hidden = S.HiddenAll || (_pauseHidden && !_touring);
         var (work, game) = Screens.Roles();
-        var fs = _fullscreen;
+        var fs = Fullscreen;
 
         Screen? Picked(string m) => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(m) ?? "");
 
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
         var islandScreen = FlyoutScreen();
-        var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !(fs != null && fs.Device == islandScreen.Device);
+        var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !Covered(islandScreen);
         if (islandOn) Surface(ref _island, () => new IslandSurface(this), Arrange)?.SetPersistent(true, islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
 
@@ -139,7 +143,7 @@ internal sealed partial class FlowApp
         if (widgetOn && Surface(ref _widget, () => new WidgetSurface(this), Arrange) is { } widget)
         {
             widget.PlaceFor(null);
-            var onFsScreen = fs != null && widget.AnchorScreen.Device == fs.Device;
+            var onFsScreen = Covered(widget.AnchorScreen);
             if (onFsScreen) widget.HideNow();
             else if (!widget.IsShown)
             {
@@ -153,7 +157,7 @@ internal sealed partial class FlowApp
         var stripOn = !hidden && mode == "B" && S.StripOn;
         if (stripOn && Surface(ref _strip, () => new StripSurface(this), Arrange) is { } strip && strip.Place())
         {
-            var onFsScreen = fs != null && Screens.Of(strip.Hwnd).Device == fs.Device;
+            var onFsScreen = Covered(Screens.Of(strip.Hwnd));
             if (onFsScreen) strip.HideNow(); else if (!strip.IsShown) strip.Show();
         }
         else if (_strip is { IsShown: true }) _strip.Hide();
@@ -161,7 +165,7 @@ internal sealed partial class FlowApp
         // Wallpaper lyrics (A)
         if (!S.HiddenAll && mode == "A")
         {
-            if (Surface(ref _stage, () => new StageSurface(this), Arrange) is { IsShown: false } stage)
+            if (Surface(ref _stage, () => new StageSurface(this), Arrange) is { } stage)
                 stage.ShowOn(Picked("A") ?? work);
         }
         else if (_stage is { IsShown: true }) _stage.Hide();
@@ -182,17 +186,24 @@ internal sealed partial class FlowApp
     public void WidgetMoved()
     {
         // A drop can change the default island monitor or put the card over a game.
-        if (_fullscreen != null || (S.IslandOn && string.IsNullOrEmpty(S.IslandMonitor))) Arrange();
+        if (Fullscreen != null || (S.IslandOn && string.IsNullOrEmpty(S.IslandMonitor))) Arrange();
     }
 
     /// <summary>Once a second: full-screen apps, being away, and "일시정지하면 위젯 숨기기".</summary>
     void ModeTick()
     {
         SleepTick();
+        if (!Screens.Available && !_refreshPending) RefreshDisplays();
+        var covered = Screens.OwnWindowInFront() ? _covered : Screens.Fullscreen();
+        var fsChanged = !_covered.SequenceEqual(covered);
+        _covered = covered;
+        var fsNow = Fullscreen;
+        if (fsChanged && fsNow != null)
+        {
+            if (_toast is { IsShown: true } t && Covered(Screens.Of(t.Hwnd))) t.HideNow();
+            if (_island is { IsShown: true, Persistent: false } i && Covered(FlyoutScreen())) i.HideNow();
+        }
         UpNextTick();
-        var fsNow = Screens.OwnWindowInFront() ? _fullscreen : Screens.FullscreenScreen();
-        var fsChanged = fsNow?.Device != _fullscreen?.Device;
-        _fullscreen = fsNow;
         ShowVolumeWarning();
 
         var idle = Native.IdleSeconds();

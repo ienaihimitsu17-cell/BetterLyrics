@@ -73,10 +73,18 @@ internal sealed class WidgetSurface : WebSurface
             var h = CardSize(WidgetSize.Large).H;
             return (c.Work.Right - (int)Math.Round(40 * sc), c.Work.Top + (c.Work.Height + (int)Math.Round(h * sc)) / 2, c);
         }
-        if (S.WidgetRight is int r && S.WidgetBottom is int b)
+        return SavedAnchor();
+    }
+
+    public static (int Right, int Bottom, Screen Screen) SavedAnchor()
+    {
+        if (S.WidgetAnchor is { } a && Screens.ByDevice(a.Monitor) is { } at)
         {
-            var at = Screens.All().FirstOrDefault(x => r > x.Bounds.Left && r <= x.Bounds.Right && b > x.Bounds.Top && b <= x.Bounds.Bottom);
-            if (at != null) return (r, b, at);
+            var r = at.Work.Right - (int)Math.Round(a.Right * at.Scale);
+            var b = at.Work.Bottom - (int)Math.Round(a.Bottom * at.Scale);
+            var size = CardSize(S.WidgetSize);
+            return (Math.Clamp(r, Math.Min(at.Work.Right, at.Work.Left + (int)Math.Ceiling((S.WidgetWidth ?? size.W) * at.Scale)), at.Work.Right),
+                Math.Clamp(b, Math.Min(at.Work.Bottom, at.Work.Top + (int)Math.Ceiling(((S.WidgetHeight ?? size.H) + Pad) * at.Scale)), at.Work.Bottom), at);
         }
         var work = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
         var inset = (int)Math.Round(Pad * work.Scale);
@@ -284,8 +292,9 @@ internal sealed class WidgetSurface : WebSurface
         var sc = screen.Scale;
         var card = _expanded ? CardSize(WidgetSize.Normal) : Card();
         // Clamp the visible card and leave space above it for the hover bar.
-        S.WidgetRight = Math.Clamp(r, Math.Min(work.Right, work.Left + (int)Math.Ceiling(card.W * sc)), work.Right);
-        S.WidgetBottom = Math.Clamp(b, Math.Min(work.Bottom, work.Top + (int)Math.Ceiling((card.H + Pad) * sc)), work.Bottom);
+        r = Math.Clamp(r, Math.Min(work.Right, work.Left + (int)Math.Ceiling(card.W * sc)), work.Right);
+        b = Math.Clamp(b, Math.Min(work.Bottom, work.Top + (int)Math.Ceiling((card.H + Pad) * sc)), work.Bottom);
+        S.SaveAnchor(screen, r, b);
         FlowSettings.Save();
         Place();
         _app.WidgetMoved();

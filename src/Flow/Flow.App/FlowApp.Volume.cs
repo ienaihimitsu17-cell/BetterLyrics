@@ -82,11 +82,11 @@ internal sealed partial class FlowApp
 
     void ShowVolumeWarning()
     {
-        if (!_warningPending || _quitting || S.HiddenAll || _touring) return;
+        if (!Screens.Available || !_warningPending || _quitting || S.HiddenAll || _touring) return;
         var screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
-        if (_fullscreen?.Device == screen.Device)
+        if (Covered(screen))
         {
-            var free = Screens.All().FirstOrDefault(s => s.Device != screen.Device);
+            var free = FreeScreen();
             if (free == null) return;
             screen = free;
         }

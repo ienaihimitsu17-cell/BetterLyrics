@@ -40,6 +40,7 @@ internal sealed partial class FlowApp
 
     public async void StartTour()
     {
+        var generation = Screens.Generation;
         try
         {
             if (_quitting) return;
@@ -57,9 +58,10 @@ internal sealed partial class FlowApp
             if (_applied != "B" || S.HiddenAll || S.WidgetClosed) ApplyMode("B", auto: false);
             else Arrange();
             await Task.Delay(700);
+            if (!_touring || generation != Screens.Generation) return;
             _widget?.Post(new { type = "reportRects" });
             await Task.Delay(250);
-            if (_quitting) return;
+            if (_quitting || !_touring || generation != Screens.Generation) return;
             if (_widget is not { IsShown: true }) { Log.Write("tour: the widget is not on screen"); TourEnded(); return; }
             var screen = _widget.AnchorScreen;
             var win = _widget.WindowRect(); // origin only: reportRects is relative to the reserve
@@ -83,6 +85,7 @@ internal sealed partial class FlowApp
         }
         catch (Exception ex)
         {
+            if (generation != Screens.Generation) return;
             Log.Write($"tour failed: {ex}");
             try { _tour?.Close(); } catch (Exception) { }
             _tour = null;

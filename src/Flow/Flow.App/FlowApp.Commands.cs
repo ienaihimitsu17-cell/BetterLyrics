@@ -42,41 +42,14 @@ internal sealed partial class FlowApp
         return false;
     }
 
-    bool _arrangePending;
-
     bool OnHostMessage(uint msg, nint wParam, nint lParam)
     {
         if (msg == Program.WM_SHOW_HOME) { ShowHome(); return true; }
-        // The widget's anchor can change DPI without Windows changing the DPI of its reserve.
-        // Let the shell finish updating monitor and taskbar bounds before placing both overlays.
-        if ((msg == 0x007E /* WM_DISPLAYCHANGE */ || msg == 0x001A /* WM_SETTINGCHANGE */) && !_arrangePending)
-        {
-            _arrangePending = true;
-            UiThread.After(TimeSpan.FromMilliseconds(800), () =>
-            {
-                _arrangePending = false;
-                if (_quitting) return;
-                Arrange();
-                _ = Task.Run(LogDisplays);
-            });
-        }
+        if (msg == 0x001A /* WM_SETTINGCHANGE */) QueueDisplayRefresh(force: false);
+        if (msg == 0x007E /* WM_DISPLAYCHANGE */ ||
+            msg == 0x0218 /* WM_POWERBROADCAST */ && wParam is 7 or 18 /* resume */)
+            QueueDisplayRefresh(force: true);
         return false;
-    }
-
-    static void LogDisplays()
-    {
-        static string Rect(Native.RECT r) => $"({r.Left},{r.Top}) {r.Width}x{r.Height}";
-        try
-        {
-            var screens = Screens.All();
-            var bars = Screens.Taskbars();
-            foreach (var s in screens)
-            {
-                var taskbars = bars.Where(b => b.Screen.Device == s.Device).Select(b => Rect(b.Rect));
-                Log.Trace($"display: {s.Device} primary={s.Primary} scale={s.Scale:P0} bounds={Rect(s.Bounds)} work={Rect(s.Work)} taskbars=[{string.Join(", ", taskbars)}]");
-            }
-        }
-        catch (Exception ex) { Log.Trace($"display: unavailable ({ex.GetType().Name})"); }
     }
 
     void OnHotkey(string action)
@@ -206,8 +179,10 @@ internal sealed partial class FlowApp
     {
         try
         {
+            var generation = Screens.Generation;
             if (await ReadyAsync(ContextMenu) is { } menu)
             {
+                if (generation != Screens.Generation) return;
                 menu.Open(items, id => Run((Cmd)id));
                 if (!menu.IsClosed) return;
             }
@@ -271,7 +246,7 @@ internal sealed partial class FlowApp
             case Cmd.StyleMinimal: _widget?.SetStyle(WidgetStyle.Minimal); PushLook(); break;
             case Cmd.StyleGlass: _widget?.SetStyle(WidgetStyle.Glass); PushLook(); break;
             case Cmd.Reset:
-                S.WidgetRight = S.WidgetBottom = null;
+                S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null;
                 S.WidgetWidth = S.WidgetHeight = null;
                 FlowSettings.Save();
                 Arrange();

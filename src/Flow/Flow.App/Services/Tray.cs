@@ -49,6 +49,7 @@ internal sealed class Tray : IDisposable
     string _tip = "Flow";
     bool _added;
 
+    public event Action? ShellRestarted;
     public event Action? LeftClick;
     public event Action? RightClick;
 
@@ -93,7 +94,7 @@ internal sealed class Tray : IDisposable
 
     bool OnMessage(uint msg, nint wParam, nint lParam)
     {
-        if (msg == _taskbarCreated) { Add(); return false; }
+        if (_taskbarCreated != 0 && msg == _taskbarCreated) { Add(); ShellRestarted?.Invoke(); return false; }
         if (msg != CallbackMessage) return false;
         // NOTIFYICON_VERSION_4: the event is in the low word of lParam.
         switch ((uint)(lParam & 0xFFFF))

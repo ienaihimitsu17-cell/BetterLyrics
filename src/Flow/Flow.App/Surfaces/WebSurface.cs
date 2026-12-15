@@ -85,6 +85,8 @@ internal abstract partial class WebSurface
     ulong? _navigation;
     object? _firstMessage;
     bool _presented;
+    int _displayGeneration = Screens.Generation;
+    bool _movingWindow;
     public bool IntroPending => _firstMessage != null;
     nint _parent;
 
@@ -409,6 +411,8 @@ internal abstract partial class WebSurface
         Wake();
         SetMemoryLow(false);
         OnShowing();
+        if (_displayGeneration != Screens.Generation && this is HomeSurface or SettingsSurface or FirstRunSurface or LyricsWindowSurface or PanelSurface)
+            KeepReachable();
         if (IsClosed) return;
         Reshown?.Invoke(this);
         SetVisible(true);
@@ -619,8 +623,9 @@ internal abstract partial class WebSurface
         if (IsClosed) return;
         if (_parent != 0)
         {
-            var (ox, oy) = Screens.VirtualOrigin();
-            x -= ox; y -= oy;
+            var point = new Native.POINT { X = x, Y = y };
+            if (!ScreenToClient(_parent, ref point)) return;
+            x = point.X; y = point.Y;
         }
         Native.SetWindowPos(Hwnd, 0, x, y, w, h, 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE);
         ResizeBrowser();
@@ -656,11 +661,17 @@ internal abstract partial class WebSurface
         if (embed)
         {
             var host = Screens.WallpaperHost();
-            if (host == 0) { Log.Write("wallpaper layer not found"); return false; }
-            if (_parent == host) return true;
+            if (host != 0 && _parent == host && GetParent(Hwnd) == host) return true;
+            if (_parent != 0) EmbedInWallpaper(false);
+            if (host == 0) return false;
             var style = (uint)GetWindowLong(Hwnd, -16);
             SetWindowLong(Hwnd, -16, (int)((style & ~WS_POPUP) | WS_CHILD));
             SetParent(Hwnd, host);
+            if (GetParent(Hwnd) != host)
+            {
+                SetWindowLong(Hwnd, -16, (int)style);
+                return false;
+            }
             _parent = host;
             return true;
         }
@@ -719,6 +730,27 @@ internal abstract partial class WebSurface
     }
 
     /// <summary>Screen rectangle of the window (physical px).</summary>
+    public void KeepReachable()
+    {
+        if (IsClosed || IsIconic(Hwnd)) return;
+        _displayGeneration = Screens.Generation;
+        var r = WindowRect();
+        var work = Screens.At(r.Left + r.Width / 2, r.Top + r.Height / 2).Work;
+        var fit = Placement.Fit(work, r.Left, r.Top, r.Width, r.Height);
+        if (!fit.Equals(r)) SetBounds(fit);
+    }
+
+    public void CancelDisplayDrag()
+    {
+        if (_movingWindow || GetCapture() == Hwnd)
+        {
+            _movingWindow = false;
+            Native.SendMessage(Hwnd, 0x001F /* WM_CANCELMODE */, 0, 0);
+            if (GetCapture() == Hwnd) ReleaseCapture();
+        }
+        OnInputReset();
+    }
+
     public Native.RECT WindowRect() { Native.GetWindowRect(Hwnd, out var r); return r; }
 
     // ---------------------------------------------------------------- messages
@@ -788,10 +820,12 @@ internal abstract partial class WebSurface
                 if (!_releasing) OnCaptureLost();
                 return false;
             case 0x0231: // WM_ENTERSIZEMOVE
+                _movingWindow = true;
                 OnMoveStarted();
                 return false;
             case 0x0232: // WM_EXITSIZEMOVE
-                OnMoved();
+                if (_movingWindow) OnMoved();
+                _movingWindow = false;
                 return false;
             case 0x0216: // WM_MOVING: a surface may keep the window on a line (the taskbar strip)
                 var rect = Marshal.PtrToStructure<Native.RECT>(lParam);
@@ -965,6 +999,7 @@ internal abstract partial class WebSurface
     [DllImport("user32.dll")] static extern nint SetCursor(nint cursor);
     [DllImport("user32.dll")] static extern nint LoadCursor(nint inst, nint name);
     [DllImport("user32.dll")] static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT e);
+    [DllImport("user32.dll")] static extern nint GetParent(nint hwnd);
     [DllImport("user32.dll")] static extern nint SetParent(nint child, nint parent);
     /// <summary>
     /// Makes this window belong to <paramref name="owner"/> (0 = to nobody): it then always stays just above it, like

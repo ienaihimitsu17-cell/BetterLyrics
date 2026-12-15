@@ -83,7 +83,7 @@ internal sealed class FlowSettings
     public bool AutoGame { get; set; } = true;
     public bool AutoIdle { get; set; } = true;
     public int IdleMinutes { get; set; } = 5;
-    /// <summary>Device names (\\.\DISPLAY1). Empty = decide automatically.</summary>
+    /// <summary>Display ids (legacy GDI names are upgraded on startup). Empty = decide automatically.</summary>
     public string WorkMonitor { get; set; } = "";
     public string GameMonitor { get; set; } = "";
     public bool WidgetLocked { get; set; }
@@ -98,11 +98,19 @@ internal sealed class FlowSettings
     public double? WidgetWidth { get; set; }
     public double? WidgetHeight { get; set; }
     public WidgetStyle WidgetStyle { get; set; } = WidgetStyle.Cover;
-    /// <summary>Bottom-right corner of the widget card in physical pixels; null = default corner.</summary>
     /// <summary>Monitor (device name) picked for each mode: "A" wallpaper lyrics, "B" widget + taskbar, "C" game subtitles.</summary>
     public Dictionary<string, string> ModeMonitors { get; set; } = [];
     /// <summary>Ask which monitor when a mode is picked with the mouse (with 2+ monitors). Shortcuts never ask.</summary>
     public bool AskMonitor { get; set; } = true;
+    // Work-area-relative CSS insets survive changes of DPI and desktop origin.
+    public sealed record Anchor(string Monitor, double Right, double Bottom);
+    public Anchor? WidgetAnchor { get; set; }
+    public void SaveAnchor(Screen screen, int right, int bottom)
+    {
+        WidgetAnchor = new(screen.Id, (screen.Work.Right - right) / screen.Scale, (screen.Work.Bottom - bottom) / screen.Scale);
+        WidgetRight = WidgetBottom = null;
+    }
+    // Absolute coordinates written by older versions.
     public int? WidgetRight { get; set; }
     public int? WidgetBottom { get; set; }
 
@@ -118,6 +126,7 @@ internal sealed class FlowSettings
 
     // ---- 작업표시줄 가사
     /// <summary>Left edge of the strip from the taskbar's left edge, in physical px; null = default spot.</summary>
+    public double? StripScale { get; set; }
     public int? StripLeft { get; set; }
     public int StripWidth { get; set; } = 420;     // CSS px
     public int StripLevel { get; set; } = 0;       // 0 = one line in the taskbar, 1 = three lines above it
