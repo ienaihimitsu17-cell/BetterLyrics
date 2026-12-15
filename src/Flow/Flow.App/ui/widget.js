@@ -128,24 +128,22 @@
   }));
 
   // ---------- edge sizing: drag up/left = bigger, down/right = smaller ----------
+  // Top/left edge: drag to resize freely (Flow follows the mouse; proportions kept); a plain click on the top bar opens the menu.
   const bindEdge = (el, axis) => el.addEventListener('mousedown', e => {
     if (e.button !== 0 || look.locked || look.modeC) return;
     e.preventDefault();
     e.stopPropagation();
-    const start = axis === 'y' ? e.clientY : e.clientX;
-    let done = false, moved = 0;
+    const x0 = e.screenX, y0 = e.screenY;
+    let moved = 0;
     el.classList.add('active');
-    const mm = ev => {
-      if (done) return;
-      const d = start - (axis === 'y' ? ev.clientY : ev.clientX);
-      moved = Math.max(moved, Math.abs(d));
-      if (Math.abs(d) >= 36) { done = true; flow.send('resize', { dir: d > 0 ? 1 : -1 }); }
-    };
+    flow.send('zoomStart', { edge: axis === 'y' ? 'top' : 'left' });
+    const mm = ev => { moved = Math.max(moved, Math.abs(ev.screenX - x0), Math.abs(ev.screenY - y0)); };
     const mu = () => {
       el.classList.remove('active');
       window.removeEventListener('mousemove', mm, true);
       window.removeEventListener('mouseup', mu, true);
-      if (!done && moved < 5 && axis === 'y') flow.send('menu'); // a plain click on the top bar opens the menu
+      if (moved < 5 && axis === 'y') flow.send('menu');
+      setTimeout(() => { fitLyrics(); reportRegions(); }, 60);
     };
     window.addEventListener('mousemove', mm, true);
     window.addEventListener('mouseup', mu, true);
@@ -193,7 +191,6 @@
       if (type === 'seek') flow.emit({ type: 'song', ...s, position: d.ms, at: Date.now() });
       if (type === 'volume' && !d.live) flow.emit({ type: 'volume', value: d.value });
       if (type === 'like') flow.emit({ type: 'liked', value: !P.liked });
-      if (type === 'resize') { const order = ['small', 'normal', 'large']; const i = Math.max(0, Math.min(2, order.indexOf(look.size) + d.dir)); flow.emit({ type: 'look', size: order[i] }); }
       if (type === 'expand' && d.on) flow.emit({ type: 'expanded', value: true });
       window.__sent = window.__sent || [];
       window.__sent.push({ type, ...d });

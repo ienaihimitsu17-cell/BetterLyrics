@@ -114,7 +114,7 @@ internal sealed class FlowApp
         _ = RefreshVolumeAsync();
 
         _ = PrewarmAsync();
-        _syncTimer = UiThread.Every(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
+        _syncTimer = UiThread.Every(TimeSpan.FromSeconds(20), () => _ = CheckDriftAsync());
         _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample()));
         _modeTimer = UiThread.Every(TimeSpan.FromSeconds(1), ModeTick);
         Log.Write($"ready in {started.ElapsedMilliseconds}ms");
@@ -201,13 +201,22 @@ internal sealed class FlowApp
             }
             if (changed && !string.IsNullOrEmpty(now.Title)) PopToast();
         }
+        // Check the lyrics clock against Pear right after the moments drift can start: new song, resume, seek.
+        var resumed = now.Playing && !_wasPlaying;
+        if (now.IsPear && now.Playing && (resumed || now.Key != _driftKey))
+        {
+            _driftKey = now.Key;
+            UiThread.After(TimeSpan.FromMilliseconds(1500), () => _ = CheckDriftAsync());
+        }
+        _wasPlaying = now.Playing;
         _pausedSince = now.Playing || string.IsNullOrEmpty(now.Title) ? null : _pausedSince ?? DateTime.UtcNow;
         UpdateTooltip(Meter.Last);
     }
 
     // ---- safety net for the lyrics clock: compare with Pear's own clock every few seconds ----
     IDisposable? _syncTimer;
-    bool _driftBusy;
+    bool _driftBusy, _wasPlaying;
+    string _driftKey = "";
 
     async Task CheckDriftAsync()
     {
@@ -466,7 +475,10 @@ internal sealed class FlowApp
             case "toggle": _ = Media.TogglePlayAsync(); return true;
             case "next": _ = Media.NextAsync(); return true;
             case "prev": _ = Media.PreviousAsync(); return true;
-            case "seek": _ = Media.SeekAsync(msg.GetProperty("ms").GetDouble()); return true;
+            case "seek":
+                _ = Media.SeekAsync(msg.GetProperty("ms").GetDouble());
+                UiThread.After(TimeSpan.FromMilliseconds(1500), () => _ = CheckDriftAsync());
+                return true;
             case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +1 : -1); return true;
             case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean()); return true;
             case "like": _ = LikeAsync(); return true;
@@ -968,6 +980,7 @@ internal sealed class FlowApp
         {
             widgetWindow = Rel(win),
             widget = _widget.TourRects,
+            widgetZoom = S.WidgetZoom,
             strip = strip is { } sr && Screens.At(sr.Left, sr.Top).Device == screen.Device ? Rel(sr) : null,
         };
         _tour = new TourSurface(this);
@@ -1075,7 +1088,7 @@ internal sealed class FlowApp
             case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;
             case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;
             case "gameMonitor": S.GameMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.WorkMonitor = ""; Arrange(); break;
-            case "resetLayout": S.WidgetRight = S.WidgetBottom = null; S.StripLeft = null; S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
+            case "resetLayout": S.WidgetRight = S.WidgetBottom = null; S.WidgetZoom = 1; S.StripLeft = null; S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
             case "saveLayoutB": // the widget and strip positions are saved whenever they are moved; confirm it
                 from.Post(new { type = "toast", text = "지금 위젯과 작업표시줄 가사 위치를 B 배치로 저장했어요" });
                 break;
@@ -1217,7 +1230,7 @@ internal sealed class FlowApp
             new((int)Cmd.StyleGlass, "글래스", S.WidgetStyle == WidgetStyle.Glass),
         });
         yield return new((int)Cmd.Lock, "위젯 잠금", S.WidgetLocked);
-        yield return new((int)Cmd.Reset, "제자리로 (오른쪽 아래)");
+        yield return new((int)Cmd.Reset, "제자리로 · 원래 크기");
     }
 
     /// <summary>The widget's menu (⋯, the top bar, right-click): main menu, modes, look, hide.</summary>
@@ -1295,6 +1308,7 @@ internal sealed class FlowApp
             case Cmd.StyleGlass: _widget?.SetStyle(WidgetStyle.Glass); PushLook(); break;
             case Cmd.Reset:
                 S.WidgetRight = S.WidgetBottom = null;
+                S.WidgetZoom = 1;
                 FlowSettings.Save();
                 Arrange();
                 break;

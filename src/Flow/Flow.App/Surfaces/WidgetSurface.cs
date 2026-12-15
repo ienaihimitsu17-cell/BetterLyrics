@@ -69,13 +69,50 @@ internal sealed class WidgetSurface : WebSurface
         return (work.Work.Right - inset, work.Work.Bottom - inset, s);
     }
 
+    protected override double Zoom => S.WidgetZoom;
+
     public void Place()
     {
         var (r, b, sc) = Anchor();
         var (w, h) = CardSize(_expanded ? WidgetSize.Normal : EffectiveSize);
-        var pad = (int)Math.Round(Pad * sc);
-        PlaceBottomRight(r + pad, b + pad, w + Pad * 2, h + Pad * 2, sc);
+        var z = sc * S.WidgetZoom;
+        var pad = (int)Math.Round(Pad * z);
+        PlaceBottomRight(r + pad, b + pad, w + Pad * 2, h + Pad * 2, z);
     }
+
+    IDisposable? _zoomDrag;
+
+    /// <summary>
+    /// The top or left edge is being dragged: the whole widget grows or shrinks with the mouse, keeping its
+    /// proportions (text, cover and lyrics scale together). The bottom-right corner stays put.
+    /// </summary>
+    void StartZoomDrag(bool top)
+    {
+        if (S.WidgetLocked) return;
+        _zoomDrag?.Dispose();
+        Native.GetCursorPos(out var start);
+        var (cw, ch) = CardSize(_expanded ? WidgetSize.Normal : EffectiveSize);
+        var sc = Scale;
+        var startZoom = S.WidgetZoom;
+        var startLen = (top ? ch : cw) * sc * startZoom; // card height or width in physical px
+        var work = Screens.Of(Hwnd).Work;
+        var maxZoom = Math.Min(3, Math.Min(work.Height / ((ch + Pad * 2) * sc), work.Width / ((cw + Pad * 2) * sc)));
+        _zoomDrag = UiThread.Every(TimeSpan.FromMilliseconds(10), () =>
+        {
+            Native.GetCursorPos(out var p);
+            var grow = top ? start.Y - p.Y : start.X - p.X;
+            var z = Math.Clamp(startZoom * (startLen + grow) / startLen, .7, Math.Max(.7, maxZoom));
+            if (Math.Abs(z - S.WidgetZoom) > .004) { S.WidgetZoom = Math.Round(z, 3); Place(); }
+            if ((GetAsyncKeyState(0x01) & 0x8000) == 0)
+            {
+                _zoomDrag?.Dispose();
+                _zoomDrag = null;
+                FlowSettings.Save();
+            }
+        });
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
     protected override void OnDpiChanged() => Place();
 
@@ -131,11 +168,8 @@ internal sealed class WidgetSurface : WebSurface
             case "fix": _app.ShowLyricsFix(ElementRect(msg)); break;
             case "hide": _app.HideWidget(); break;
             case "cover": _app.ShowHome(); break;
-            case "resize": // dragging the card's edge: +1 bigger, -1 smaller
-                if (S.WidgetLocked || _cScreen != null) break;
-                var dir = msg.GetProperty("dir").GetInt32();
-                var next = (int)S.WidgetSize + Math.Sign(dir);
-                if (next is >= 0 and <= 2) { SetSize((WidgetSize)next); _app.PushLook(); }
+            case "zoomStart": // top/left edge pressed: free resize, proportions kept
+                StartZoomDrag(!msg.TryGetProperty("edge", out var edge) || edge.GetString() != "left");
                 break;
             case "rects": TourRects = msg.Clone(); break;
             case "fps": _fps?.TrySetResult(msg.GetProperty("value").GetInt32()); break;
@@ -147,7 +181,7 @@ internal sealed class WidgetSurface : WebSurface
     {
         if (!msg.TryGetProperty("rect", out var r) || r.GetArrayLength() != 4) return null;
         var win = WindowRect();
-        var sc = Scale;
+        var sc = CssScale;
         return new Native.RECT
         {
             Left = win.Left + (int)Math.Round(r[0].GetDouble() * sc),
@@ -164,7 +198,7 @@ internal sealed class WidgetSurface : WebSurface
     {
         if (_cScreen != null) return; // C's spot is automatic
         var rect = WindowRect();
-        var pad = (int)Math.Round(Pad * Scale);
+        var pad = (int)Math.Round(Pad * CssScale);
         S.WidgetRight = rect.Right - pad;
         S.WidgetBottom = rect.Bottom - pad;
         FlowSettings.Save();

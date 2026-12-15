@@ -71,6 +71,10 @@ internal abstract partial class WebSurface
     public bool IsReady => _pageReady.Task.IsCompletedSuccessfully;
     public Task Ready => _pageReady.Task;
     public double Scale => Native.GetDpiForWindow(Hwnd) / 96.0;
+    /// <summary>Extra zoom of the whole page (the widget can be resized freely, keeping its proportions).</summary>
+    protected virtual double Zoom => 1;
+    /// <summary>Physical pixels per CSS pixel of this page.</summary>
+    public double CssScale => Scale * Zoom;
     protected CoreWebView2? Core => _cc?.CoreWebView2;
     protected SurfaceOptions Options => _opt;
 
@@ -382,7 +386,7 @@ internal abstract partial class WebSurface
     {
         if (_cc == null) return;
         GetClientRect(Hwnd, out var rc);
-        _cc.RasterizationScale = Scale;
+        _cc.RasterizationScale = CssScale;
         _cc.Bounds = new Rectangle(0, 0, rc.Width, rc.Height);
         Composition.Commit();
     }
@@ -553,7 +557,7 @@ internal abstract partial class WebSurface
             if (t && l) return 13; if (t && r) return 14; if (b && l) return 16; if (b && r) return 17;
             if (l) return 10; if (r) return 11; if (t) return 12; if (b) return 15;
         }
-        var css = new PointF((float)(p.X / Scale), (float)(p.Y / Scale));
+        var css = new PointF((float)(p.X / CssScale), (float)(p.Y / CssScale));
         foreach (var rr in _noDrag) if (rr.Contains(css)) return 1; // HTCLIENT
         foreach (var rr in _drag) if (rr.Contains(css)) return 2;   // HTCAPTION: Windows moves the window
         return 1;

@@ -55,7 +55,7 @@
     { target: 'lyrics', icon: 'text', title: '가사를 누르면 그 부분으로', text: '보고 싶은 줄을 누르면 노래가 거기로 이동해요. 오른쪽 클릭은 가사 고치기예요.' },
     { target: 'cover', icon: 'home', title: '커버를 누르면 메인 메뉴', text: '위에 마우스를 올리면 나오는 "메인 메뉴" 버튼도 돼요. 메인 메뉴에서는 Space 재생, ←→ 5초 이동, ↑↓ 볼륨.' },
     { target: 'modes', icon: 'layers', title: '겹친 사각형 = 모드', text: '누르면 A 감상형 · B 작업형 · C 게임형 · D 숨김을 골라요. Ctrl+Alt+1~4도 돼요.' },
-    { target: 'edge', icon: 'sliders', title: '위쪽 막대: 메뉴와 크기', text: '누르면 메뉴(메인 메뉴 · 모드 · 스타일)가 열려요. 위로 끌면 크게, 아래로 끌면 작게.' },
+    { target: 'edge', icon: 'sliders', title: '위쪽 막대: 메뉴와 크기', text: '누르면 메뉴(메인 메뉴 · 모드 · 스타일)가 열려요. 끌면 비율 그대로 크기가 바뀌어요. 원하는 만큼 크게.' },
     { target: 'strip', icon: 'text', title: '작업표시줄에도 가사', text: '양옆을 끌면 길이가, 위쪽을 끌어 올리면 세 줄로 커져요. 끌어서 옮길 수도 있어요.' },
   ];
   $('dots').innerHTML = STEPS.map(() => '<i></i>').join('');
@@ -65,9 +65,11 @@
   const rectFor = key => {
     const px = r => r && r.length === 4 ? r.map(v => v / scale) : null;
     if (key === 'strip') return px(T.strip);
-    const win = px(T.widgetWindow), w = T.widget && T.widget[key];
+    const win = px(T.widgetWindow), z = T.widgetZoom || 1;
+    const inner = r => r ? r.map(v => v * z) : null; // widget rects are in its own (zoomed) CSS px
+    const w = inner(T.widget && T.widget[key]), card = inner(T.widget && T.widget.card);
     if (!win) return null;
-    if (!w) return T.widget && T.widget.card ? [win[0] + T.widget.card[0], win[1] + T.widget.card[1], T.widget.card[2], T.widget.card[3]] : win;
+    if (!w) return card ? [win[0] + card[0], win[1] + card[1], card[2], card[3]] : win;
     return [win[0] + w[0], win[1] + w[1], w[2], w[3]];
   };
 
