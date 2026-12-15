@@ -181,12 +181,35 @@ internal sealed partial class LyricsService
     [GeneratedRegex(@"^\s*(作词|作詞|作曲|编曲|編曲|词|詞|曲|制作人|製作人|监制|監製|混音|母带|和声|吉他|贝斯|鼓|录音|出品|发行|OP|SP|Lyricist|Lyrics by|Written by|Composer|Composed by|Music by|Arranger|Arranged by|Producer|Produced by|작사|작곡|편곡|프로듀서)\s*[:：]\s*\S", RegexOptions.IgnoreCase)]
     private static partial Regex Credit();
 
-    /// <summary>Drops credit lines ("작사 : …") when the setting says so.</summary>
+    /// <summary>
+    /// Drops credit lines ("작사 : …") when the setting says so, and Chinese translations of songs that aren't
+    /// Chinese (Chinese lyric sites add them to Korean, Japanese and English songs; they only get in the way).
+    /// </summary>
     static LyricsResult Clean(LyricsResult r)
     {
-        if (!FlowSettings.Current.LyricsHideCredits) return r;
-        var lines = r.Lines.Where(l => !Credit().IsMatch(l.Text)).ToList();
-        return lines.Count == r.Lines.Count || lines.Count == 0 ? r : r with { Lines = lines };
+        var lines = r.Lines;
+        if (FlowSettings.Current.LyricsHideCredits)
+        {
+            var kept = lines.Where(l => !Credit().IsMatch(l.Text)).ToList();
+            if (kept.Count > 0) lines = kept;
+        }
+        if (!IsChinese(lines.Select(l => l.Text)))
+            lines = lines.Select(l => l.Tr != null && IsChinese([l.Tr]) ? l with { Tr = null } : l).ToList();
+        return ReferenceEquals(lines, r.Lines) ? r : r with { Lines = lines };
+    }
+
+    /// <summary>Mostly Chinese characters, with no Korean or Japanese kana.</summary>
+    internal static bool IsChinese(IEnumerable<string> texts)
+    {
+        int han = 0, other = 0;
+        foreach (var t in texts)
+            foreach (var ch in t)
+            {
+                if (ch is >= '\u4E00' and <= '\u9FFF' or >= '\u3400' and <= '\u4DBF') han++;
+                else if (ch is >= '\uAC00' and <= '\uD7A3' or >= '\u1100' and <= '\u11FF' or >= '\u3040' and <= '\u30FF') other += 3; // Hangul, kana
+                else if (char.IsLetter(ch)) other++;
+            }
+        return han > 0 && han >= other;
     }
 
     // ---------------------------------------------------------------- disk cache

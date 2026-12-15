@@ -24,7 +24,16 @@
   .seg button:hover { background: rgba(255,255,255,.12); }
   .seg button.on { background: #fff; color: #1A1020; }
   .tb .grow { flex: 1; align-self: stretch; }
-  .lyr { flex: 1; min-height: 0; padding: 0 30px; display: flex; }
+  .content { flex: 1; min-height: 0; display: flex; }
+  .lyr { flex: 1; min-height: 0; min-width: 0; padding: 0 30px; display: flex; }
+  /* wide window: big cover on the left, like the 감상형 screen but in a normal window */
+  .side { display: none; flex: none; width: min(36%, 62vh); padding: 4px 0 18px 40px; flex-direction: column; justify-content: center; gap: 22px; }
+  .side .art { width: 100%; aspect-ratio: 1; border-radius: 18px; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover; box-shadow: 0 30px 60px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08); }
+  .bmeta b { display: block; font-size: clamp(20px, 2.4vw, 32px); font-weight: 900; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bmeta span { display: block; margin-top: 6px; font-size: clamp(13px, 1.2vw, 17px); color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.wide .side { display: flex; }
+  body.wide .lyr { padding: 0 44px; }
+  body.wide .row .cv, body.wide .row .meta b, body.wide .row .meta span { visibility: hidden; }
   .stack.big { flex: 1; --glow: 0 0 22px rgba(255,255,255,.3); }
   .player { flex: none; padding: 10px 18px 16px; display: flex; flex-direction: column; gap: 10px; background: linear-gradient(transparent, rgba(0,0,0,.3)); }
   .progress { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
@@ -55,7 +64,13 @@
     <button class="b" id="pin" title="항상 위에"></button>
     <button class="b x" id="close" title="닫기"></button>
   </div>
-  <div class="lyr" id="lyrBox"><div class="stack big" id="lyr"></div></div>
+  <div class="content">
+    <aside class="side">
+      <div class="art" id="bigArt"></div>
+      <div class="bmeta"><b id="bigTitle">재생 중인 곡 없음</b><span id="bigSub"></span></div>
+    </aside>
+    <div class="lyr" id="lyrBox"><div class="stack big" id="lyr"></div></div>
+  </div>
   <div class="player">
     <div class="progress"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
     <div class="row">
@@ -88,13 +103,17 @@
   const SIZES = { small: 24, normal: 30, large: 38 };
   const cfg = () => {
     const t = P.theme || {};
-    const size = Math.round((SIZES[t.textSize] || 30) * Math.max(.75, Math.min(1.3, innerWidth / 760)));
-    return { size, before: 2, after: 4, dim: .72, above: [.45, .28], below: [.55, .42, .3, .18], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .3, hAlign: t.align === 'center' ? 'center' : 'left', gap: Math.round(size * .55), minFit: .6, extra: true, seek: true };
+    const wide = innerWidth >= 940;
+    const room = wide ? Math.min(innerWidth * .6, innerHeight * 1.3) : innerWidth;
+    const size = Math.round((SIZES[t.textSize] || 30) * Math.max(.75, Math.min(1.5, room / (wide ? 540 : 760))));
+    return { size, before: 2, after: 4, dim: .72, above: [.45, .28], below: [.55, .42, .3, .18], blur: [0, .5, 1, 1.5], align: 'center', centerAt: wide ? .4 : .3, hAlign: t.align === 'center' ? 'center' : 'left', gap: Math.round(size * .55), minFit: .6, extra: true, seek: true };
   };
   const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
   P.on('theme', () => { lyr.configure(cfg()); P.sync(); });
   P.on('song', m => {
-    $('cv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    $('cv').style.backgroundImage = $('bigArt').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    $('bigTitle').textContent = m.title || '재생 중인 곡 없음';
+    $('bigSub').textContent = [m.artist, m.album].filter(Boolean).join(' · ');
     $('title').textContent = m.title || '재생 중인 곡 없음';
     $('artist').textContent = m.artist || '';
   });
@@ -114,12 +133,14 @@
 
   const anim = cls => { win.classList.remove('showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
   P.on('visible', m => { anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(() => { lyr.relayout(); P.sync(); regions(); }, 40); });
+  win.addEventListener('animationend', e => { if (e.target === win) { win.classList.remove('showing'); regions(); } });
   function regions() {
     const drag = locked ? [] : [$('tb')];
     P.regions(drag, [...document.querySelectorAll('.tb button, .seg, .seek, .volbar, .cv, .ctl button')]);
   }
-  window.addEventListener('resize', () => { document.body.classList.toggle('narrow', innerWidth < 560); lyr.configure(cfg()); P.sync(); regions(); });
-  document.body.classList.toggle('narrow', innerWidth < 560);
+  const sizeClasses = () => { document.body.classList.toggle('narrow', innerWidth < 560); document.body.classList.toggle('wide', innerWidth >= 940); };
+  window.addEventListener('resize', () => { sizeClasses(); lyr.configure(cfg()); P.sync(); regions(); });
+  sizeClasses();
   setLock(false);
 
   if (flow.demo) {

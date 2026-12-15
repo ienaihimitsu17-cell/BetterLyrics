@@ -7,7 +7,7 @@
     radial-gradient(ellipse 60% 55% at 100% 100%, rgba(124,77,255,.18) 0, transparent 70%),
     radial-gradient(ellipse 40% 35% at 85% 10%, rgba(229,155,192,.10) 0, transparent 70%),
     linear-gradient(180deg, #241A2C, #16111D);
-  box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.12);
+  box-shadow: 0 8px 22px rgba(0,0,0,.22), inset 0 0 0 1px rgba(255,255,255,.12);
   opacity: 0;
 }
 .win.ready { opacity: 1; }
@@ -90,6 +90,7 @@ h3.inline { padding: 14px 0 12px; }
 .scr .box .w { position: absolute; right: 10px; bottom: 12px; width: 62px; height: 36px; border-radius: 4px; background: rgba(255,122,89,.85); font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .scr .box .tb { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; background: rgba(255,122,89,.85); font-size: 8px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .scr .box .g { position: absolute; left: 10px; top: 10px; padding: 2px 6px; border-radius: 4px; background: rgba(64,201,121,.25); color: #9FE89C; font-size: 9px; font-weight: 700; }
+.scr .box .cap { position: absolute; left: 25%; right: 25%; bottom: 18px; height: 5px; border-radius: 3px; background: #fff; box-shadow: 0 0 6px rgba(0,0,0,.6); }
 .scr span { font-size: 11px; color: rgba(255,255,255,.6); }
 
 /* styles */
@@ -171,3 +172,40 @@ kbd { font: 700 12px 'Noto Sans KR', sans-serif; min-width: 18px; text-align: ce
 
 .toast { position: absolute; left: 50%; bottom: 24px; transform: translate(-50%, 16px); opacity: 0; padding: 10px 16px; border-radius: 12px; background: rgba(20,14,26,.96); box-shadow: 0 12px 30px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.14); font-size: 13px; font-weight: 700; pointer-events: none; transition: opacity .25s ease, transform .45s var(--spring); z-index: 40; max-width: 80%; text-align: center; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- light (밝기 테마) ---------- */
+body.light { --text: #24161F; --sub: rgba(36,22,31,.66); --dim: rgba(36,22,31,.44); }
+body.light em { color: rgba(36,22,31,.5); }
+body.light .win { color: var(--text);
+  background:
+    radial-gradient(ellipse 55% 45% at 0% 0%, rgba(255,160,120,.28) 0, transparent 70%),
+    radial-gradient(ellipse 60% 55% at 100% 100%, rgba(170,150,255,.24) 0, transparent 70%),
+    linear-gradient(180deg, #FCF7F2, #F3ECF2);
+  box-shadow: 0 8px 22px rgba(60,30,50,.14), inset 0 0 0 1px rgba(36,22,31,.10); }
+body.light .side { background: rgba(255,255,255,.45); border-right-color: rgba(36,22,31,.07); }
+body.light .nav { color: rgba(36,22,31,.75); }
+body.light .nav:hover { background: rgba(36,22,31,.05); }
+body.light .nav.on { background: rgba(255,255,255,.9); color: var(--text); box-shadow: inset 3px 0 0 var(--c), 0 2px 8px rgba(60,30,50,.06); }
+body.light .first { background: linear-gradient(135deg, rgba(255,122,89,.16), rgba(155,77,202,.14)); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
+body.light .first span { color: var(--sub); }
+body.light .wbtn { background: #24161F; color: #fff; }
+body.light .gbtn { background: rgba(36,22,31,.07); color: var(--text); }
+body.light .gbtn:hover { background: rgba(36,22,31,.12); }
+body.light .tbtn { color: #D0532F; }
+body.light .topbar .x { background: rgba(36,22,31,.06); }
+body.light .group, body.light .mc, body.light .st, body.light .src, body.light .pear, body.light .hc { background: rgba(255,255,255,.66); box-shadow: inset 0 0 0 1px rgba(36,22,31,.07); }
+body.light .row, body.light .krow { border-top-color: rgba(36,22,31,.07); }
+body.light .static, body.light .stepper { background: rgba(36,22,31,.06); }
+body.light .mc .lt { box-shadow: inset 0 0 0 1px rgba(36,22,31,.35); }
+body.light .mc.on, body.light .st.on { box-shadow: inset 0 0 0 2px #24161F; }
+body.light .mc.on .lt { background: #24161F; color: #fff; }
+body.light .mc .d { color: var(--sub); }
+body.light .mc .tags span { background: rgba(36,22,31,.06); color: var(--sub); }
+body.light kbd { background: rgba(36,22,31,.06); box-shadow: inset 0 -1px 0 rgba(36,22,31,.12), inset 0 0 0 1px rgba(36,22,31,.10); }
+body.light .keybtn:hover { background: rgba(36,22,31,.05); }
+body.light .addr input { background: rgba(36,22,31,.06); color: var(--text); }
+body.light .tourcard { background: linear-gradient(120deg, rgba(255,122,89,.2), rgba(155,77,202,.18)); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
+body.light .tourcard span, body.light .scr span { color: var(--sub); }
+body.light .src.dragging { background: #fff; }
+body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
+body.light .toast { background: rgba(36,22,31,.92); color: #fff; }

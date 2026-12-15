@@ -54,8 +54,13 @@ internal sealed class FlowApp
         _introPending = autostart;
     }
 
-    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow }
+    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow }
+        .Concat(_pickers)
         .Where(s => s is { IsClosed: false }).Cast<WebSurface>();
+
+    CaptionSurface? _caption;
+    readonly List<PickerSurface> _pickers = [];
+    string? _picking; // mode waiting for a monitor pick
 
     // ================================================================ start
 
@@ -108,6 +113,7 @@ internal sealed class FlowApp
         await Media.StartAsync();
         _ = RefreshVolumeAsync();
 
+        _ = PrewarmAsync();
         _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample()));
         _modeTimer = UiThread.Every(TimeSpan.FromSeconds(1), ModeTick);
         Log.Write($"ready in {started.ElapsedMilliseconds}ms");
@@ -137,6 +143,7 @@ internal sealed class FlowApp
         style = S.WidgetStyle,
         size = S.WidgetSize,
         mood = S.Mood,
+        appearance = S.Appearance,
         cover = S.CoverSlot,
         align = S.LyricsAlign,
         textSize = S.LyricsTextSize,
@@ -171,7 +178,7 @@ internal sealed class FlowApp
             title = now.Title,
             artist = now.Artist,
             album = now.Album,
-            art = now.Art,
+            art = _hiArt.TryGetValue(now.Key, out var hi) ? hi : now.Art,
             duration = now.DurationMs,
             position = now.PositionMs,
             at = now.PositionAt,
@@ -189,11 +196,40 @@ internal sealed class FlowApp
             {
                 _ = RefreshLikedAsync();
                 _ = RememberSongAsync();
+                _ = LoadSharpArtAsync(now.Key);
             }
             if (changed && !string.IsNullOrEmpty(now.Title)) PopToast();
         }
         _pausedSince = now.Playing || string.IsNullOrEmpty(now.Title) ? null : _pausedSince ?? DateTime.UtcNow;
         UpdateTooltip(Meter.Last);
+    }
+
+    // ---- sharp cover: Windows hands over a small thumbnail; Pear knows the full-size image ----
+    readonly Dictionary<string, string> _hiArt = [];
+    static readonly HttpClient ArtHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    async Task LoadSharpArtAsync(string key)
+    {
+        try
+        {
+            if (_hiArt.ContainsKey(key)) return;
+            await Task.Delay(400); // Pear updates song-info a moment after the track changes
+            var info = await Pear.CurrentSongAsync();
+            var src = info?.Image;
+            if (string.IsNullOrEmpty(src) || Media.Current.Key != key) return;
+            // YouTube Music cover URLs carry their size ("=w544-h544-..."); ask for a big one.
+            var m = System.Text.RegularExpressions.Regex.Match(src, @"=w\d+-h\d+");
+            if (!m.Success) return; // video thumbnails (i.ytimg.com) are 16:9 with bars: keep Windows' square one
+            var url = src[..m.Index] + "=w1200-h1200-l90-rj";
+            var bytes = await ArtHttp.GetByteArrayAsync(url);
+            if (bytes.Length < 2000 || Media.Current.Key != key) return;
+            var name = $"hi-{(uint)key.GetHashCode():x8}.jpg";
+            await File.WriteAllBytesAsync(Path.Combine(MediaService.ArtFolder, name), bytes);
+            _hiArt[key] = $"https://flow.art/{name}?v={DateTime.UtcNow.Ticks % 100000}";
+            if (_hiArt.Count > 40) _hiArt.Remove(_hiArt.Keys.First());
+            OnSongChanged(Media.Current);
+        }
+        catch (Exception ex) { Log.Write($"sharp cover: {ex.Message}"); }
     }
 
     async Task LoadLyricsAsync(NowPlaying song)
@@ -277,7 +313,7 @@ internal sealed class FlowApp
                 artist = c.Artist,
                 first = c.Lines.FirstOrDefault(l => l.Text.Length > 0 && !l.Text.StartsWith('♪'))?.Text ?? "",
                 sync = c.SyncLabel,
-                translation = c.HasTranslation,
+                translation = c.Lines.Any(l => l.Tr != null) && (LyricsService.IsChinese(c.Lines.Select(l => l.Text)) || c.Lines.Any(l => l.Tr != null && !LyricsService.IsChinese([l.Tr]))),
                 match = (int)Math.Round(c.Score * 100),
             }).ToArray(),
         });
@@ -416,7 +452,10 @@ internal sealed class FlowApp
         {
             case "search": _ = SearchAsync(Str("q") ?? ""); return true;
             case "play": _ = Pear.PlayAsync(Str("videoId"), Str("playlistId")); return true;
-            case "mode": ApplyMode(Str("mode") ?? "B", auto: false); return true;
+            case "openList" when Str("browseId") is { Length: > 0 } bid && _home != null:
+                _ = OpenListAsync(_home, bid, Str("title"), Str("playlistId"));
+                return true;
+            case "mode": RequestMode(Str("mode") ?? "B"); return true;
             case "auto": SetAuto(msg.GetProperty("value").GetBoolean()); return true;
             case "lock": S.WidgetLocked = !S.WidgetLocked; FlowSettings.Save(); PushLook(); PushModes(); return true;
             case "widgetStyle":
@@ -446,7 +485,7 @@ internal sealed class FlowApp
         cards.Add(cont != null
             ? new { id = "continue", title = cont.Title, sub = cont.Artist, image = cont.Image, videoId = cont.VideoId, playlistId = (string?)null, art = "continue" }
             : new { id = "continue", title = "이어서 듣기", sub = "Pear에서 한 곡 들으면 여기 생겨요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "continue" });
-        cards.Add(new { id = "liked", title = "좋아요 표시한 곡", sub = "내가 좋아한 노래 전부", image = (string?)null, videoId = (string?)null, playlistId = (string?)"LM", art = "liked" });
+        cards.Add(new { id = "liked", title = "좋아요 표시한 곡", sub = "누르면 곡 목록 · ▶ 전체 재생", image = (string?)null, videoId = (string?)null, playlistId = (string?)"LM", art = "liked", browseId = "VLLM" });
         var (moodWord, moodQuery) = DateTime.Now.Hour switch
         {
             < 5 => ("새벽", "새벽 감성 플레이리스트"),
@@ -460,9 +499,10 @@ internal sealed class FlowApp
         _home?.Post(new { type = "feed", cards });
 
         MusicItem? mix = null, mood = null;
+        MusicPage? homePage = null;
         try
         {
-            var home = await Pear.BrowseAsync("FEmusic_home");
+            var home = homePage = await Pear.BrowseAsync("FEmusic_home");
             var playlists = home?.Shelves.SelectMany(s => s.Items).Where(i => i.PlaylistId != null && i.Kind is MusicItemKind.Playlist or MusicItemKind.Album).ToList() ?? [];
             mix = playlists.FirstOrDefault(i => i.Title.Contains("믹스") || i.Title.Contains("Mix", StringComparison.OrdinalIgnoreCase)) ?? playlists.FirstOrDefault();
             var found = await Pear.SearchAsync(moodQuery);
@@ -470,13 +510,60 @@ internal sealed class FlowApp
         }
         catch (Exception ex) { Log.Write($"feed failed: {ex.Message}"); }
 
+        PostShelves(homePage);
+
         cards[2] = mix != null
-            ? new { id = "mix", title = mix.Title, sub = string.IsNullOrEmpty(mix.Byline) ? "Pear 추천" : mix.Byline, image = (string?)null, videoId = (string?)null, playlistId = mix.PlaylistId, art = "mix" }
-            : new { id = "mix", title = "오늘의 믹스", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix" };
+            ? new { id = "mix", title = mix.Title, sub = string.IsNullOrEmpty(mix.Byline) ? "Pear 추천" : mix.Byline, image = (string?)null, videoId = (string?)null, playlistId = mix.PlaylistId, art = "mix", browseId = (string?)(mix.BrowseId ?? "VL" + mix.PlaylistId) }
+            : new { id = "mix", title = "오늘의 믹스", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix", browseId = (string?)null };
         cards[3] = mood != null
-            ? new { id = "mood", title = $"{moodWord} 감성", sub = mood.Title, image = (string?)null, videoId = (string?)null, playlistId = mood.PlaylistId, art = "mood-" + moodWord }
-            : new { id = "mood", title = $"{moodWord} 감성", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord };
+            ? new { id = "mood", title = $"{moodWord} 감성", sub = mood.Title, image = (string?)null, videoId = (string?)null, playlistId = mood.PlaylistId, art = "mood-" + moodWord, browseId = (string?)(mood.BrowseId ?? "VL" + mood.PlaylistId) }
+            : new { id = "mood", title = $"{moodWord} 감성", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord, browseId = (string?)null };
         _home?.Post(new { type = "feed", cards });
+    }
+
+    /// <summary>YouTube Music's own home rows (빠른 선곡, 다시 듣기, 자주 듣는 음악 …) under 바로 듣기.</summary>
+    void PostShelves(MusicPage? page)
+    {
+        var shelves = (page?.Shelves ?? [])
+            .Where(sh => !string.IsNullOrWhiteSpace(sh.Title) && sh.Items.Any(i => i.CanPlay || i.BrowseId != null))
+            .Take(6)
+            .Select(sh => new
+            {
+                title = sh.Title,
+                items = sh.Items.Where(i => i.CanPlay || i.BrowseId != null).Take(14).Select(ItemJson).ToArray(),
+            })
+            .ToArray();
+        _home?.Post(new { type = "shelves", shelves, error = page == null });
+    }
+
+    static object ItemJson(MusicItem i) => new
+    {
+        title = i.Title,
+        sub = string.IsNullOrEmpty(i.Byline) ? i.Subtitle : i.Byline,
+        image = i.ThumbnailUrl,
+        videoId = i.VideoId,
+        playlistId = i.PlaylistId,
+        browseId = i.BrowseId,
+        kind = i.Kind switch { MusicItemKind.Song => "song", MusicItemKind.Album => "album", MusicItemKind.Playlist => "playlist", MusicItemKind.Artist => "artist", _ => "other" },
+        duration = i.Duration,
+    };
+
+    /// <summary>Songs of a playlist/album (좋아요 표시한 곡, a mix …) so one can be picked.</summary>
+    public async Task OpenListAsync(WebSurface to, string browseId, string? title, string? playlistId)
+    {
+        var page = await Pear.BrowseAsync(browseId);
+        var items = page?.Shelves.SelectMany(sh => sh.Items).Where(i => i.VideoId != null).Take(300).Select(ItemJson).ToArray() ?? [];
+        to.Post(new
+        {
+            type = "list",
+            browseId,
+            title = page?.Header?.Title is { Length: > 0 } t ? t : title ?? "",
+            sub = page?.Header?.Subtitle ?? "",
+            image = page?.Header?.ThumbnailUrl,
+            playlistId = playlistId ?? (browseId.StartsWith("VL") ? browseId[2..] : null),
+            items,
+            error = page == null,
+        });
     }
 
     public async Task SearchAsync(string query)
@@ -532,6 +619,79 @@ internal sealed class FlowApp
         PushModes();
     }
 
+    /// <summary>
+    /// A mode picked with the mouse: with two or more monitors, ask where it goes first (each monitor shows
+    /// "이 화면에 띄우기"). Shortcuts and automatic switching use the last pick without asking.
+    /// </summary>
+    public async void RequestMode(string mode)
+    {
+        var screens = Screens.All();
+        if (mode is not ("A" or "B" or "C") || screens.Count < 2 || !S.AskMonitor || _touring)
+        {
+            ApplyMode(mode, auto: false);
+            return;
+        }
+        _picking = mode;
+        try
+        {
+            while (_pickers.Count < screens.Count)
+            {
+                var p = new PickerSurface(this);
+                _pickers.Add(p);
+                await p.InitAsync();
+            }
+            if (_picking != mode) return;
+            var (work, game) = Screens.Roles();
+            var current = S.ModeMonitors.GetValueOrDefault(mode) ?? (mode == "C" ? game.Device : work.Device);
+            var (name, what) = mode switch
+            {
+                "A" => ("A 감상형", "바탕화면에 큰 가사"),
+                "B" => ("B 작업형", "위젯 + 작업표시줄 가사"),
+                _ => ("C 게임형", "게임 화면 아래 자막 가사"),
+            };
+            var sorted = screens.OrderBy(x => x.Bounds.Left).ToList();
+            for (var i = 0; i < sorted.Count; i++)
+            {
+                var sc = sorted[i];
+                var where = sorted.Count == 2 ? (i == 0 ? "왼쪽 모니터" : "오른쪽 모니터") : $"{i + 1}번째 모니터";
+                _pickers[i].Open(sc, new
+                {
+                    type = "pick", mode, modeName = name, what, screen = sc.Name, where,
+                    size = $"{sc.Bounds.Width}×{sc.Bounds.Height}", primary = sc.Primary, current = sc.Device == current,
+                });
+            }
+            foreach (var p in _pickers.Skip(sorted.Count)) p.HideNow();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"monitor picker failed: {ex.Message}");
+            _picking = null;
+            ApplyMode(mode, auto: false);
+        }
+    }
+
+    /// <summary>The user picked a monitor (or cancelled with Esc / 취소: device null).</summary>
+    public void MonitorPicked(string? device, bool neverAsk)
+    {
+        var mode = _picking;
+        _picking = null;
+        foreach (var p in _pickers) p.Hide();
+        if (neverAsk) { S.AskMonitor = false; FlowSettings.Save(); }
+        if (mode == null || device == null) return;
+        var before = S.ModeMonitors.GetValueOrDefault(mode);
+        S.ModeMonitors[mode] = device;
+        if (mode == "B" && before != device)
+        {
+            // the widget and taskbar lyrics move to the picked monitor's corner / taskbar
+            S.WidgetRight = S.WidgetBottom = null;
+            S.StripLeft = null;
+        }
+        FlowSettings.Save();
+        if (_applied == mode) { Arrange(); PushModes(); } else ApplyMode(mode, auto: false);
+        _widget?.PlaceFor(null);
+        _strip?.Place();
+    }
+
     void SetAuto(bool on)
     {
         S.AutoMode = on;
@@ -548,14 +708,13 @@ internal sealed class FlowApp
         var (work, game) = Screens.Roles();
         var fs = _fullscreen;
 
-        // C: the large widget goes to the monitor without the game (or without the full-screen app).
-        var cScreen = mode == "C" ? (fs != null ? Screens.All().FirstOrDefault(s => s.Device != fs.Device) ?? work : (work.Device != game.Device ? work : game)) : null;
+        Screen? Picked(string m) => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(m) ?? "");
 
-        // Widget
-        var widgetOn = !hidden && !S.WidgetClosed && mode is ("B" or "C");
+        // Widget (B)
+        var widgetOn = !hidden && !S.WidgetClosed && mode == "B";
         if (widgetOn && _widget != null)
         {
-            _widget.PlaceFor(cScreen);
+            _widget.PlaceFor(null);
             var onFsScreen = fs != null && Screens.Of(_widget.Hwnd).Device == fs.Device;
             if (onFsScreen) _widget.HideNow();
             else if (!_widget.IsShown)
@@ -577,11 +736,30 @@ internal sealed class FlowApp
         else if (_strip is { IsShown: true }) _strip.Hide();
 
         // Wallpaper lyrics (A)
-        if (!S.HiddenAll && mode == "A" && _stage != null) { if (!_stage.IsShown) _stage.ShowOn(work); }
+        if (!S.HiddenAll && mode == "A" && _stage != null) { if (!_stage.IsShown) _stage.ShowOn(Picked("A") ?? work); }
         else if (_stage is { IsShown: true }) _stage.Hide();
+
+        // Game subtitles (C): on the full-screen game's monitor, else the one picked for C, else the game monitor
+        if (!hidden && mode == "C") ShowCaption(fs ?? Picked("C") ?? game);
+        else if (_caption is { IsShown: true }) _caption.Hide();
 
         // The free lyrics window follows "모두 숨기기"
         if (S.HiddenAll && _lyricsWindow is { IsShown: true }) _lyricsWindow.Hide();
+    }
+
+    async void ShowCaption(Screen screen)
+    {
+        try
+        {
+            if (_caption is not { IsClosed: false })
+            {
+                _caption = new CaptionSurface(this);
+                await _caption.InitAsync();
+            }
+            else if (!_caption.IsReady) await _caption.Ready;
+            if (_applied == "C" && !S.HiddenAll) _caption.ShowOn(screen);
+        }
+        catch (Exception ex) { Log.Write($"subtitles failed: {ex.Message}"); }
     }
 
     /// <summary>Once a second: full-screen apps, being away, and "일시정지하면 위젯 숨기기".</summary>
@@ -670,24 +848,44 @@ internal sealed class FlowApp
             _fix = new FixSurface(this);
             try { await _fix.InitAsync(); } catch (Exception ex) { Log.Write($"fix failed: {ex}"); return; }
         }
+        else if (!_fix.IsReady) { try { await _fix.Ready; } catch (Exception) { return; } }
         _fix.Open(anchor);
     }
 
     public async void OpenSettings(string page)
     {
-        if (_settings is { IsClosed: false })
+        if (_settings is not { IsClosed: false })
         {
-            _settings.Go(page);
-            _settings.BringToFront();
-            return;
+            _settings = new SettingsSurface(this, page);
+            try { await _settings.InitAsync(); }
+            catch (Exception ex) { Log.Write($"settings failed: {ex}"); return; }
         }
-        _settings = new SettingsSurface(this, page);
+        else if (!_settings.IsReady) { try { await _settings.Ready; } catch (Exception) { return; } }
+        _settings.Go(page);
+        if (_settings.IsShown) { _settings.BringToFront(); return; }
+        PushSettings(_settings);
+        _settings.Center();
+        _settings.Show();
+    }
+
+    /// <summary>
+    /// A few seconds after start, the settings, lyrics window and lyrics-fix screens are loaded in the background,
+    /// so opening them later is instant (with their animation) instead of waiting for a page to load.
+    /// </summary>
+    async Task PrewarmAsync()
+    {
         try
         {
-            await _settings.InitAsync();
-            _settings.Show();
+            await Task.Delay(TimeSpan.FromSeconds(4));
+            if (_quitting) return;
+            _settings ??= new SettingsSurface(this, "general");
+            if (!_settings.IsReady) await _settings.InitAsync();
+            _fix ??= new FixSurface(this);
+            if (!_fix.IsReady) await _fix.InitAsync();
+            _lyricsWindow ??= new LyricsWindowSurface(this);
+            if (!_lyricsWindow.IsReady) await _lyricsWindow.InitAsync();
         }
-        catch (Exception ex) { Log.Write($"settings failed: {ex}"); }
+        catch (Exception ex) { Log.Write($"prewarm: {ex.Message}"); }
     }
 
     async void OpenFirstRun()
@@ -766,18 +964,14 @@ internal sealed class FlowApp
 
     async void OpenLyricsWindow()
     {
-        if (_lyricsWindow is { IsClosed: false })
+        if (_lyricsWindow is not { IsClosed: false })
         {
-            _lyricsWindow.BringToFront();
-            return;
+            _lyricsWindow = new LyricsWindowSurface(this);
+            try { await _lyricsWindow.InitAsync(); }
+            catch (Exception ex) { Log.Write($"lyrics window failed: {ex}"); return; }
         }
-        _lyricsWindow = new LyricsWindowSurface(this);
-        try
-        {
-            await _lyricsWindow.InitAsync();
-            _lyricsWindow.Show();
-        }
-        catch (Exception ex) { Log.Write($"lyrics window failed: {ex}"); }
+        else if (!_lyricsWindow.IsReady) { try { await _lyricsWindow.Ready; } catch (Exception) { return; } }
+        _lyricsWindow.BringToFront();
     }
 
     // ================================================================ settings window
@@ -854,7 +1048,8 @@ internal sealed class FlowApp
             case "saveLayoutB": // the widget and strip positions are saved whenever they are moved; confirm it
                 from.Post(new { type = "toast", text = "지금 위젯과 작업표시줄 가사 위치를 B 배치로 저장했어요" });
                 break;
-            case "mode": ApplyMode(Str(), auto: false); break;
+            case "mode": RequestMode(Str()); break;
+            case "askMonitor": S.AskMonitor = B(); break;
             // 화면
             case "widgetStyle": S.WidgetStyle = E<WidgetStyle>(); break;
             case "widgetSize": _widget?.SetSize(E<WidgetSize>()); break;
@@ -862,6 +1057,7 @@ internal sealed class FlowApp
             case "opacity": S.OpacityPercent = Math.Clamp(I(), 0, 80); break;
             case "radius": S.CornerRadius = Math.Clamp(I(), 0, 40); break;
             case "mood": S.Mood = E<Mood>(); break;
+            case "appearance": S.Appearance = E<Appearance>(); break;
             case "coverSlot": S.CoverSlot = E<CoverSlot>(); break;
             case "lyricsAlign": S.LyricsAlign = E<LyricsAlign>(); break;
             case "lyricsTextSize": S.LyricsTextSize = E<TextSize>(); break;
@@ -1046,9 +1242,9 @@ internal sealed class FlowApp
         switch (cmd)
         {
             case Cmd.Home: ShowHome(); break;
-            case Cmd.ModeA: ApplyMode("A", auto: false); break;
-            case Cmd.ModeB: ApplyMode("B", auto: false); break;
-            case Cmd.ModeC: ApplyMode("C", auto: false); break;
+            case Cmd.ModeA: RequestMode("A"); break;
+            case Cmd.ModeB: RequestMode("B"); break;
+            case Cmd.ModeC: RequestMode("C"); break;
             case Cmd.ModeD: ApplyMode("D", auto: false); break;
             case Cmd.Auto: SetAuto(!S.AutoMode); break;
             case Cmd.HideAll: ToggleHideAll(); break;

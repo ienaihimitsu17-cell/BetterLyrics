@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 게임 자막</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  /* C 게임형: lyrics like subtitles at the bottom of the game. Clicks pass through to the game. */
+  body { pointer-events: none; }
+  .cap { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 4px; opacity: 0; transition: opacity .5s ease; }
+  .cap.on { opacity: 1; }
+  .song { font-size: 14px; font-weight: 800; color: rgba(255,255,255,.9); margin-bottom: 6px; display: flex; align-items: center; gap: 8px;
+    text-shadow: 0 1px 3px rgba(0,0,0,.9); opacity: 0; transform: translateY(6px); transition: opacity .5s ease, transform .6s var(--spring); }
+  .song.on { opacity: 1; transform: none; }
+  .song i { width: 22px; height: 22px; border-radius: 5px; background: linear-gradient(135deg, var(--p0), var(--p2)) center / cover; box-shadow: 0 1px 4px rgba(0,0,0,.6); }
+  .stack.sub { width: 100%; height: 176px;
+    --text: #fff; --sub: rgba(255,255,255,.86); --dim: rgba(255,255,255,.55);
+    --glow: 0 0 2px rgba(0,0,0,.95), 0 2px 6px rgba(0,0,0,.85), 0 0 18px rgba(0,0,0,.5); }
+  /* outline so lines stay readable over bright and dark games alike */
+  .stack.sub .ln .w .b { text-shadow: 0 0 2px rgba(0,0,0,.95), 0 2px 6px rgba(0,0,0,.8); }
+  .stack.sub .ln .sub { text-shadow: 0 0 2px rgba(0,0,0,.95), 0 1px 4px rgba(0,0,0,.8); }
+</style>
+</head>
+<body>
+<div class="cap" id="cap">
+  <div class="song" id="song"><i id="cv"></i><span id="st"></span></div>
+  <div class="stack sub" id="lyr"></div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script src="lyrics.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = flow.player;
+  const SIZES = { small: 28, normal: 34, large: 42 };
+  const cfg = () => {
+    const size = Math.round((SIZES[P.theme?.textSize] || 34) * Math.max(.8, Math.min(1.3, innerWidth / 1300)));
+    return { size, before: 0, after: 1, dim: .7, above: [], below: [.62], blur: [0], align: 'center', centerAt: .4, hAlign: 'center', gap: Math.round(size * .3), minFit: .6, extra: true };
+  };
+  const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
+  P.on('theme', () => { lyr.configure(cfg()); P.sync(); });
+  window.addEventListener('resize', () => { lyr.configure(cfg()); P.sync(); });
+  // song name shows for a few seconds when the song changes
+  let t = 0;
+  P.on('song', (m, changed) => {
+    flow.applyPalette(document.body, m.palette);
+    $('cv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
+    $('st').textContent = [m.title, m.artist].filter(Boolean).join(' · ');
+    if (changed && m.title) { $('song').classList.add('on'); clearTimeout(t); t = setTimeout(() => $('song').classList.remove('on'), 5000); }
+  });
+  // no lyrics: nothing on the game at all
+  P.on('lyrics', m => $('lyr').style.visibility = m.status === 'ok' ? '' : 'hidden');
+  P.on('visible', m => { $('cap').classList.toggle('on', !!m.value); if (m.value) setTimeout(() => { lyr.relayout(); P.sync(); }, 30); });
+  flow.send('regions', { drag: [], nodrag: [] });
+
+  if (flow.demo) {
+    document.body.style.background = 'linear-gradient(160deg,#3A5A2A,#14240F)';
+    flow.emit({ type: 'theme', translation: true, textSize: 'normal' });
+    flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', duration: 146000, position: 24000, at: Date.now(), playing: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
+    flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [
+      { t: 19000, e: 23000, text: '너는 바라는 게 너무나 많아' },
+      { t: 23000, e: 27000, text: '잠깐 내 얘기 좀 들어볼래', tr: 'Just listen to me for a second' },
+      { t: 27000, e: 31000, text: '달디달고 달디달고 달디단 밤양갱' }] });
+    flow.emit({ type: 'visible', value: true });
+  }
+})();
+</script>
+</body>
+</html>

@@ -87,6 +87,7 @@
       this.plain = !this.synced || !!this.status;
       s.classList.toggle('plain', this.plain && !this.status);
       s.classList.toggle('seekable', !!this.cfg.seek && !this.plain);
+      s.classList.toggle('hc', this.cfg.hAlign === 'center');
       this.els = items.map(item => {
         const el = document.createElement('div');
         el.className = 'ln' + (item.note ? ' note' : '');

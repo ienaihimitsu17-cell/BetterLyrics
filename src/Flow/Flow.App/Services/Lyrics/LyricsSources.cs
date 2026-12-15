@@ -81,7 +81,7 @@ internal static partial class LyricsConvert
     }
 
     public static string MainArtist(string artist) =>
-        artist.Split([",", "&", " x ", " X ", "、", "/", " feat", " ft.", " · "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? artist;
+        artist.Split([",", "&", " x ", " X ", "、", "/", " feat", " ft.", " · ", " 및 ", " and ", " 와 ", " 과 "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? artist;
 
     static string Norm(string s) => Junk().Replace(s.ToLowerInvariant().Normalize(NormalizationForm.FormKC), "");
 
@@ -96,8 +96,8 @@ internal static partial class LyricsConvert
 
     public static double ArtistScore(string mine, string theirs)
     {
-        var a = mine.Split([",", "&", " x ", "、", "/", "·", " feat", " ft."], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Norm).Where(s => s.Length > 0).ToList();
-        var b = theirs.Split([",", "&", " x ", "、", "/", "·", " feat", " ft."], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Norm).Where(s => s.Length > 0).ToList();
+        var a = mine.Split([",", "&", " x ", "、", "/", "·", " feat", " ft.", " 및 ", " and "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Norm).Where(s => s.Length > 0).ToList();
+        var b = theirs.Split([",", "&", " x ", "、", "/", "·", " feat", " ft.", " 및 ", " and "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Norm).Where(s => s.Length > 0).ToList();
         if (a.Count == 0 || b.Count == 0) return .4;
         var best = 0.0;
         foreach (var x in a)

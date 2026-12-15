@@ -43,7 +43,7 @@
       <div class="h1row"><h1>모드 · 배치</h1><div class="btns"><button class="gbtn" data-act="resetLayout">기본 배치로</button><button class="wbtn" data-act="saveLayoutB">지금 창을 B에 저장</button></div></div>
       <div class="mcards" id="mcards"></div>
       <div class="group pad">
-        <h3 class="inline">B 작업형 배치 <em>· 위젯은 끌어서 옮기고, 가장자리를 끌면 크기가 바뀌어요</em></h3>
+        <h3 class="inline">모니터 배치 <em>· 모드를 누를 때 고른 모니터가 여기 보여요 · 위젯은 끌어서 옮겨요</em></h3>
         <div class="screens" id="screens"></div>
         <div class="row"><span>위젯을 둘 모니터 <em>· 작업용</em></span><div class="pills" id="workPick"></div></div>
         <div class="row"><span>게임하는 모니터 <em>· C에서 위젯은 다른 모니터로</em></span><div class="pills" id="gamePick"></div></div>
@@ -54,6 +54,7 @@
           <div class="right"><div class="stepper"><button data-step="-1" title="1분 줄이기">−</button><b id="idleVal">5</b><button data-step="1" title="1분 늘리기">+</button></div><i class="tog" data-key="autoIdle"></i></div></div>
         <div class="row dis"><span>화면 공유를 시작하면 → D 숨김 <em>· 나중에</em></span><i class="tog disabled"></i></div>
         <div class="row"><span>자동 전환 켜기</span><i class="tog" data-key="autoMode"></i></div>
+        <div class="row"><span>모드를 고를 때 어느 모니터에 띄울지 묻기 <em>· 단축키로 바꿀 땐 지난번 모니터</em></span><i class="tog" data-key="askMonitor"></i></div>
         <p class="note">A B C D를 직접 누르면 자동이 멈춰요. 여기서나 모드 메뉴의 "자동"으로 다시 켜요.</p>
       </div>
     </section>
@@ -67,6 +68,9 @@
         <div class="srow"><span>배경 흐림 정도</span><div class="slider" data-key="blur" data-max="100"><div class="track"></div><div class="val"></div><div class="knob"></div></div><b data-out="blur">60%</b></div>
         <div class="srow"><span>위젯 투명도</span><div class="slider" data-key="opacity" data-max="80"><div class="track"></div><div class="val"></div><div class="knob"></div></div><b data-out="opacity">15%</b></div>
         <div class="srow"><span>모서리 둥글기</span><div class="slider" data-key="radius" data-max="40"><div class="track"></div><div class="val"></div><div class="knob"></div></div><b data-out="radius">26px</b></div>
+      </div>
+      <div class="group"><h3>밝기 테마 <em>· 메인 메뉴 · 설정 · 메뉴 창</em></h3>
+        <div class="row"><span>테마 <em>· 시간에 맞춰: 아침 7시~저녁 7시는 밝게, 밤엔 어둡게</em></span><div class="pills" data-key="appearance" data-options="auto:시간에 맞춰,light:밝게,dark:어둡게"></div></div>
       </div>
       <div class="group"><h3>배경 무드 <em>· 모든 화면에 같이</em></h3>
         <div class="row"><span>무드</span><div class="pills" data-key="mood" data-options="album:앨범,gradient:그라데이션,time:시간대,calm:단색"></div></div>

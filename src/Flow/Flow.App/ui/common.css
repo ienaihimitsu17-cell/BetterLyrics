@@ -32,6 +32,7 @@ img { -webkit-user-drag: none; }
 
 button {
   all: unset;
+  box-sizing: border-box;
   display: inline-flex; align-items: center; justify-content: center;
   color: inherit; cursor: pointer;
   transition: transform .18s var(--spring), background-color .2s ease, opacity .2s ease, color .2s ease, box-shadow .25s ease;
@@ -54,12 +55,21 @@ button.off, button:disabled { opacity: .35; pointer-events: none; }
 .pill:hover { background: rgba(255,255,255,.14); }
 .pill.on { background: #fff; color: #1A1020; }
 
+body.light .tog { background: rgba(36,22,31,.18); }
+body.light .tog.on { background: linear-gradient(90deg, #FF7A59, #C23B6F); }
+body.light .pill { background: rgba(36,22,31,.06); color: rgba(36,22,31,.72); }
+body.light .pill:hover { background: rgba(36,22,31,.11); }
+body.light .pill.on { background: #24161F; color: #fff; }
+
 /* sliders */
 .slider { position: relative; height: 18px; flex: 1; cursor: pointer; }
 .slider .track { position: absolute; left: 0; right: 0; top: 7px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.22); }
 .slider .val { position: absolute; left: 0; top: 7px; height: 4px; border-radius: 2px; background: #fff; }
 .slider .knob { position: absolute; top: 2px; width: 14px; height: 14px; margin-left: -7px; border-radius: 7px; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); transition: transform .2s var(--spring); }
 .slider:hover .knob, .slider.dragging .knob { transform: scale(1.15); }
+body.light .slider .track { background: rgba(36,22,31,.16); }
+body.light .slider .val { background: #24161F; }
+body.light .slider .knob { background: #24161F; box-shadow: 0 2px 6px rgba(36,22,31,.35); }
 
 /* progress and volume bars (player.js) */
 .bar { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--track, rgba(255,255,255,.22)); }
@@ -85,6 +95,7 @@ button.off, button:disabled { opacity: .35; pointer-events: none; }
 .ln.done .w .l { opacity: 1; }
 .ln.note .w .b { color: var(--sub); font-weight: 700; }
 .ln.note .w .l { display: none; }
+.stack.hc .ln { text-align: center; }
 .stack.seekable .ln { cursor: pointer; }
 .stack.seekable .ln:not(.on):hover .w .b { color: var(--sub); }
 .stack.seekable .ln.on:hover .w .b { color: color-mix(in srgb, var(--dim) 60%, var(--text)); }

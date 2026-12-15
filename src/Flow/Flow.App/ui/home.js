@@ -12,6 +12,7 @@
   $$('[data-icon]').forEach(e => e.innerHTML = flow.icon(e.dataset.icon, e.closest('.ctrl') ? 22 : (e.closest('.iconbtn') ? 17 : 16), 2));
   P.bind(document);
   P.enableKeys();
+  P.followAppearance();
   const greet = () => {
     const h = new Date().getHours();
     $('#greet').textContent = h < 5 ? '좋은 새벽이에요' : h < 11 ? '좋은 아침이에요' : h < 17 ? '좋은 오후예요' : h < 21 ? '좋은 저녁이에요' : '좋은 밤이에요';
@@ -22,14 +23,14 @@
   const MODES = [
     ['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'],
     ['B', '작업형', '위젯 + 작업표시줄', 'Ctrl Alt 2'],
-    ['C', '게임형', '게임 옆 모니터에', 'Ctrl Alt 3'],
+    ['C', '게임형', '게임 위에 자막처럼', 'Ctrl Alt 3'],
     ['D', '숨김', '전부 숨기기', 'Ctrl Alt 4'],
   ];
   const sketch = k => {
     const bar = '<div style="position:absolute;left:0;right:0;bottom:0;height:9px;background:rgba(0,0,0,.45)"></div>';
     if (k === 'A') return `<div style="position:absolute;inset:0;background:${ART};opacity:.6;filter:blur(6px)"></div><div style="position:absolute;left:14px;top:28px;display:flex;flex-direction:column;gap:5px"><div style="width:70px;height:6px;border-radius:3px;background:rgba(255,255,255,.4)"></div><div style="width:110px;height:10px;border-radius:5px;background:#fff"></div><div style="width:80px;height:6px;border-radius:3px;background:rgba(255,255,255,.4)"></div></div>${bar}`;
     if (k === 'B') return `<div style="position:absolute;left:10px;top:10px;width:96px;height:58px;border-radius:5px;background:rgba(255,255,255,.1)"></div><div style="position:absolute;right:8px;bottom:15px;width:54px;height:30px;border-radius:7px;background:${ART};box-shadow:0 3px 8px rgba(0,0,0,.4)"></div><div style="position:absolute;left:0;right:0;bottom:0;height:9px;background:rgba(0,0,0,.45)"><div style="position:absolute;left:30px;top:3px;width:46px;height:3px;border-radius:2px;background:#FFD27A"></div></div>`;
-    if (k === 'C') return `<div style="position:absolute;inset:0;background:linear-gradient(160deg,#3A5A2A,#14240F)"></div><div style="position:absolute;left:18px;bottom:22px;width:30px;height:30px;border-radius:4px;background:rgba(255,255,255,.18);transform:rotate(45deg)"></div><div style="position:absolute;right:8px;top:8px;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.5);font-size:8px;font-weight:700;color:#9FE89C">게임 중</div><div style="position:absolute;right:8px;bottom:14px;width:40px;height:52px;border-radius:6px;background:${ART};opacity:.9"></div>${bar}`;
+    if (k === 'C') return `<div style="position:absolute;inset:0;background:linear-gradient(160deg,#3A5A2A,#14240F)"></div><div style="position:absolute;left:22px;top:26px;width:26px;height:26px;border-radius:4px;background:rgba(255,255,255,.16);transform:rotate(45deg)"></div><div style="position:absolute;right:8px;top:8px;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.5);font-size:8px;font-weight:700;color:#9FE89C">게임 중</div><div style="position:absolute;left:0;right:0;bottom:12px;display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:62%;height:7px;border-radius:4px;background:#fff;box-shadow:0 0 6px rgba(0,0,0,.6)"></div><div style="width:40%;height:4px;border-radius:2px;background:rgba(255,255,255,.5)"></div></div>`;
     return `<div style="position:absolute;left:10px;top:10px;width:124px;height:62px;border-radius:5px;background:rgba(255,255,255,.1)"></div><div style="position:absolute;right:12px;top:12px;width:26px;height:26px;border-radius:13px;border:2px solid rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center"><div style="width:14px;height:2px;background:rgba(255,255,255,.7);transform:rotate(-45deg)"></div></div>${bar}`;
   };
   $('#mgrid').innerHTML = MODES.map(([k, name, desc, key]) => `
@@ -93,9 +94,13 @@
       if (m.animate) playAnim('showing');
       else requestAnimationFrame(() => requestAnimationFrame(() => { if (!win.classList.contains('intro')) win.classList.add('ready'); }));
       setTimeout(() => { renderSizes(); lyrics.relayout(); P.sync(); regions(); }, 50);
+      setTimeout(regions, 700);
     } else if (m.animate) playAnim('hiding');
   });
-  win.addEventListener('animationend', e => { if (e.target === win) win.classList.remove('intro', 'showing'); });
+  win.addEventListener('animationend', e => {
+    if (e.target === win) win.classList.remove('intro', 'showing');
+    if (e.target === win || e.target.id === 'top') regions(); // rects measured mid-animation are off
+  });
 
   // ---- song ----
   P.on('song', (m, changed) => {
@@ -138,7 +143,7 @@
         const url = paintCache[key] ||= flow.art(kind, { seed: c.playlistId || '' });
         artHtml = `<div class="qart" style="background-image:url('${url}')">${playable ? `<span class="pbtn">${playIcon()}</span>` : ''}</div>`;
       }
-      return `<div class="qcard${i === 0 ? ' first' : ''}" data-video="${flow.esc(c.videoId || '')}" data-list="${flow.esc(c.playlistId || '')}" title="${flow.esc(c.title)}">${artHtml}<div class="qtext"><b>${flow.esc(c.title)}</b><span>${flow.esc(c.sub)}</span></div></div>`;
+      return `<div class="qcard${i === 0 ? ' first' : ''}" data-video="${flow.esc(c.videoId || '')}" data-list="${flow.esc(c.playlistId || '')}" data-browse="${flow.esc(c.browseId || '')}" title="${flow.esc(c.title)}">${artHtml}<div class="qtext"><b>${flow.esc(c.title)}</b><span>${flow.esc(c.sub)}</span></div></div>`;
     }).join('');
     regions();
   });
@@ -188,8 +193,78 @@
   });
   document.addEventListener('keydown', e => {
     if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); }
-    else if (e.key === 'Escape' && document.activeElement !== q) flow.send('close');
+    else if (e.key === 'Escape' && document.activeElement !== q) { if (!$('#sheet').hidden) closeList(); else flow.send('close'); }
   });
+
+  // ---- YouTube Music rows (빠른 선곡, 다시 듣기 …) ----
+  let shelfItems = [];
+  const big = url => url ? url.replace(/=w\d+-h\d+/, '=w320-h320').replace(/=s\d+/, '=s320') : '';
+  const renderShelvesLoading = () => {
+    $('#shelves').innerHTML = `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:#5EC8FF"></i>YouTube Music</h2></div><div class="row">${'<div class="skel"></div>'.repeat(5)}</div></div>`;
+  };
+  renderShelvesLoading();
+  flow.on('shelves', m => {
+    shelfItems = [];
+    const colors = ['#5EC8FF', '#FFB36B', '#7EE0A1', '#FF8DC7', '#B48CFF', '#FFD27A'];
+    const html = (m.shelves || []).map((sh, k) => `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:${colors[k % colors.length]}"></i>${flow.esc(sh.title)}</h2></div><div class="row">${
+      sh.items.map(it => {
+        const i = shelfItems.push(it) - 1;
+        const canPlay = it.videoId || it.playlistId;
+        return `<div class="it ${it.kind}" data-i="${i}" title="${flow.esc(it.title)}"><div class="im" style="background-image:url('${flow.esc(big(it.image)).replace(/'/g, '%27')}')">${canPlay ? `<span class="pb">${flow.iconFilled('play', 13)}</span>` : ''}</div><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div>`;
+      }).join('')}</div></div>`).join('');
+    $('#shelves').innerHTML = html || `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:#5EC8FF"></i>YouTube Music</h2></div><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
+  });
+  const clickItem = (it, playButton) => {
+    if (!it) return;
+    // songs play; playlists/albums/artists open their song list (▶ plays them right away)
+    if (it.kind === 'song' || (playButton && (it.videoId || it.playlistId)) || !it.browseId) {
+      if (!it.videoId && !it.playlistId) return;
+      flow.send('play', { videoId: it.videoId || null, playlistId: it.kind === 'song' ? null : it.playlistId || null });
+      toast(`${it.title} 재생`);
+    } else openList(it.browseId, it.title, it.playlistId);
+  };
+
+  // ---- song list sheet ----
+  let list = null;
+  $('#playallIc').innerHTML = flow.iconFilled('play', 13);
+  const openList = (browseId, title, playlistId) => {
+    list = { browseId, playlistId, items: [] };
+    const sh = $('#sheet');
+    sh.hidden = false; sh.classList.remove('out');
+    $('#stitle').textContent = title || '';
+    $('#ssub').textContent = '';
+    $('#skind').textContent = browseId === 'VLLM' ? '내 보관함' : '재생목록';
+    $('#simg').style.backgroundImage = '';
+    $('#slist').innerHTML = '<div class="msg">곡을 불러오는 중…</div>';
+    flow.send('openList', { browseId, title, playlistId: playlistId || null });
+    regions();
+  };
+  const closeList = () => {
+    const sh = $('#sheet');
+    if (sh.hidden) return;
+    sh.classList.add('out');
+    setTimeout(() => { sh.hidden = true; sh.classList.remove('out'); regions(); }, 200);
+    list = null;
+  };
+  flow.on('list', m => {
+    if (!list || m.browseId !== list.browseId) return;
+    list.items = m.items || [];
+    list.playlistId = m.playlistId || list.playlistId;
+    if (m.title) $('#stitle').textContent = m.title;
+    $('#ssub').textContent = [m.sub, list.items.length ? `${list.items.length}곡` : ''].filter(Boolean).join(' · ');
+    if (m.image) $('#simg').style.backgroundImage = `url('${m.image.replace(/'/g, '%27')}')`;
+    else if (list.items[0]?.image) $('#simg').style.backgroundImage = `url('${big(list.items[0].image).replace(/'/g, '%27')}')`;
+    $('#slist').innerHTML = list.items.length
+      ? list.items.map((it, i) => `<div class="srow${P.song && it.title === P.song.title ? ' now' : ''}" data-i="${i}"><span class="n">${i + 1}</span><div class="th" style="background-image:url('${flow.esc(it.image || '').replace(/'/g, '%27')}')"></div><div class="t"><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div><span class="d">${flow.esc(it.duration || '')}</span></div>`).join('')
+      : `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요. Pear가 켜져 있고 로그인돼 있는지 확인해 주세요.' : '곡이 없어요.'}</div>`;
+  });
+  const playFromList = i => {
+    if (!list) return;
+    const it = i >= 0 ? list.items[i] : list.items[0];
+    if (!it && !list.playlistId) return;
+    flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null });
+    toast(i >= 0 ? `${it.title} 재생` : '전체 재생');
+  };
   document.addEventListener('mousedown', e => { if (!e.target.closest('.searchwrap') && !results.hidden) closeResults(); });
 
   // ---- toast ----
@@ -224,16 +299,28 @@
     const tile = e.target.closest('.tile');
     if (tile) { TILE_ACTION[tile.dataset.tile]?.(); return; }
     const card = e.target.closest('.qcard');
-    if (card && (card.dataset.video || card.dataset.list)) {
-      flow.send('play', { videoId: card.dataset.video || null, playlistId: card.dataset.list || null });
-      toast(`${card.title} 재생`);
+    if (card) {
+      // ▶ plays it all; the card itself opens the song list (if it has one)
+      if (card.dataset.browse && !e.target.closest('.pbtn')) { openList(card.dataset.browse, card.title, card.dataset.list); return; }
+      if (card.dataset.video || card.dataset.list) {
+        flow.send('play', { videoId: card.dataset.video || null, playlistId: card.dataset.list || null });
+        toast(`${card.title} 재생`);
+      }
+      return;
     }
+    const it = e.target.closest('.it');
+    if (it) { clickItem(shelfItems[+it.dataset.i], !!e.target.closest('.pb')); return; }
+    const sr = e.target.closest('.srow');
+    if (sr) { playFromList(+sr.dataset.i); return; }
+    if (e.target.closest('#playall')) { playFromList(-1); return; }
+    if (e.target.closest('#sclose')) closeList();
   });
   $('#hcover').addEventListener('dblclick', () => flow.send('toggle'));
 
   // ---- grab area: the header, except the search box and buttons ----
   const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
   function regions() {
+    if (win.classList.contains('intro') || win.classList.contains('showing')) return; // wait for animationend
     const nodrag = [...$$('.top button, .top .search'), ...(results.hidden ? [] : [results])].map(rect);
     flow.send('regions', { drag: [rect($('#top'))], nodrag });
   }
@@ -264,6 +351,8 @@
       if (type === 'like') flow.emit({ type: 'liked', value: !P.liked });
       if (type === 'widgetStyle') flow.emit({ type: 'theme', ...P.theme, style: data.value });
       if (type === 'widgetSize') flow.emit({ type: 'theme', ...P.theme, size: data.value });
+      if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', browseId: data.browseId, title: data.title, sub: '내 보관함', playlistId: data.playlistId || 'LM',
+        items: Array.from({ length: 14 }, (_, i) => ({ title: ['Neon Tide', 'Golden Hour Static', 'Supernova', '밤양갱', 'Revolution'][i % 5] + (i > 4 ? ` ${i}` : ''), sub: ['Lumen', 'Paper Moons', 'aespa', 'BIBI', 'The Score'][i % 5], image: i % 2 ? art : cover2, videoId: 'v' + i, duration: `3:${String(10 + i).padStart(2, '0')}` })) }), 300);
     };
     flow.emit({ type: 'theme', style: 'cover', size: 'normal', mood: qs.get('mood') || 'album', blur: 60, translation: true });
     flow.emit({ type: 'modes', mode: 'B', auto: true });
@@ -274,10 +363,17 @@
     flow.emit({ type: 'next', title: 'Neon Tide', artist: 'Lumen', image: cover2 });
     flow.emit({ type: 'feed', cards: [
       { id: 'continue', title: 'Revolution (Stripped)', sub: 'The Score', image: cover2, videoId: 'x', art: 'continue' },
-      { id: 'liked', title: '좋아요 표시한 곡', sub: '내가 좋아한 노래 전부', playlistId: 'LM', art: 'liked' },
-      { id: 'mix', title: '슈퍼믹스', sub: 'Pear 추천', playlistId: 'RDTMAK', art: 'mix' },
+      { id: 'liked', title: '좋아요 표시한 곡', sub: '누르면 곡 목록 · ▶ 전체 재생', playlistId: 'LM', art: 'liked', browseId: 'VLLM' },
+      { id: 'mix', title: '슈퍼믹스', sub: 'Pear 추천', playlistId: 'RDTMAK', art: 'mix', browseId: 'VLRDTMAK' },
       { id: 'mood', title: '새벽 감성', sub: '새벽 감성 플레이리스트', playlistId: 'PLx', art: 'mood-새벽' },
     ] });
+    const shelfItem = (t, sub, kind, i) => ({ title: t, sub, kind, image: i % 2 ? art : cover2, videoId: kind === 'song' ? 'sv' + i : null, playlistId: kind === 'song' ? null : 'PL' + i, browseId: kind === 'song' ? null : 'VLPL' + i });
+    setTimeout(() => flow.emit({ type: 'shelves', shelves: [
+      { title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Hype Boy', 'Ditto', 'Love wins all', 'Magnetic', 'How Sweet'].map((t, i) => shelfItem(t, ['Lumen', 'aespa', 'BIBI', 'NewJeans'][i % 4], 'song', i)) },
+      { title: '다시 듣기', items: ['나의 믹스 1', 'Afterglow', '2024 히트곡', '드라이브 플레이리스트', '집중 모드'].map((t, i) => shelfItem(t, i % 2 ? '앨범 · Paper Moons' : '재생목록', i % 2 ? 'album' : 'playlist', i + 10)) },
+      { title: '자주 듣는 음악', items: ['Golden Hour Static', 'Revolution', 'Paper Moons', 'Neon Tide', 'Supernova', 'Ditto'].map((t, i) => shelfItem(t, 'Paper Moons', i === 2 ? 'artist' : 'song', i + 20)) },
+    ] }), 500);
+    if (qs.get('light')) flow.emit({ type: 'theme', ...P.theme, appearance: qs.get('light') === '1' ? 'light' : 'dark' });
     if (qs.get('intro') === '0') flow.emit({ type: 'visible', value: true }); else flow.emit({ type: 'intro' });
   }
 })();

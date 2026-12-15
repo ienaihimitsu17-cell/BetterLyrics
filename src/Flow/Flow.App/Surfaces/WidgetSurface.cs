@@ -63,7 +63,7 @@ internal sealed class WidgetSurface : WebSurface
             var at = Screens.All().FirstOrDefault(x => r - 10 >= x.Bounds.Left && r - 10 < x.Bounds.Right && b - 10 >= x.Bounds.Top && b - 10 < x.Bounds.Bottom);
             if (at != null) return (r, b, at.Scale); // still on a monitor that exists
         }
-        var work = Screens.Roles().Work;
+        var work = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
         var s = work.Scale;
         var inset = (int)Math.Round(28 * s);
         return (work.Work.Right - inset, work.Work.Bottom - inset, s);

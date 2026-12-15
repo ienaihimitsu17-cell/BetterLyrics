@@ -24,6 +24,8 @@ internal static class FlowPaths
 [JsonConverter(typeof(JsonStringEnumConverter))] internal enum WidgetStyle { Cover, Album, Minimal, Glass }
 /// <summary>배경 무드: cover colours / slow gradient / time of day / calm single colour.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))] internal enum Mood { Album, Gradient, Time, Calm }
+/// <summary>밝기 테마 of the main menu, settings and menus: by the time of day, or always light / dark.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))] internal enum Appearance { Auto, Light, Dark }
 /// <summary>커버 자리 on the big lyrics screens.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))] internal enum CoverSlot { Cover, Framed, Clock, Hidden }
 [JsonConverter(typeof(JsonStringEnumConverter))] internal enum LyricsAlign { Auto, Center, Left }
@@ -64,6 +66,10 @@ internal sealed class FlowSettings
     public WidgetSize WidgetSize { get; set; } = WidgetSize.Normal;
     public WidgetStyle WidgetStyle { get; set; } = WidgetStyle.Cover;
     /// <summary>Bottom-right corner of the widget card in physical pixels; null = default corner.</summary>
+    /// <summary>Monitor (device name) picked for each mode: "A" wallpaper lyrics, "B" widget + taskbar, "C" game subtitles.</summary>
+    public Dictionary<string, string> ModeMonitors { get; set; } = [];
+    /// <summary>Ask which monitor when a mode is picked with the mouse (with 2+ monitors). Shortcuts never ask.</summary>
+    public bool AskMonitor { get; set; } = true;
     public int? WidgetRight { get; set; }
     public int? WidgetBottom { get; set; }
 
@@ -72,6 +78,7 @@ internal sealed class FlowSettings
     public int OpacityPercent { get; set; } = 15;
     public int CornerRadius { get; set; } = 26;
     public Mood Mood { get; set; } = Mood.Album;
+    public Appearance Appearance { get; set; } = Appearance.Auto;
     public CoverSlot CoverSlot { get; set; } = CoverSlot.Cover;
     public LyricsAlign LyricsAlign { get; set; } = LyricsAlign.Auto;
     public TextSize LyricsTextSize { get; set; } = TextSize.Normal;
@@ -135,6 +142,7 @@ internal sealed class FlowSettings
         LyricsOrder ??= [];
         LyricsEnabled ??= [];
         Hotkeys ??= [];
+        ModeMonitors ??= [];
         foreach (var s in LyricsSourceInfo.DefaultOrder)
             if (!LyricsOrder.Contains(s)) LyricsOrder.Add(s);
         LyricsOrder = LyricsOrder.Distinct().ToList();

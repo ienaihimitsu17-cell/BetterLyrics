@@ -67,9 +67,11 @@
       </article>
 
       <section class="quick rise" style="--i:2">
-        <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="lyricsWindow">가사 창 열기 ›</button></div>
+        <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="lyricsWindow">가사 창 크게 열기 ›</button></div>
         <div class="cards" id="cards"></div>
       </section>
+
+      <section class="shelves rise" style="--i:3" id="shelves"></section>
     </section>
 
     <aside class="right">
@@ -92,6 +94,17 @@
     <div class="tiles" id="tiles"></div>
     <p class="foot">창을 닫아도 Flow는 트레이(오른쪽 아래 해 아이콘)에서 계속 돌아가요 · 트레이 아이콘을 누르면 이 화면이 다시 열려요</p>
   </footer>
+
+  <!-- song list of a playlist (좋아요 표시한 곡, a mix, an album …) -->
+  <section class="sheet" id="sheet" hidden>
+    <div class="shd">
+      <div class="simg" id="simg"></div>
+      <div class="stx"><small id="skind">재생목록</small><h2 id="stitle"></h2><span id="ssub"></span></div>
+      <button class="playall" id="playall"><span class="ic" id="playallIc"></span>전체 재생</button>
+      <button class="iconbtn" id="sclose" title="닫기 (Esc)"><span class="ic" data-icon="close"></span></button>
+    </div>
+    <div class="slist" id="slist"></div>
+  </section>
 
   <div class="toast" id="toast"></div>
 </div>

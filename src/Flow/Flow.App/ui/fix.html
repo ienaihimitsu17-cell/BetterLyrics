@@ -8,7 +8,7 @@
   .pop {
     position: absolute; inset: 20px; border-radius: 18px; overflow: hidden;
     background: rgba(28, 21, 36, .97);
-    box-shadow: 0 18px 44px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.12);
+    box-shadow: 0 8px 22px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.12);
     display: flex; flex-direction: column; padding: 16px 16px 12px; gap: 12px;
     opacity: 0;
   }
@@ -56,6 +56,20 @@
   .none { padding: 9px; border-radius: 11px; font-size: 12.5px; font-weight: 700; color: var(--sub); background: rgba(255,255,255,.04); justify-content: center; }
   .none:hover { background: rgba(255,255,255,.09); color: #fff; }
   .none.on { color: #FFB08F; box-shadow: inset 0 0 0 1.5px #FF7A59; }
+
+  body.light { --text: #24161F; --sub: rgba(36,22,31,.64); --dim: rgba(36,22,31,.42); }
+  body.light .pop { color: var(--text); background: rgba(255,251,248,.98); box-shadow: 0 8px 22px rgba(60,30,50,.16), inset 0 0 0 1px rgba(36,22,31,.10); }
+  body.light .sep { background: rgba(36,22,31,.08); }
+  body.light .sync, body.light .cand { background: rgba(36,22,31,.04); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
+  body.light .cand:hover { background: rgba(36,22,31,.07); }
+  body.light .cand.on { background: rgba(255,122,89,.10); box-shadow: inset 0 0 0 1.5px #FF7A59; }
+  body.light .sync button.st { background: rgba(36,22,31,.07); }
+  body.light .tag { background: rgba(36,22,31,.07); }
+  body.light .tag.word { background: rgba(47,158,91,.14); color: #1F7A45; }
+  body.light .tag.line { background: rgba(91,123,217,.14); color: #3C58B0; }
+  body.light .none { background: rgba(36,22,31,.04); }
+  body.light .none:hover { background: rgba(36,22,31,.08); color: var(--text); }
+  body.light .spin { border-color: rgba(36,22,31,.15); border-top-color: #24161F; }
 </style>
 </head>
 <body>
@@ -78,6 +92,8 @@
   const $ = id => document.getElementById(id);
   const P = flow.player;
   const pop = $('pop');
+  P.followAppearance();
+  P.enableKeys(); // Space, ←/→, ↑/↓, L like in the main menu
   $('penIc').innerHTML = flow.icon('pen', 15, 2.2);
   $('x').innerHTML = flow.icon('close', 12, 2.4, '닫기');
   $('minus').innerHTML = flow.icon('minus', 15, 2.6, '빼기');

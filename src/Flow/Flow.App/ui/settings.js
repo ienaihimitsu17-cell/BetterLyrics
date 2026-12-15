@@ -35,7 +35,7 @@
     S[fieldOf(t)] = on;
     send(t.dataset.key, on);
   }));
-  const PILL_FIELD = { mood: 'mood', coverSlot: 'coverSlot', lyricsAlign: 'lyricsAlign', lyricsTextSize: 'lyricsTextSize', toastPosition: 'toastPosition', widgetSize: 'widgetSize' };
+  const PILL_FIELD = { appearance: 'appearance', mood: 'mood', coverSlot: 'coverSlot', lyricsAlign: 'lyricsAlign', lyricsTextSize: 'lyricsTextSize', toastPosition: 'toastPosition', widgetSize: 'widgetSize' };
   $$('.pills[data-key]').forEach(box => {
     box.innerHTML = box.dataset.options.split(',').map(o => { const [v, n] = o.split(':'); return `<button class="pill" data-v="${v}">${n}</button>`; }).join('');
     box.addEventListener('click', e => {
@@ -93,7 +93,7 @@
   const MODES = [
     ['A', '감상형', () => `자리 비움 ${S.idleMinutes || 5}분이면 자동`, ['배경화면 가사']],
     ['B', '작업형', () => '평소 · 기본', ['위젯', '작업표시줄 가사']],
-    ['C', '게임형', () => '게임 전체화면이면 자동', ['크게 위젯 · 게임 없는 모니터']],
+    ['C', '게임형', () => '게임 전체화면이면 자동', ['게임 화면 아래 자막', '클릭은 게임으로']],
     ['D', '숨김', () => 'Ctrl+Alt+4 · Ctrl+Alt+H', ['창 없음']],
   ];
   const renderModes = () => {
@@ -108,9 +108,12 @@
   const renderScreens = () => {
     const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
     const pos = i => mons.length === 1 ? '' : i === 0 ? '왼쪽 · ' : i === mons.length - 1 ? '오른쪽 · ' : '가운데 · ';
+    const mm = S.modeMonitors || {};
+    const onA = mm.A || data.work, onB = mm.B || data.work, onC = mm.C || data.game;
     $('#screens').innerHTML = mons.map((m, i) => {
       const ratio = m.h / m.w, w = 230, h = Math.round(Math.max(90, Math.min(160, w * ratio)));
-      return `<div class="scr"><div class="box" style="height:${h}px">${m.device === data.game && mons.length > 1 ? '<span class="g">게임</span>' : ''}${m.device === data.work ? '<div class="w">위젯</div>' : ''}${m.device === data.game || mons.length === 1 ? '<div class="tb">작업표시줄 가사</div>' : ''}</div><span>${pos(i)}${flow.esc(m.name)}${m.primary ? ' · 주 모니터' : ''}</span></div>`;
+      const tags = [m.device === onA && 'A 바탕화면 가사', m.device === onC && mons.length > 1 && 'C 게임 자막'].filter(Boolean);
+      return `<div class="scr"><div class="box" style="height:${h}px">${tags.length ? `<span class="g">${tags.join(' · ')}</span>` : ''}${m.device === onB ? '<div class="w">B 위젯</div><div class="tb">작업표시줄 가사</div>' : ''}${m.device === onC && mons.length > 1 ? '<div class="cap"></div>' : ''}</div><span>${pos(i)}${flow.esc(m.name)}${m.primary ? ' · 주 모니터' : ''}</span></div>`;
     }).join('') || '<div class="note">모니터 정보를 읽는 중…</div>';
     const pick = (box, field, key) => {
       box.innerHTML = `<button class="pill${!S[field] ? ' on' : ''}" data-v="">자동</button>` + mons.map(m => `<button class="pill${S[field] === m.device ? ' on' : ''}" data-v="${flow.esc(m.device)}">${flow.esc(m.name)}</button>`).join('');
@@ -339,7 +342,14 @@
   flow.on('toast', m => toast(m.text));
 
   // ---------- window ----------
+  P.followAppearance();
+  P.enableKeys(() => !recording); // not while a new shortcut is being recorded
+  // the time-based theme should switch right away when picked here, not only after Flow answers
+  document.querySelector('.pills[data-key=appearance]').addEventListener('click', e => {
+    const b = e.target.closest('.pill'); if (b) P.theme = { ...P.theme, appearance: b.dataset.v }, flow.emit({ type: 'theme', ...P.theme });
+  });
   const anim = cls => { win.classList.remove('showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
+  win.addEventListener('animationend', e => { if (e.target === win) { win.classList.remove('showing'); regions(); } });
   P.on('visible', m => { anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(regions, 60); });
   function regions() {
     const side = $('#side').getBoundingClientRect(), main = $('#main').getBoundingClientRect();

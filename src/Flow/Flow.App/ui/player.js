@@ -217,8 +217,8 @@
    * Space = play/pause, ←/→ = 5 s back/forward, Ctrl or Shift + ←/→ = previous/next song,
    * ↑/↓ = volume ±5, L = like.
    */
-  P.enableKeys = () => document.addEventListener('keydown', e => {
-    if (e.target.closest?.('input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
+  P.enableKeys = (when = () => true) => document.addEventListener('keydown', e => {
+    if (!when() || e.target.closest?.('input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
     const k = e.key;
     let done = true;
     if (k === ' ' || k === 'Spacebar') { if (!e.repeat) flow.send('toggle'); }
@@ -236,6 +236,23 @@
     P.volume = v;
     document.querySelectorAll('.vfill').forEach(x => x.style.transform = `scaleX(${v / 100})`);
     flow.send('volume', { value: v });
+  };
+
+  /**
+   * 밝기 테마 (설정 → 화면): light in the daytime when set to 시간에 맞춰, or always light / dark.
+   * Screens that use it call this once; body gets the class "light".
+   */
+  P.followAppearance = () => {
+    const apply = () => {
+      const a = String(P.theme?.appearance || 'auto').toLowerCase();
+      const h = new Date().getHours();
+      const light = a === 'light' || (a === 'auto' && h >= 7 && h < 19);
+      document.body.classList.toggle('light', light);
+      document.body.classList.toggle('dark', !light);
+    };
+    P.on('theme', apply);
+    setInterval(apply, 60 * 1000);
+    apply();
   };
 
   // ---- grab areas ----

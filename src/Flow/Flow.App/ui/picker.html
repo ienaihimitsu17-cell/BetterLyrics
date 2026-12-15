@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 모니터 고르기</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  /* Shown on every monitor at once: click the one the mode should go to. */
+  .scrim { position: absolute; inset: 0; background: rgba(12, 9, 18, .42); cursor: pointer; opacity: 0; transition: opacity .3s ease, background .3s ease; display: flex; align-items: center; justify-content: center; }
+  .scrim.on { opacity: 1; }
+  .scrim:hover { background: rgba(255, 122, 89, .16); }
+  .scrim::after { content: ''; position: absolute; inset: 10px; border-radius: 18px; border: 3px solid transparent; transition: border-color .25s ease; pointer-events: none; }
+  .scrim:hover::after { border-color: rgba(255, 176, 143, .9); }
+  .card { width: 380px; padding: 24px 26px 18px; border-radius: 22px; background: rgba(28, 21, 36, .96); color: #fff; text-align: center;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.12); transform: scale(.95); transition: transform .45s var(--spring); }
+  .scrim.on .card { transform: none; }
+  .scrim:hover .card { transform: translateY(-3px); }
+  .where { font-size: 30px; font-weight: 900; }
+  .name { font-size: 13px; color: var(--sub); margin-top: 6px; }
+  .now { display: inline-block; margin-top: 10px; padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; background: rgba(255,122,89,.18); color: #FFB08F; }
+  .q { margin: 18px 0 16px; font-size: 14px; line-height: 1.6; color: rgba(255,255,255,.88); }
+  .q b { color: #FFB08F; }
+  .go { width: 100%; padding: 12px; border-radius: 999px; background: #fff; color: #1A1020; font-size: 14px; font-weight: 900; }
+  .row { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; font-size: 12px; color: var(--sub); }
+  .row label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .row label i { width: 15px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.4); display: inline-flex; align-items: center; justify-content: center; }
+  .row label.on i { background: #FF7A59; box-shadow: none; color: #2A1020; }
+  .cancel { padding: 5px 10px; border-radius: 8px; color: var(--sub); }
+  .cancel:hover { background: rgba(255,255,255,.08); color: #fff; }
+</style>
+</head>
+<body>
+<div class="scrim" id="scrim" title="이 화면에 띄우기">
+  <div class="card" id="card">
+    <div class="where" id="where">이 모니터</div>
+    <div class="name" id="name"></div>
+    <span class="now" id="now" hidden>지난번에 고른 곳</span>
+    <p class="q" id="q"></p>
+    <button class="go" id="go">여기에 띄우기</button>
+    <div class="row">
+      <label id="never"><i></i>다음부터 묻지 않기</label>
+      <button class="cancel" id="cancel">취소 (Esc)</button>
+    </div>
+  </div>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const never = () => $('never').classList.contains('on');
+  flow.on('pick', m => {
+    $('where').textContent = m.where;
+    $('name').textContent = `${m.screen} · ${m.size}${m.primary ? ' · 주 모니터' : ''}`;
+    $('now').hidden = !m.current;
+    $('q').innerHTML = `<b>${flow.esc(m.modeName)}</b> (${flow.esc(m.what)})을<br>어느 모니터에 띄울까요? 화면을 눌러 고르세요.`;
+    $('never').classList.remove('on');
+    $('never').querySelector('i').innerHTML = '';
+  });
+  flow.player.on('visible', m => $('scrim').classList.toggle('on', !!m.value));
+  $('scrim').addEventListener('click', e => {
+    if (e.target.closest('#cancel')) { flow.send('cancel', { never: never() }); return; }
+    if (e.target.closest('#never')) {
+      const on = !never();
+      $('never').classList.toggle('on', on);
+      $('never').querySelector('i').innerHTML = on ? flow.icon('check', 11, 3) : '';
+      return;
+    }
+    flow.send('pick', { never: never() });
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') flow.send('cancel', { never: never() });
+    if (e.key === 'Enter') flow.send('pick', { never: never() });
+  });
+  flow.send('regions', { drag: [], nodrag: [] });
+
+  if (flow.demo) {
+    window.__sent = [];
+    flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
+    document.body.style.background = '#556';
+    flow.emit({ type: 'pick', mode: 'B', modeName: 'B 작업형', what: '위젯 + 작업표시줄 가사', screen: 'TFG27Q32PM', where: '오른쪽 모니터', size: '2560×1440', primary: true, current: true });
+    flow.emit({ type: 'visible', value: true });
+  }
+})();
+</script>
+</body>
+</html>

@@ -218,7 +218,7 @@ internal abstract partial class WebSurface
         if (_cc != null) _cc.IsVisible = true;
         Composition.Commit();
         ShowWindow(Hwnd, NoActivate ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
-        if (!NoActivate) { Native.SetForegroundWindow(Hwnd); FocusPage(); }
+        if (!NoActivate) { ForceForeground(); FocusPage(); }
         if (_opt.Popup) WatchOutsideClicks();
         if (wasShown) return; // already on screen: just brought forward
 
@@ -287,7 +287,7 @@ internal abstract partial class WebSurface
     {
         if (!IsShown) { Show(); return; }
         ShowWindow(Hwnd, 9 /* SW_RESTORE */);
-        Native.SetForegroundWindow(Hwnd);
+        ForceForeground();
         FocusPage();
     }
 
@@ -359,6 +359,17 @@ internal abstract partial class WebSurface
         SetWindowLong(Hwnd, -16, (int)((s & ~WS_CHILD) | WS_POPUP));
         _parent = 0;
         return true;
+    }
+
+    /// <summary>
+    /// Mouse clicks go through the window to whatever is under it (game subtitles). Same styles Electron uses for
+    /// setIgnoreMouseEvents; the page still draws through DirectComposition.
+    /// </summary>
+    protected void SetClickThrough(bool on)
+    {
+        var ex = (uint)GetWindowLong(Hwnd, -20);
+        ex = on ? ex | 0x20u /* WS_EX_TRANSPARENT */ | 0x80000u /* WS_EX_LAYERED */ : ex & ~(0x20u | 0x80000u);
+        SetWindowLong(Hwnd, -20, (int)ex);
     }
 
     void ResizeBrowser()
@@ -473,6 +484,25 @@ internal abstract partial class WebSurface
     protected virtual bool OnMoving(ref Native.RECT rect) => false;
 
     /// <summary>Gives keyboard focus to the page. The engine can refuse while it is still starting; then it tries again.</summary>
+    /// <summary>
+    /// Takes the keyboard. Windows refuses SetForegroundWindow to an app that isn't in front (e.g. after a click
+    /// on the widget, which never takes focus), so borrow the front app's input for a moment.
+    /// </summary>
+    void ForceForeground()
+    {
+        var fg = GetForegroundWindow();
+        if (fg == Hwnd) return;
+        var me = GetCurrentThreadId();
+        var other = fg != 0 ? GetWindowThreadProcessId(fg, 0) : 0;
+        var attached = other != 0 && other != me && AttachThreadInput(me, other, true);
+        try
+        {
+            BringWindowToTop(Hwnd);
+            Native.SetForegroundWindow(Hwnd);
+        }
+        finally { if (attached) AttachThreadInput(me, other, false); }
+    }
+
     void FocusPage()
     {
         try { _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); }
@@ -562,6 +592,10 @@ internal abstract partial class WebSurface
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(nint hWnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLong(nint hWnd, int index, int value);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, nint pid);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(nint hwnd);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern nint GetModuleHandle(string? name);
 }

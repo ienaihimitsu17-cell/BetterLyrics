@@ -9,7 +9,7 @@
     position: absolute; inset: 20px;
     border-radius: 18px; overflow: hidden;
     background: rgba(28, 21, 36, .96);
-    box-shadow: 0 18px 44px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.12);
+    box-shadow: 0 8px 22px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.12);
     display: flex; flex-direction: column;
     opacity: 0; transform-origin: 90% 100%;
   }
@@ -46,6 +46,16 @@
   .auto.on .ck { background: #FF7A59; box-shadow: none; color: #2A1020; }
   .foot { margin-top: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
   .foot .row .lt { background: rgba(255,255,255,.07); }
+
+  body.light { --text: #24161F; --sub: rgba(36,22,31,.64); --dim: rgba(36,22,31,.42); }
+  body.light .pop { color: var(--text); background: rgba(255,251,248,.98); box-shadow: 0 8px 22px rgba(60,30,50,.16), inset 0 0 0 1px rgba(36,22,31,.10); }
+  body.light .sep { background: rgba(36,22,31,.08); }
+  body.light .row:hover { background: rgba(36,22,31,.05); }
+  body.light .row .lt, body.light .foot .row .lt { background: rgba(36,22,31,.07); }
+  body.light .row.on { background: rgba(255,122,89,.12); }
+  body.light .row.on .lt { background: #FF7A59; color: #2A1020; }
+  body.light .auto .lt { background: linear-gradient(135deg, #FF7A59, #C23B6F); color: #fff; }
+  body.light .auto .ck { box-shadow: inset 0 0 0 1.5px rgba(36,22,31,.3); }
 </style>
 </head>
 <body>
@@ -60,6 +70,7 @@
   <div class="foot">
     <div class="sep"></div>
     <button class="row" id="lock"><span class="lt" id="lockIc"></span><span class="nm"><b>위젯 잠금</b><span>실수로 옮기지 않게</span></span><span class="tog" id="lockTog"></span></button>
+    <button class="row" id="big"><span class="lt" id="bigIc"></span><span class="nm"><b>가사 창 크게 보기</b><span>전체화면 말고 큰 창으로</span></span><span class="kc">›</span></button>
     <button class="row" id="settings"><span class="lt" id="gearIc"></span><span class="nm"><b>설정 열기</b><span>모드 · 배치 자세히</span></span><span class="kc">›</span></button>
   </div>
 </div>
@@ -70,12 +81,15 @@
   const $ = id => document.getElementById(id);
   const P = flow.player;
   const pop = $('pop');
-  const MODES = [['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'], ['B', '작업형', '위젯 + 작업표시줄', 'Ctrl Alt 2'], ['C', '게임형', '게임 옆 모니터에', 'Ctrl Alt 3'], ['D', '숨김', '전부 숨기기', 'Ctrl Alt 4']];
+  P.followAppearance();
+  P.enableKeys(); // Space, ←/→, ↑/↓, L like in the main menu
+  const MODES = [['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'], ['B', '작업형', '위젯 + 작업표시줄', 'Ctrl Alt 2'], ['C', '게임형', '게임 위에 자막처럼', 'Ctrl Alt 3'], ['D', '숨김', '전부 숨기기', 'Ctrl Alt 4']];
   $('modes').innerHTML = MODES.map(([k, n, d, kc]) => `<button class="row" data-mode="${k}"><span class="lt">${k}</span><span class="nm"><b>${n}</b><span>${d}</span></span><span class="kc">${kc}</span><span class="now">지금</span></button>`).join('');
   $('autoIc').innerHTML = flow.icon('auto', 14, 2.2);
   $('ck').innerHTML = flow.icon('check', 13, 3);
   $('lockIc').innerHTML = flow.icon('lock', 14, 2);
   $('gearIc').innerHTML = flow.icon('gear', 14, 2);
+  $('bigIc').innerHTML = flow.icon('window', 14, 2);
 
   let state = { mode: 'B', auto: true, locked: false };
   P.on('modes', m => {
@@ -99,6 +113,7 @@
     if (b) { flow.send('mode', { mode: b.dataset.mode }); return; }
     if (e.target.closest('#auto')) { flow.send('auto', { value: !state.auto }); return; }
     if (e.target.closest('#lock')) { flow.send('lock'); return; }
+    if (e.target.closest('#big')) { flow.send('openLyricsWindow'); return; }
     if (e.target.closest('#settings')) flow.send('openSettings', { page: 'modes' });
   });
   document.addEventListener('keydown', e => {

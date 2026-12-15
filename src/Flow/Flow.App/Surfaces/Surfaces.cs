@@ -32,8 +32,9 @@ internal sealed class StripSurface : WebSurface
     {
         var bars = Screens.Taskbars();
         if (bars.Count == 0) return null;
-        var (_, game) = Screens.Roles();
-        return bars.FirstOrDefault(b => b.Screen.Device == game.Device) is { Hwnd: not 0 } g ? g : bars[0];
+        // B's monitor when one was picked, otherwise the work monitor's taskbar
+        var want = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
+        return bars.FirstOrDefault(b => b.Screen.Device == want.Device) is { Hwnd: not 0 } g ? g : bars[0];
     }
 
     public bool CanShow => Taskbar() != null;
@@ -195,6 +196,83 @@ internal sealed class ToastSurface : WebSurface
     }
 }
 
+// ====================================================================== C 게임형 (subtitles)
+/// <summary>
+/// Lyrics like subtitles at the bottom of the game screen. Clicks go through to the game, it never takes focus,
+/// and it stays above the (borderless) game window.
+/// </summary>
+internal sealed class CaptionSurface : WebSurface
+{
+    readonly FlowApp _app;
+    IDisposable? _keepOnTop;
+
+    public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true }) => _app = app;
+
+    protected override void OnPageReady()
+    {
+        SetClickThrough(true);
+        _app.Replay(this);
+    }
+
+    protected override void OnMessage(string type, JsonElement msg) { }
+
+    public void ShowOn(Screen screen)
+    {
+        var sc = screen.Scale;
+        var b = screen.Bounds;
+        var w = (int)Math.Min(b.Width * .86, 1500 * sc);
+        var h = (int)Math.Round(230 * sc);
+        SetBounds(b.Left + (b.Width - w) / 2, b.Bottom - h - (int)(b.Height * .06), w, h);
+        if (!IsShown) Show();
+        // Games that grab "topmost" now and then would cover it: put it back on top every second.
+        _keepOnTop ??= UiThread.Every(TimeSpan.FromSeconds(1), () =>
+        {
+            if (IsShown) Native.SetWindowPos(Hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        });
+    }
+
+    public new void Hide()
+    {
+        _keepOnTop?.Dispose();
+        _keepOnTop = null;
+        base.Hide();
+    }
+}
+
+// ====================================================================== which monitor?
+/// <summary>One per monitor while picking where a mode goes: "이 화면에 띄우기".</summary>
+internal sealed class PickerSurface : WebSurface
+{
+    readonly FlowApp _app;
+    public string Device { get; private set; } = "";
+
+    public PickerSurface(FlowApp app) : base("picker.html", new SurfaceOptions { Topmost = true, NoActivate = false }) => _app = app;
+
+    protected override void OnPageReady() { }
+
+    public void Open(Screen screen, object info)
+    {
+        Device = screen.Device;
+        var b = screen.Bounds;
+        SetBounds(b.Left, b.Top, b.Width, b.Height);
+        Post(info);
+        Show();
+    }
+
+    protected override void OnCloseRequested() => _app.MonitorPicked(null, false);
+    protected override void OnDeactivated() { } // the other monitors' pickers take focus too
+
+    protected override void OnMessage(string type, JsonElement msg)
+    {
+        var never = msg.TryGetProperty("never", out var n) && n.ValueKind == JsonValueKind.True;
+        switch (type)
+        {
+            case "pick": _app.MonitorPicked(Device, never); break;
+            case "cancel": _app.MonitorPicked(null, never); break;
+        }
+    }
+}
+
 // ====================================================================== A 감상형 (wallpaper)
 /// <summary>Big lyrics on the desktop wallpaper, behind the icons (mockup "A 감상형", moods from "배경 무드").</summary>
 internal sealed class StageSurface : WebSurface
@@ -227,7 +305,7 @@ internal sealed class StageSurface : WebSurface
 /// <summary>The A B C D menu that opens from the widget's mode button (mockup "모드 메뉴와 곡 알림").</summary>
 internal sealed class ModeMenuSurface : WebSurface
 {
-    const double W = 300, H = 456, Pad = 20;
+    const double W = 300, H = 506, Pad = 20;
     readonly FlowApp _app;
 
     public ModeMenuSurface(FlowApp app) : base("menu.html", new SurfaceOptions { Popup = true }) => _app = app;
@@ -263,7 +341,7 @@ internal sealed class ModeMenuSurface : WebSurface
 
     protected override void OnMessage(string type, JsonElement msg)
     {
-        if (_app.HandleCommon(type, msg)) { if (type is "mode" or "auto" or "openSettings") Hide(); return; }
+        if (_app.HandleCommon(type, msg)) { if (type is "mode" or "auto" or "openSettings" or "openLyricsWindow" or "openHome") HideNow(); return; }
         if (type == "close") Hide();
     }
 }
@@ -325,22 +403,25 @@ internal sealed class SettingsSurface : WebSurface
 
     protected override void OnPageReady()
     {
-        PlaceCentered(Width + Pad * 2, Height + Pad * 2);
+        Center();
         _app.PushSettings(this);
         _app.Replay(this);
         Post(new { type = "page", value = _page });
     }
 
+    public void Center() => PlaceCentered(Width + Pad * 2, Height + Pad * 2);
+
     public void Go(string page) { _page = page; Post(new { type = "page", value = page }); }
 
-    protected override void OnCloseRequested() { _app.SuspendHotkeys(false); Close(); }
+    // Closing only hides it: the page stays loaded so it opens instantly next time.
+    protected override void OnCloseRequested() { _app.SuspendHotkeys(false); Hide(); }
 
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (_app.HandlePlayback(type, msg) || _app.HandleCommon(type, msg)) return;
         switch (type)
         {
-            case "close": _app.SuspendHotkeys(false); Hide(); UiThread.After(TimeSpan.FromMilliseconds(300), Close); break;
+            case "close": _app.SuspendHotkeys(false); Hide(); break;
             case "set": _app.ChangeSetting(msg, this); break;
             case "capture": _app.SuspendHotkeys(msg.TryGetProperty("on", out var on) && on.GetBoolean()); break;
         }
@@ -425,14 +506,14 @@ internal sealed class LyricsWindowSurface : WebSurface
 
     protected override void OnPageReady()
     {
-        PlaceCentered(760, 640);
+        if (!_placed) { PlaceCentered(1080, 700); _placed = true; }
         _app.PushLook();
         _app.PushModes();
         _app.Replay(this);
         Post(new { type = "pin", value = false });
     }
 
-    bool _pinned;
+    bool _pinned, _placed;
 
     protected override void OnCloseRequested() => Hide();
 
