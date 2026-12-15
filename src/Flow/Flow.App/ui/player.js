@@ -131,6 +131,7 @@
       bar.width = entry.devicePixelContentBoxSize?.[0]?.inlineSize ?? Math.round(entry.contentRect.width * devicePixelRatio);
     }
     updateClock(P.position());
+    if (clockTimer) scheduleClock(true);
   });
   function watchBars() {
     barSizes.disconnect();
@@ -139,7 +140,18 @@
   watchBars();
 
   // ---- wake at the next lyric line, but never beyond the clamped playback position ----
-  let lineTimer = 0, clockTimer = 0;
+  let lineTimer = 0, clockTimer = 0, clockStep = 0;
+  function scheduleClock(running) {
+    // Only short tracks on wide bars need more than four updates per second.
+    const width = bars.reduce((w, b) => Math.max(w, b.width), 0);
+    const duration = P.song?.duration;
+    const step = running && (bars.length || clocks.length || P.engines.length)
+      ? (width && duration > 0 ? Math.max(80, Math.min(250, Math.floor(2 * duration / width))) : 250) : 0;
+    if (step === clockStep) return;
+    clearInterval(clockTimer);
+    clockStep = step;
+    clockTimer = step ? setInterval(tick, step) : 0;
+  }
   const atEnd = pos => P.song?.duration > 0 && pos >= P.song.duration;
   function sync() {
     clearTimeout(lineTimer);
@@ -155,11 +167,10 @@
   P.sync = sync;
   P.kick = (exact = false) => {
     sync();
-    clearInterval(clockTimer);
     const pos = P.position();
     const running = P.song?.playing && P.visible && !atEnd(pos);
     updateClock(pos, exact || !running);
-    if (running && (bars.length || clocks.length || P.engines.length)) clockTimer = setInterval(tick, 250);
+    scheduleClock(running);
   };
   // If the line timer was held back (a busy or covered window), catch up on the next clock tick.
   function tick() {

@@ -45,32 +45,67 @@ internal sealed partial class FlowApp
     }
 
     // ---------------------------------------------------------------- A: the background moves with the music
-    double _beatLp, _beatSq, _beatBass;
-    int _beatCount;
+    BeatMeter? _meter;
 
     void UpdateStageReactive()
     {
-        var want = S.StageReactive && _applied == "A" && _stage is { IsShown: true, IsReady: true } && !S.HiddenAll;
-        if (want && _beat == null) _beat = Audio.StartLoopback(OnBeatSamples);
-        else if (!want && _beat != null) { _beat.Dispose(); _beat = null; }
+        var shown = _applied == "A" && _stage is { IsShown: true, IsReady: true } && !S.HiddenAll;
+        var covered = _stage?.Display is { } display && Covered(display);
+        var reactive = shown && !covered && S.StageReactive;
+        if (shown) _stage!.Post(new { type = "stageActivity", covered, reactive });
+        if (!reactive) { StopStageBeat(); return; }
+        if (_beat != null) return;
+
+        _meter = new((source, l, b) =>
+        {
+            // A disposed loopback may still finish a buffer after the stage moved.
+            if (_meter == source && _stage is { IsShown: true, IsReady: true })
+                _stage.Post(new { type = "beat", l, b });
+        });
+        _beat = Audio.StartLoopback(_meter.Add);
     }
 
-    /// <summary>On the loopback thread: loudness and bass, 25 times a second.</summary>
-    void OnBeatSamples(float[] buf, int n, int rate)
+    void StopStageBeat()
     {
-        var a = 1 - Math.Exp(-2 * Math.PI * 150 / rate); // one-pole low-pass: the bass
-        for (var i = 0; i < n; i++)
+        _meter = null;
+        _beat?.Dispose();
+        _beat = null;
+    }
+
+    sealed class BeatMeter(Action<BeatMeter, double, double> send)
+    {
+        sealed record Sample(double Level, double Bass);
+        Sample? _pending;
+        double _lp, _sq, _bass;
+        int _count;
+        bool _silent = true;
+
+        public void Add(float[] buf, int n, int rate)
         {
-            double x = buf[i];
-            _beatLp += a * (x - _beatLp);
-            _beatSq += x * x;
-            _beatBass += _beatLp * _beatLp;
-            if (++_beatCount < rate / 25) continue;
-            var l = Math.Round(Math.Sqrt(_beatSq / _beatCount), 4);
-            var b = Math.Round(Math.Sqrt(_beatBass / _beatCount), 4);
-            _beatSq = _beatBass = 0;
-            _beatCount = 0;
-            UiThread.Run(() => { if (_stage is { IsShown: true, IsReady: true }) _stage.Post(new { type = "beat", l, b }); });
+            var a = 1 - Math.Exp(-2 * Math.PI * 150 / rate);
+            for (var i = 0; i < n; i++)
+            {
+                double x = buf[i];
+                _lp += a * (x - _lp);
+                _sq += x * x;
+                _bass += _lp * _lp;
+                if (++_count < rate / 25) continue;
+                var l = Math.Round(Math.Sqrt(_sq / _count), 4);
+                var b = Math.Round(Math.Sqrt(_bass / _count), 4);
+                _sq = _bass = 0;
+                _count = 0;
+                var silent = l <= .0001 && b <= .001;
+                if (silent && _silent) continue;
+                _silent = silent;
+                // At most one UI callback outstanding. Keep the transition to silence.
+                if (Interlocked.Exchange(ref _pending, silent ? new(0, 0) : new(l, b)) == null)
+                    UiThread.Run(Deliver);
+            }
+        }
+
+        void Deliver()
+        {
+            if (Interlocked.Exchange(ref _pending, null) is { } s) send(this, s.Level, s.Bass);
         }
     }
 }

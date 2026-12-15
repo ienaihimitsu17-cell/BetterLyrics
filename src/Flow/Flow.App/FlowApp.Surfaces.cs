@@ -83,7 +83,7 @@ internal sealed partial class FlowApp
         {
             if (lost == _stage || lost == _widget || lost == _strip || lost == _island || lost == _caption)
             {
-                if (lost == _stage) { _beat?.Dispose(); _beat = null; }
+                if (lost == _stage) StopStageBeat();
                 if (lost == _widget && lost.IntroPending) _introPending = true;
                 if (lost == _island) _island = null;
                 if (lost == _caption) _caption = null;

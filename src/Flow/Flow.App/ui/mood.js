@@ -42,16 +42,21 @@
     const setTime = () => { el.querySelector('.timed').style.setProperty('--time-bg', timeOf(new Date()).bg); };
     setTime();
     setInterval(setTime, 5 * 60 * 1000);
+    // The foreground cover stays sharp. A blurred layer only needs the cached thumbnail.
+    const background = song => setArt(el.dataset.mood === 'album' ? song?.smallArt || song?.art || null : null);
     const apply = theme => {
       const mood = opts.fixed || theme.mood || 'album';
-      if (el.dataset.mood !== mood) el.dataset.mood = mood;
+      if (el.dataset.mood !== mood) {
+        el.dataset.mood = mood;
+        background(flow.player.song);
+      }
       const blur = 18 + (theme.blur ?? 60) * .5; // 18–68 px
       el.style.setProperty('--mood-blur', (opts.blurScale ? blur * opts.blurScale : blur) + 'px');
     };
     flow.player.on('theme', (t, prev) => { if (t.mood !== prev.mood || t.blur !== prev.blur) apply(t); });
-    flow.player.on('song', m => { flow.applyPalette(el, m.palette); setArt(m.art || null); });
+    flow.player.on('song', m => { flow.applyPalette(el, m.palette); background(m); });
     apply(flow.player.theme || {});
-    if (flow.player.song) { flow.applyPalette(el, flow.player.song.palette); setArt(flow.player.song.art); }
+    if (flow.player.song) flow.applyPalette(el, flow.player.song.palette);
     return el;
   };
 })();

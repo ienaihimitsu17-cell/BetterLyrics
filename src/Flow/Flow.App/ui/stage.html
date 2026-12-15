@@ -39,6 +39,7 @@
     background: radial-gradient(ellipse 60% 55% at 30% 55%, color-mix(in srgb, var(--p0) 70%, transparent), transparent 70%),
                 radial-gradient(ellipse 55% 60% at 78% 40%, color-mix(in srgb, var(--p1) 60%, transparent), transparent 70%);
     mix-blend-mode: screen; }
+  body.covered #bg .flowing { animation-play-state: paused; }
   .pulse.active { will-change: opacity, transform; }
 </style>
 </head>
@@ -65,21 +66,30 @@
   flow.mood($('bg'));
 
   // ---------- 소리에 맞춰 ----------
-  // Flow sends the loudness ~25 times a second while A is on screen. Drawn every frame from a slow, smooth
+  // Flow sends the loudness ~25 times a second while A is on screen. Drawn on a whole number of refreshes from a slow, smooth
   // envelope (rises over ~0.25 s, settles over ~1.2 s): the light breathes with the music, never flickers.
   let peakL = .05, peakB = .03, tl = 0, tb = 0, el = 0, eb = 0, lastBeat = 0, lastFrame = 0, raf = 0;
   const pulse = $('pulse');
+  let reactive = true, previous = 0, divisor = 1, phase = 0;
+  const intervals = [];
+  flow.on('stageActivity', m => {
+    document.body.classList.toggle('covered', m.covered);
+    reactive = m.reactive;
+    if (!reactive && raf) rest();
+  });
   function rest() {
     cancelAnimationFrame(raf);
-    raf = el = eb = tl = tb = 0;
+    raf = el = eb = tl = tb = previous = phase = intervals.length = 0;
     pulse.classList.remove('active');
     pulse.style.opacity = '.12';
     pulse.style.transform = $('art').style.transform = '';
   }
   flow.on('beat', m => {
-    if (!P.visible) return;
-    lastBeat = performance.now();
-    peakL = Math.max(m.l, peakL * .995, .02); peakB = Math.max(m.b, peakB * .995, .015); // follows the song's own loudness
+    if (!P.visible || !reactive) return;
+    const now = performance.now();
+    const decay = Math.pow(.995, (now - lastBeat) / 40);
+    lastBeat = now;
+    peakL = Math.max(m.l, peakL * decay, .02); peakB = Math.max(m.b, peakB * decay, .015); // follows the song's own loudness
     tl = Math.min(1, m.l / peakL); tb = Math.min(1, m.b / peakB);
     // Loopback may keep sending silent samples even after playback has stopped.
     if (!raf && (tl > .005 || tb * tb > .005)) {
@@ -89,8 +99,18 @@
     }
   });
   function frame(now) {
-    // at most ~144 updates a second: the light moves slowly, more would only spend power on fast monitors
-    if (now - lastFrame < 6.5) { raf = requestAnimationFrame(frame); return; }
+    // Measure the display, not the speed of a draw. A whole number of refreshes
+    // avoids alternating short and long frames. Recalibrate when the stage moves.
+    if (previous && now > previous) intervals.push(now - previous);
+    previous = now;
+    if (intervals.length === 24) {
+      intervals.sort((a, b) => a - b);
+      const hz = 1000 / intervals[11];
+      divisor = Math.max(1, Math.round(hz / 100));
+      intervals.length = 0;
+    }
+    if (++phase < divisor || now <= lastFrame) { raf = requestAnimationFrame(frame); return; }
+    phase = 0;
     const dt = Math.min(.1, (now - lastFrame) / 1000); lastFrame = now;
     if (now - lastBeat > 700) tl = tb = 0;                       // the music stopped: settle back
     const step = (v, t) => v + (t - v) * (1 - Math.exp(-dt / (t > v ? .25 : 1.2)));

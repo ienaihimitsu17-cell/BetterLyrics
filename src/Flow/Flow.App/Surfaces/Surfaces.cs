@@ -821,6 +821,7 @@ internal sealed class StageSurface : WebSurface
     readonly FlowApp _app;
 
     Screen? _placed;
+    public Screen? Display => _placed;
     int _generation;
     public override double CssScale => _placed?.Scale ?? base.CssScale;
 

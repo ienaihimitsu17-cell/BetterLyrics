@@ -188,7 +188,7 @@ internal sealed partial class FlowApp
         WebSurface.DisplayScaleChanged -= CheckDisplayScale;
         WebSurface.EnvironmentFailed -= EnvironmentFailed;
         WebSurface.LostSurface -= OnSurfaceLost;
-        try { MediaKeys.Stop(); _beat?.Dispose(); } catch (Exception) { }
+        try { MediaKeys.Stop(); StopStageBeat(); } catch (Exception) { }
         Log.Write("quit");
         // Whatever happens below, the process ends within a few seconds.
         _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Environment.Exit(0); });
