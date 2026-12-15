@@ -116,6 +116,20 @@ internal static class PearPlugins
         }
     }
 
+    /// <summary>For the log: Pear's plugins that change the volume, and where its settings are.</summary>
+    public static string VolumeReport()
+    {
+        try
+        {
+            if (!File.Exists(ConfigPath)) return $"Pear settings not found ({ConfigPath})";
+            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath));
+            string On(string id) => root?["plugins"]?[id]?["enabled"]?.GetValue<bool>() == true ? "on" : "off";
+            var saved = root?["plugins"]?["precise-volume"]?["savedVolume"]?.ToJsonString() ?? "-";
+            return $"Pear volume plugins: precise-volume {On("precise-volume")} (saved {saved}), exponential-volume {On("exponential-volume")}, crossfade {On("crossfade")} · {ConfigPath}";
+        }
+        catch (Exception ex) { return $"Pear settings unreadable: {ex.Message}"; }
+    }
+
     public static bool IsEnabled(string id)
     {
         try

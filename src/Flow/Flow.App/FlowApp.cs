@@ -127,6 +127,7 @@ internal sealed class FlowApp
         Services.Lyrics.YouTubeMusicSource.LyricsPageId = Pear.LyricsPageIdAsync;
         Services.Lyrics.YouTubeMusicSource.BrowseThroughPear = Pear.BrowseRawAsync;
 
+        Log.Write(PearPlugins.VolumeReport());
         await Media.StartAsync();
         _ = RefreshVolumeAsync();
         StartVolumePolling();
@@ -134,6 +135,7 @@ internal sealed class FlowApp
         if (S.MediaFlyout) MediaKeys.Start();
         Audio.SpeakerVolumeChanged += OnSpeakerVolume;
         if (S.MediaFlyout) UiThread.After(TimeSpan.FromSeconds(3), Audio.WatchSpeakerVolume); // after start-up noise
+        WebSurface.LostSurface += s => _ = ReplaceLostAsync(s);
         WebSurface.Reshown += s =>
         {
             if (_lastVolumeMessage != null) s.Post(_lastVolumeMessage);
@@ -1239,6 +1241,29 @@ internal sealed class FlowApp
             _beatCount = 0;
             UiThread.Run(() => _stage?.Post(new { type = "beat", l, b }));
         }
+    }
+
+    /// <summary>A screen that went away by itself (see WebSurface.Lost) is made again and put back.</summary>
+    async Task ReplaceLostAsync(WebSurface lost)
+    {
+        if (_quitting) return;
+        try
+        {
+            WebSurface? fresh = null;
+            if (lost == _stage) fresh = _stage = new StageSurface(this);
+            else if (lost == _widget) fresh = _widget = new WidgetSurface(this);
+            else if (lost == _strip) fresh = _strip = new StripSurface(this);
+            else if (lost == _toast) fresh = _toast = new ToastSurface(this);
+            else if (lost == _home) fresh = _home = new HomeSurface(this);
+            else if (lost == _menu) fresh = _menu = new ModeMenuSurface(this);
+            if (fresh == null) return; // the others are made again on their own when next opened
+            await fresh.InitAsync();
+            Log.Write("a lost screen was made again");
+            if (lost is StageSurface) _beat?.Dispose();
+            _beat = lost is StageSurface ? null : _beat;
+            Arrange();
+        }
+        catch (Exception ex) { Log.Write($"could not make the screen again: {ex.Message}"); }
     }
 
     // ---------------------------------------------------------------- 섬 · media flyout · 다음 곡

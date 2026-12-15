@@ -200,6 +200,7 @@ internal abstract partial class WebSurface
     {
         if (IsClosed) return;
         try { Core?.PostWebMessageAsJson(JsonSerializer.Serialize(message, Json)); }
+        catch (InvalidOperationException) { Lost("its page was closed"); }
         catch (Exception ex) { Log.Write($"{_page}: post failed {ex.Message}"); }
     }
 
@@ -236,7 +237,7 @@ internal abstract partial class WebSurface
         if (Core is { IsSuspended: true } core) core.Resume();
         if (!wasShown && IsReady) Reshown?.Invoke(this);
         SetMemoryLow(false);
-        if (_cc != null) _cc.IsVisible = true;
+        SetVisible(true);
         Composition.Commit();
         ShowWindow(Hwnd, NoActivate ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
         if (!NoActivate) { ForceForeground(); FocusPage(); }
@@ -286,7 +287,7 @@ internal abstract partial class WebSurface
         await Task.Delay(230);
         if (version != _visibilityVersion || IsClosed) return; // shown again meanwhile
         ShowWindow(Hwnd, Native.SW_HIDE);
-        if (_cc != null) _cc.IsVisible = false; // the engine stops drawing while hidden
+        SetVisible(false); // the engine stops drawing while hidden
         SetMemoryLow(true);
         if (_opt.AppWindow && Core != null)
         {
@@ -303,7 +304,7 @@ internal abstract partial class WebSurface
         IsShown = false;
         if (was) OnHidden();
         ShowWindow(Hwnd, Native.SW_HIDE);
-        if (_cc != null) _cc.IsVisible = false;
+        SetVisible(false);
         SetMemoryLow(true);
     }
 
@@ -329,6 +330,35 @@ internal abstract partial class WebSurface
         ForceForeground();
         FocusPage();
     }
+
+    void SetVisible(bool on)
+    {
+        try { if (_cc != null) _cc.IsVisible = on; }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException) { Lost("the page was closed under it"); }
+    }
+
+    /// <summary>
+    /// The window or its page went away without Flow closing it (the wallpaper's host window was rebuilt by
+    /// Windows, the display driver reset…). It counts as closed, so Flow makes a fresh one the next time.
+    /// </summary>
+    void Lost(string why, bool destroying = false)
+    {
+        if (IsClosed) return;
+        Log.Write($"{_page}: lost ({why}); a new one is made when needed");
+        IsClosed = true;
+        IsShown = false;
+        try { _cc?.Close(); } catch (Exception) { }
+        _cc = null;
+        Windows.Remove(Hwnd);
+        if (!destroying && IsWindow(Hwnd)) DestroyWindow(Hwnd);
+        var self = this;
+        UiThread.Run(() => LostSurface?.Invoke(self)); // after the current message, never inside it
+    }
+
+    /// <summary>Raised when a screen was lost (see <see cref="Lost"/>).</summary>
+    public static event Action<WebSurface>? LostSurface;
+
+    [DllImport("user32.dll")] static extern bool IsWindow(nint hwnd);
 
     /// <summary>Destroys the window and its page (screens used now and then, to give the memory back).</summary>
     public void Close()
@@ -467,6 +497,9 @@ internal abstract partial class WebSurface
         result = 0;
         switch (msg)
         {
+            case 0x0002 when !IsClosed: // WM_DESTROY that Flow didn't ask for (e.g. the wallpaper host went away)
+                Lost("its window was destroyed", destroying: true);
+                return false;
             case 0x0005: // WM_SIZE
                 ResizeBrowser();
                 OnBoundsChanged();

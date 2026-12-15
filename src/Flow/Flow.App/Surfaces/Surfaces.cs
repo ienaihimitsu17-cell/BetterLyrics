@@ -458,11 +458,11 @@ internal sealed class ContextMenuSurface : WebSurface
 
     static double HeightOf(IEnumerable<Services.MenuItem> items) => items.Sum(i => i.Text.Length == 0 && i.Id == 0 ? Sep : Row) + Pad;
 
-    static object[] Json(IEnumerable<Services.MenuItem> items) => items.Select(i =>
+    static object[] ItemsJson(IEnumerable<Services.MenuItem> items) => items.Select(i =>
     {
         if (i.Id == 0 && i.Text.Length == 0 && i.Children == null) return (object)new { sep = true };
         var parts = i.Text.Split('\t', 2);
-        return new { id = i.Id, text = parts[0], key = parts.Length > 1 ? parts[1] : null, @checked = i.Checked, enabled = i.Enabled, children = i.Children is { } c ? Json(c) : null };
+        return new { id = i.Id, text = parts[0], key = parts.Length > 1 ? parts[1] : null, @checked = i.Checked, enabled = i.Enabled, children = i.Children is { } c ? ItemsJson(c) : null };
     }).ToArray();
 
     /// <summary>Opens the menu at the mouse pointer.</summary>
@@ -491,7 +491,7 @@ internal sealed class ContextMenuSurface : WebSurface
         var mx = roomRight ? Gap : winW - MenuW - Gap;
         var my = (cur.Y - y) / sc + (roomDown ? 0 : -mainH);
         my = Math.Clamp(my, 0, Math.Max(0, hpx / sc - mainH));
-        Post(new { type = "menu", items = Json(items), x = mx, y = my });
+        Post(new { type = "menu", items = ItemsJson(items), x = mx, y = my });
         Show();
     }
 
@@ -537,7 +537,7 @@ internal sealed class IslandSurface : WebSurface
     // Where it may rest. Left–right: it snaps to tenths of the monitor's width (½ is the original spot), but only
     // when dropped close to one; anywhere else it stays where it was put. Up–down: free, a little magnet to the
     // top and bottom edges. The half of the screen it is in decides whether it grows downward or upward.
-    const double SnapDrop = 64; // how close (CSS px) to a spot or an edge counts as "near" when it is let go
+    const double SnapDrop = 100; // how close (CSS px) to a spot or an edge counts as "near" when it is let go
 
     (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom, double offY)
     {
