@@ -1,0 +1,197 @@
+using System.Text.Json;
+using Flow.Services;
+using Flow.Services.Lyrics;
+using Flow.Surfaces;
+
+namespace Flow;
+
+// Settings page state, preference changes and Pear plugin restarts.
+internal sealed partial class FlowApp
+{
+    /// <summary>설정 → Pear 기능: Discord / 크로스페이드 (Pear restarts for it).</summary>
+    async Task SetPearPluginAsync(string id, bool on, WebSurface from)
+    {
+        var name = id == "discord" ? "Discord에 듣는 곡 표시" : "크로스페이드";
+        if (PearProcess.IsRunning()) from.Post(new { type = "toast", text = $"{name}를 바꾸려고 Pear를 잠깐 다시 켜요" });
+        _volume.Reset(starting: true);
+        var ok = await PearPlugins.SetAsync(id, on, Pear);
+        if (_quitting) return;
+        _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
+        _volume.Reset(starting: true);
+        var text = ok ? $"{name} {(on ? "켰어요" : "껐어요")}" : $"{name}를 바꾸지 못했어요 · 로그를 봐 주세요";
+        if (from is ToastSurface) Flash(new { type = "flash", kind = "next", label = "Pear 설정", title = text, ms = 4000 });
+        else from.Post(new { type = "toast", text });
+        if (ok && on && id == "discord") Log.Write("Discord: needs the Discord app running on this PC");
+        _ = _volume.RefreshAsync(12);
+        PushSettingsIfOpen();
+    }
+
+    void PushSettingsIfOpen()
+    {
+        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: false);
+    }
+
+    public void PushSettings(WebSurface to, bool withPearStatus = true)
+    {
+        var (work, game) = Screens.Roles();
+        // Everything the settings screens show, without the Pear access token.
+        var node = JsonSerializer.SerializeToNode(S, SettingsJson)!.AsObject();
+        node.Remove("pearToken");
+        node.Remove("lastSong");
+        node.Remove("recentSongs");
+        node.Remove("bLook");
+        node["pearDiscord"] = PearPlugins.IsEnabled("discord");
+        node["pearCrossfade"] = PearPlugins.IsEnabled("crossfade");
+        to.Post(new
+        {
+            type = "settings",
+            s = node,
+            monitors = Screens.All().Select(m => new { device = m.Device, name = m.Name, primary = m.Primary, w = m.Bounds.Width, h = m.Bounds.Height, x = m.Bounds.Left }).ToArray(),
+            work = work.Device,
+            game = game.Device,
+            sources = S.LyricsOrder.Select(x => new { id = x.ToString(), name = LyricsSourceInfo.Name(x), desc = LyricsSourceInfo.Description(x), on = S.LyricsEnabled.Contains(x), available = x != LyricsSource.AppleMusic }).ToArray(),
+            hotkeys = Hotkeys.Actions.Select(a => new { id = a.Id, label = a.Label, keys = S.Hotkeys.GetValueOrDefault(a.Id, ""), failed = _hotkeys?.Failed.Contains(a.Id) == true }).ToArray(),
+            cached = LyricsService.CachedCount(),
+            version = typeof(FlowApp).Assembly.GetName().Version?.ToString(3),
+            pearInstalled = PearProcess.Installed,
+        });
+        if (withPearStatus) _ = PushPearStatusAsync(to);
+    }
+
+    /// <summary>While the settings page records a new shortcut, the old ones must not fire.</summary>
+    public void SuspendHotkeys(bool on)
+    {
+        if (_quitting) return;
+        if (on) _hotkeys?.Release();
+        else _hotkeys?.Apply();
+    }
+
+    static readonly JsonSerializerOptions SettingsJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    async Task PushPearStatusAsync(WebSurface to)
+    {
+        var ms = await Pear.PingAsync();
+        to.Post(new { type = "pearStatus", ok = ms != null, ms, running = PearProcess.IsRunning(), installed = PearProcess.Installed });
+    }
+
+    /// <summary>One setting changed in the settings window (or first run): save, apply, tell every screen.</summary>
+    public void ChangeSetting(JsonElement msg, WebSurface from)
+    {
+        var key = msg.GetProperty("key").GetString() ?? "";
+        var v = msg.GetProperty("value");
+        bool B() => v.ValueKind == JsonValueKind.True;
+        int I() => v.ValueKind == JsonValueKind.Number ? v.GetInt32() : int.TryParse(v.GetString(), out var n) ? n : 0;
+        string Str() => v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.ToString();
+        T E<T>() where T : struct, Enum => Enum.TryParse<T>(Str(), true, out var e) ? e : default;
+
+        switch (key)
+        {
+            // 일반
+            case "startWithWindows": S.StartWithWindows = B(); S.StartupChosen = true; Startup.Apply(S.StartWithWindows); break;
+            case "pearHidden": S.PearHidden = B(); break;
+            case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
+            case "songToast": S.SongToast = B(); break;
+            case "islandOn": SetIsland(B()); break;
+            case "stripOn": SetStrip(B()); break;
+            case "widgetOn": S.WidgetOn = B(); S.WidgetClosed = false; FlowSettings.Save(); Arrange(); PushModes(); break;
+            case "mediaFlyout": S.MediaFlyout = B(); if (S.MediaFlyout) { MediaKeys.Start(); Audio.WatchSpeakerVolume(); } else MediaKeys.Stop(); break;
+            case "upNext": S.UpNext = B(); break;
+            case "stageReactive": S.StageReactive = B(); UpdateStageReactive(); break;
+            case "pearDiscord": _ = SetPearPluginAsync("discord", B(), from); break;
+            case "pearCrossfade": _ = SetPearPluginAsync("crossfade", B(), from); break;
+            case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
+            case "checkUpdates": S.CheckUpdates = B(); break;
+            // 모드 · 배치
+            case "autoMode": S.AutoMode = B(); _stableTicks = 0; break;
+            case "autoGame": S.AutoGame = B(); break;
+            case "autoIdle": S.AutoIdle = B(); break;
+            case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;
+            case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;
+            case "gameMonitor": S.GameMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.WorkMonitor = ""; Arrange(); break;
+            case "resetLayout": S.WidgetRight = S.WidgetBottom = null; S.WidgetWidth = S.WidgetHeight = null; S.StripLeft = null; S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
+            case "saveLayoutB": // the widget and strip positions are saved whenever they are moved; confirm it
+                from.Post(new { type = "toast", text = "지금 위젯과 작업표시줄 가사 위치를 B 배치로 저장했어요" });
+                break;
+            case "mode": RequestMode(Str()); break;
+            case "askMonitor": S.AskMonitor = B(); break;
+            // 화면
+            case "widgetStyle": S.WidgetStyle = E<WidgetStyle>(); break;
+            case "widgetSize": _widget?.SetSize(E<WidgetSize>()); break;
+            case "blur": S.BlurPercent = Math.Clamp(I(), 0, 100); break;
+            case "opacity": S.OpacityPercent = Math.Clamp(I(), 0, 80); break;
+            case "radius": S.CornerRadius = Math.Clamp(I(), 0, 40); break;
+            case "mood": S.Mood = E<Mood>(); break;
+            case "appearance": S.Appearance = E<Appearance>(); break;
+            case "coverSlot": S.CoverSlot = E<CoverSlot>(); break;
+            case "lyricsAlign": S.LyricsAlign = E<LyricsAlign>(); break;
+            case "lyricsTextSize": S.LyricsTextSize = E<TextSize>(); break;
+            // 가사
+            case "lyricsOrder":
+                var order = v.EnumerateArray().Select(x => Enum.TryParse<LyricsSource>(x.GetString(), out var s) ? s : (LyricsSource?)null).OfType<LyricsSource>().Distinct().ToList();
+                foreach (var s in LyricsSourceInfo.DefaultOrder) if (!order.Contains(s)) order.Add(s);
+                S.LyricsOrder = order;
+                break;
+            case "lyricsSource":
+                if (Enum.TryParse<LyricsSource>(msg.GetProperty("source").GetString(), out var src) && src != LyricsSource.AppleMusic)
+                { if (B()) S.LyricsEnabled.Add(src); else S.LyricsEnabled.Remove(src); }
+                break;
+            case "lyricsGlobalOffset":
+                S.LyricsGlobalOffset = Math.Clamp((int)Math.Round(msg.GetProperty("value").GetDouble() / 100) * 100, -3000, 3000);
+                SendLyricsOffset();
+                break;
+            case "showTranslation": S.ShowTranslation = B(); break;
+            case "showRomanization": S.ShowRomanization = B(); break;
+            case "hideCredits":
+                S.LyricsHideCredits = B();
+                if (_lyrics?.Result != null) SendLyrics(_lyrics);
+                break;
+            case "lyricsCache": S.LyricsCache = B(); break;
+            case "clearCache": LyricsService.ClearCache(); break;
+            // 단축키
+            case "hotkey":
+                var action = msg.GetProperty("action").GetString() ?? "";
+                var text = Str();
+                if (Hotkeys.Actions.Any(a => a.Id == action) && (text.Length == 0 || Hotkeys.TryParse(text, out _, out _)))
+                {
+                    S.Hotkeys[action] = text;
+                    _hotkeys?.Apply();
+                }
+                break;
+            case "hotkeysDefault": S.Hotkeys = Hotkeys.Defaults(); _hotkeys?.Apply(); break;
+            // 연결
+            case "pearWithFlow": S.PearWithFlow = B(); if (S.PearWithFlow) EnsurePear(); break;
+            case "pearOnly": S.PearOnly = B(); Media.Refresh(); break;
+            case "pearPort":
+            case "pearReconnect":
+                if (key == "pearPort") S.PearPort = Math.Clamp(I(), 1, 65535);
+                Pear.Forget();
+                _volume.Reset(starting: true);
+                _ = _volume.RefreshAsync(12);
+                break;
+            // 도움말 · 정보
+            case "hints": S.Hints = B(); break;
+            case "openLogs": Shell.Open(FlowPaths.Logs); break;
+            case "zipLogs":
+                var zip = Shell.ZipLogs();
+                from.Post(new { type = "toast", text = zip != null ? "바탕화면에 로그 압축 파일을 만들었어요" : "로그를 묶지 못했어요" });
+                if (zip != null) Shell.Open(Path.GetDirectoryName(zip)!);
+                break;
+            case "checkUpdate":
+                from.Post(new { type = "toast", text = "개인용 빌드라 업데이트 서버가 없어요 · 새 버전은 GitHub 빌드에서 받아요" });
+                break;
+            default:
+                Log.Write($"unknown setting {key}");
+                return;
+        }
+        FlowSettings.Save();
+        if (key is "widgetStyle" or "widgetSize" or "blur" or "opacity" or "radius" or "mood" or "coverSlot" or "lyricsAlign" or "lyricsTextSize" or "showTranslation" or "showRomanization" or "hints")
+            PushLook();
+        if (key is "autoMode" or "mode") PushModes();
+        // Every open settings-like screen shows the new values.
+        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: key is "pearPort" or "pearReconnect" or "pearWithFlow");
+    }
+}

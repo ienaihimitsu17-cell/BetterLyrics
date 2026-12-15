@@ -1,0 +1,105 @@
+using Flow.Services;
+using Flow.Surfaces;
+
+namespace Flow;
+
+// Song toasts, island flyouts and upcoming song notices.
+internal sealed partial class FlowApp
+{
+    /// <summary>Shows a flyout on the island (volume, media, next song, a recognized song) for a moment.</summary>
+    async void Flash(object message)
+    {
+        var screen = FlyoutScreen();
+        if (_fullscreen != null && _fullscreen.Device == screen.Device) return; // never over a game
+        if (S.HiddenAll) return;
+        if (await ReadyAsync(Island) is { } isl && _fullscreen?.Device != screen.Device && !S.HiddenAll)
+            isl.Flash(message, screen);
+    }
+
+    void OnMediaKey(MediaKeys.Key key)
+    {
+        if (!S.MediaFlyout) return;
+        if (key is MediaKeys.Key.Next or MediaKeys.Key.Previous or MediaKeys.Key.PlayPause or MediaKeys.Key.Stop)
+            Flash(new { type = "flash", kind = "media", ms = 3000 });
+    }
+
+    void OnSpeakerVolume()
+    {
+        if (!S.MediaFlyout || DateTime.UtcNow < _speakerQuietUntil) return;
+        if (Audio.SpeakerVolume() is { } v) Flash(new { type = "flash", kind = "volume", level = v.Level, muted = v.Muted });
+    }
+
+    /// <summary>YouTube's small list thumbnails ask for 60 px; the same picture at a size that stays sharp.</summary>
+    static string BiggerThumb(string url) =>
+        System.Text.RegularExpressions.Regex.Replace(url, @"=w\d+-h\d+", "=w240-h240");
+
+    bool CanShowNext(TrackContext track)
+    {
+        var now = Media.Current;
+        if (!Current(track) || !S.UpNext || _applied == "D" || S.HiddenAll || _sleepEndOfSong ||
+            !now.IsPear || !now.Playing || now.DurationMs < 30000) return false;
+        return now.DurationMs - Media.PositionNow() is > 0 and <= 11000;
+    }
+
+    void UpNextTick()
+    {
+        var track = _track;
+        if (track.UpNextShown || track.UpNextBusy || !CanShowNext(track)) return;
+        if (Media.Current.DurationMs - Media.PositionNow() >= 7000) _ = ShowUpNextAsync(track);
+    }
+
+    async Task ShowUpNextAsync(TrackContext track)
+    {
+        track.UpNextBusy = true;
+        try
+        {
+            var n = await Pear.NextSongAsync();
+            if (!CanShowNext(track)) return;
+            if (n == null || string.IsNullOrEmpty(n.Image))
+            {
+                var queued = await NextFromQueueAsync();
+                if (!CanShowNext(track)) return;
+                n ??= queued ?? _nextSong;
+                if (queued?.Image is { Length: > 0 } image && n != null && queued.VideoId == n.VideoId) n = n with { Image = image };
+            }
+            if (n == null || n.VideoId == Media.Current.VideoId || (Media.Current.VideoId == null && Matches(Media.Current, n))) return;
+            if (n.Image is { Length: > 0 } small) n = n with { Image = BiggerThumb(small) };
+            var up = new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image };
+            foreach (var screen in new WebSurface?[] { _widget, _strip })
+            {
+                if (screen is not { IsShown: true, IsReady: true }) continue;
+                screen.Post(up);
+                track.UpNextShown |= screen.IsShown;
+            }
+            if (_island is { Persistent: true, IsShown: true } || !track.UpNextShown)
+            {
+                var island = await ReadyAsync(Island);
+                if (island == null || !CanShowNext(track)) return;
+                var screen = FlyoutScreen();
+                if (_fullscreen?.Device == screen.Device) return;
+                island.Flash(new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 }, screen);
+                track.UpNextShown |= island.IsShown;
+            }
+            if (track.UpNextShown) Log.Write($"up next: {n.Title}");
+        }
+        finally { track.UpNextBusy = false; }
+    }
+
+    ToastSurface? Toast => Surface(ref _toast, () => new ToastSurface(this));
+
+    void PopToast()
+    {
+        if (_island is { Persistent: true, IsShown: true }) { if (S.SongToast) Flash(new { type = "flash", kind = "media", ms = 3200 }); return; }
+        if (!S.SongToast || S.HiddenAll || _applied == "D") return;
+        if (_fullscreen != null && _applied != "C") return; // never over a game
+        Screen screen;
+        var corner = S.ToastPosition;
+        if (_applied == "C" && _fullscreen != null)
+        {
+            screen = Screens.All().FirstOrDefault(s => s.Device != _fullscreen.Device) ?? Screens.Roles().Work;
+            corner = ToastCorner.BottomLeft; // mockup C: bottom-left of the free monitor
+        }
+        else screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
+        Toast?.Pop(screen, corner);
+    }
+}

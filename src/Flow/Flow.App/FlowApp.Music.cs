@@ -1,0 +1,269 @@
+using Flow.Music;
+using Flow.Services;
+using Flow.Services.Lyrics;
+using Flow.Surfaces;
+
+namespace Flow;
+
+// Listening history, home feed, queue, recommendations, library and search.
+internal sealed partial class FlowApp
+{
+    MusicPage? _homePage;
+
+    /// <summary>Cards under "바로 듣기": where you left off, liked songs, a mix, and a mood for this time of day.</summary>
+    int _feedTries;
+    object? _feed;
+    bool _loadingFeed;
+
+    void ShowFeed(HomeSurface home)
+    {
+        if (_feed != null) home.Post(_feed);
+        if (_homePage != null) SendShelves(home);
+        else if (!_loadingFeed) _ = LoadFeedAsync();
+    }
+
+    public async Task LoadFeedAsync()
+    {
+        if (_loadingFeed || (_home is not { IsShown: true } && _panel is not { IsShown: true })) return;
+        _loadingFeed = true;
+        try { await FetchFeedAsync(); }
+        finally { _loadingFeed = false; }
+    }
+
+    async Task FetchFeedAsync()
+    {
+        var cards = new List<object>();
+        var cont = _continueFrom ?? S.LastSong;
+        cards.Add(cont != null
+            ? new { id = "continue", title = cont.Title, sub = cont.Artist, image = cont.Image, videoId = cont.VideoId, playlistId = (string?)null, art = "continue" }
+            : new { id = "continue", title = "이어서 듣기", sub = "Pear에서 한 곡 들으면 여기 생겨요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "continue" });
+        cards.Add(new { id = "liked", title = "좋아요 표시한 곡", sub = "누르면 곡 목록 · ▶ 전체 재생", image = (string?)null, videoId = (string?)null, playlistId = (string?)"LM", art = "liked", browseId = "VLLM" });
+        var (moodWord, moodQuery) = DateTime.Now.Hour switch
+        {
+            < 5 => ("새벽", "새벽 감성 플레이리스트"),
+            < 11 => ("아침", "아침 상쾌한 플레이리스트"),
+            < 17 => ("오후", "나른한 오후 플레이리스트"),
+            < 21 => ("저녁", "저녁 감성 플레이리스트"),
+            _ => ("밤", "밤 감성 플레이리스트"),
+        };
+        cards.Add(new { id = "mix", title = "오늘의 믹스", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix" });
+        cards.Add(new { id = "mood", title = $"{moodWord} 감성", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord });
+        _feed = new { type = "feed", cards };
+        if (_home is { IsShown: true }) _home.Post(_feed);
+
+        MusicItem? mix = null, mood = null;
+        MusicPage? homePage = null;
+        try
+        {
+            var home = homePage = await Pear.BrowseAsync("FEmusic_home");
+            var playlists = home?.Shelves.SelectMany(s => s.Items).Where(i => i.PlaylistId != null && i.Kind is MusicItemKind.Playlist or MusicItemKind.Album).ToList() ?? [];
+            mix = playlists.FirstOrDefault(i => i.Title.Contains("믹스") || i.Title.Contains("Mix", StringComparison.OrdinalIgnoreCase)) ?? playlists.FirstOrDefault();
+            var found = await Pear.SearchAsync(moodQuery);
+            mood = found?.Shelves.SelectMany(s => s.Items).FirstOrDefault(i => i.Kind == MusicItemKind.Playlist && i.PlaylistId != null);
+        }
+        catch (Exception ex) { Log.Write($"feed failed: {ex.Message}"); }
+
+        if (homePage != null || _feedTries >= 20) PostShelves(homePage); // otherwise keep the loading placeholders
+        // Pear may still be starting (Flow starts it): ask again until its home page answers.
+        if (homePage == null && _feedTries++ < 20) UiThread.After(TimeSpan.FromSeconds(4), () => _ = LoadFeedAsync());
+        else if (homePage != null) _feedTries = 0;
+
+        cards[2] = mix != null
+            ? new { id = "mix", title = mix.Title, sub = string.IsNullOrEmpty(mix.Byline) ? "Pear 추천" : mix.Byline, image = (string?)null, videoId = (string?)null, playlistId = mix.PlaylistId, art = "mix", browseId = (string?)(mix.BrowseId ?? "VL" + mix.PlaylistId) }
+            : new { id = "mix", title = "오늘의 믹스", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix", browseId = (string?)null };
+        cards[3] = mood != null
+            ? new { id = "mood", title = $"{moodWord} 감성", sub = mood.Title, image = (string?)null, videoId = (string?)null, playlistId = mood.PlaylistId, art = "mood-" + moodWord, browseId = (string?)(mood.BrowseId ?? "VL" + mood.PlaylistId) }
+            : new { id = "mood", title = $"{moodWord} 감성", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord, browseId = (string?)null };
+        _feed = new { type = "feed", cards };
+        if (_home is { IsShown: true }) _home.Post(_feed);
+    }
+
+    /// <summary>YouTube Music's own home rows (빠른 선곡, 다시 듣기, 자주 듣는 음악 …) under 바로 듣기.</summary>
+    void PostShelves(MusicPage? page)
+    {
+        _homePage = page ?? _homePage;
+        if (_home is { IsShown: true }) SendShelves(_home, page);
+        if (_panel is { IsShown: true }) SendShelves(_panel, page);
+    }
+
+    public void SendShelves(WebSurface to) => SendShelves(to, _homePage);
+
+    void SendShelves(WebSurface to, MusicPage? page)
+    {
+        var shelves = (page?.Shelves ?? [])
+            .Where(sh => !string.IsNullOrWhiteSpace(sh.Title) && sh.Items.Any(i => i.CanPlay || i.BrowseId != null))
+            .Take(6)
+            .Select(sh => new
+            {
+                title = sh.Title,
+                items = sh.Items.Where(i => i.CanPlay || i.BrowseId != null).Take(14).Select(ItemJson).ToArray(),
+            })
+            .ToArray();
+        to.Post(new { type = "shelves", shelves, error = page == null });
+    }
+
+    /// <summary>Saves Pear's current song (with its id) for "이어서 듣기", and sends what plays next.</summary>
+    const int MaxRecent = 50;
+
+    /// <summary>최근 들은 곡 for the music panel's 내 음악.</summary>
+    public void SendRecent(WebSurface to) =>
+        to.Post(new { type = "recent", items = S.RecentSongs.Select(r => new { title = r.Title, sub = r.Artist, image = r.Image, videoId = r.VideoId }).ToArray() });
+
+    async Task RememberSongAsync(TrackContext track, PearClient.SongRef song)
+    {
+        await Task.Delay(1500);
+        if (!Current(track)) return;
+        S.LastSong = new RecentSong(song.VideoId, song.Title, song.Artist, song.Image);
+        S.RecentSongs.RemoveAll(r => r.VideoId == song.VideoId);
+        S.RecentSongs.Insert(0, S.LastSong);
+        if (S.RecentSongs.Count > MaxRecent) S.RecentSongs.RemoveRange(MaxRecent, S.RecentSongs.Count - MaxRecent);
+        FlowSettings.Save();
+        if (_panel is { IsShown: true }) SendRecent(_panel);
+        var next = await Pear.NextSongAsync();
+        if (!Current(track)) return;
+        next ??= await NextFromQueueAsync();
+        if (!Current(track)) return;
+        _nextSong = next;
+        if (_home is { IsShown: true }) _home.Post(NextMessage());
+    }
+
+    object NextMessage() => new { type = "next", title = _nextSong?.Title, artist = _nextSong?.Artist, image = _nextSong?.Image };
+
+    /// <summary>The song after the current one in Pear's queue.</summary>
+    async Task<PearClient.SongRef?> NextFromQueueAsync()
+    {
+        var q = await Pear.QueueAsync();
+        if (q is not { Count: > 0 }) return null;
+        var cur = q.FindIndex(i => i.IsCurrent);
+        var n = cur >= 0 && cur + 1 < q.Count ? q[cur + 1] : null;
+        return n?.VideoId is { } id ? new PearClient.SongRef(id, n.Title, n.Artist ?? "", n.ThumbnailUrl, null) : null;
+    }
+
+    /// <summary>Panel opened: queue, related and (if not loaded yet) YouTube Music home.</summary>
+    public void RefreshPanel(PanelSurface p)
+    {
+        _ = SendQueueAsync(p);
+        _ = SendRelatedAsync(p);
+        if (_homePage != null) SendShelves(p);
+        else _ = LoadFeedAsync();
+    }
+
+    public async Task SendQueueAsync(WebSurface to)
+    {
+        var track = _track;
+        var request = ++track.QueueRequest;
+        var q = await Pear.QueueAsync();
+        if (!to.IsShown || !Current(track) || request != track.QueueRequest) return;
+        to.Post(new
+        {
+            type = "queue",
+            error = q == null,
+            items = (q ?? []).Select(i => new
+            {
+                title = i.Title, sub = i.Artist, image = i.ThumbnailUrl, videoId = i.VideoId, duration = i.Duration,
+                index = i.QueueIndex, current = i.IsCurrent,
+            }).ToArray(),
+        });
+    }
+
+    public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action)
+    {
+        var ok = false;
+        try { ok = await action(); } catch (Exception) { }
+        if (!ok) to.Post(new { type = "toast", text = "Pear가 그 요청을 받지 않았어요" });
+        await Task.Delay(350);
+        await SendQueueAsync(to);
+    }
+
+    /// <summary>"이 곡에서 이어지는": a radio from this song, the artist's songs, related music.</summary>
+    public async Task SendRelatedAsync(WebSurface to)
+    {
+        var track = _track;
+        var request = ++track.RelatedRequest;
+        var now = Media.Current;
+        var song = track.Info;
+        if (!to.IsShown || !Current(track)) return;
+        if (song == null) { to.Post(new { type = "related", chips = Array.Empty<object>() }); return; }
+        var chips = new List<object>
+        {
+            new { kind = "radio", title = "비슷한 곡 라디오", image = song.Image, videoId = (string?)song.VideoId, playlistId = (string?)("RDAMVM" + song.VideoId), browseId = (string?)null },
+        };
+        try
+        {
+            if (await Pear.WatchNextAsync(song.VideoId) is { } wn)
+            {
+                if (wn.Artist != null) chips.Add(new { kind = "artist", title = $"{LyricsConvert.MainArtist(now.Artist)} 노래", image = song.Image, videoId = (string?)null, playlistId = (string?)null, browseId = (string?)wn.Artist });
+                if (wn.Related != null) chips.Add(new { kind = "related", title = "관련 음악", image = song.Image, videoId = (string?)null, playlistId = (string?)null, browseId = (string?)wn.Related });
+            }
+        }
+        catch (Exception) { }
+        if (to.IsShown && Current(track) && request == track.RelatedRequest) to.Post(new { type = "related", chips });
+    }
+
+    /// <summary>내 음악: liked songs, saved playlists and albums.</summary>
+    public async Task SendLibraryAsync(WebSurface to)
+    {
+        var pl = Pear.BrowseAsync("FEmusic_liked_playlists");
+        var al = Pear.BrowseAsync("FEmusic_liked_albums");
+        MusicPage? p = null, a = null;
+        try { p = await pl; } catch (Exception) { }
+        try { a = await al; } catch (Exception) { }
+        object[] Items(MusicPage? page) => page?.Shelves.SelectMany(sh => sh.Items)
+            .Where(i => i.BrowseId != null && i.BrowseId != "VLLM" && i.PlaylistId != "LM").Take(60).Select(ItemJson).ToArray() ?? [];
+        to.Post(new { type = "library", playlists = Items(p), albums = Items(a), error = p == null && a == null });
+        SendRecent(to);
+    }
+
+    static object ItemJson(MusicItem i) => new
+    {
+        title = i.Title,
+        sub = string.IsNullOrEmpty(i.Byline) ? i.Subtitle : i.Byline,
+        image = i.ThumbnailUrl,
+        videoId = i.VideoId,
+        playlistId = i.PlaylistId,
+        browseId = i.BrowseId,
+        kind = i.Kind switch { MusicItemKind.Song => "song", MusicItemKind.Album => "album", MusicItemKind.Playlist => "playlist", MusicItemKind.Artist => "artist", _ => "other" },
+        duration = i.Duration,
+    };
+
+    /// <summary>Songs of a playlist/album (좋아요 표시한 곡, a mix …) so one can be picked.</summary>
+    public async Task OpenListAsync(WebSurface to, string browseId, string? title, string? playlistId)
+    {
+        var page = await Pear.BrowseAsync(browseId);
+        var items = page?.Shelves.SelectMany(sh => sh.Items).Where(i => i.VideoId != null).Take(300).Select(ItemJson).ToArray() ?? [];
+        to.Post(new
+        {
+            type = "list",
+            browseId,
+            title = page?.Header?.Title is { Length: > 0 } t ? t : title ?? "",
+            sub = page?.Header?.Subtitle ?? "",
+            image = page?.Header?.ThumbnailUrl,
+            playlistId = playlistId ?? (browseId.StartsWith("VL") ? browseId[2..] : null),
+            items,
+            error = page == null,
+        });
+    }
+
+    public async Task SearchAsync(string query)
+    {
+        var page = string.IsNullOrWhiteSpace(query) ? null : await Pear.SearchAsync(query);
+        var items = page?.Shelves.SelectMany(s => s.Items)
+            .Where(i => i.CanPlay)
+            .Take(12)
+            .Select(i => new
+            {
+                title = i.Title,
+                sub = i.Byline,
+                image = i.ThumbnailUrl,
+                videoId = i.VideoId,
+                playlistId = i.Kind == MusicItemKind.Song ? null : i.PlaylistId,
+                kind = i.Kind switch { MusicItemKind.Song => "노래", MusicItemKind.Album => "앨범", MusicItemKind.Playlist => "재생목록", MusicItemKind.Artist => "아티스트", _ => "" },
+                duration = i.Duration,
+            })
+            .ToArray() ?? [];
+        // A search already in flight must finish even if its view was hidden in the meantime.
+        var reply = new { type = "results", query, items, error = page == null && !string.IsNullOrWhiteSpace(query) };
+        _home?.Post(reply);
+        _panel?.Post(reply);
+    }
+}
