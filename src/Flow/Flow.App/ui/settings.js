@@ -12,7 +12,7 @@
     ['lyrics', '가사', 'text', '#E39A1C'], ['keys', '단축키', 'key', '#2F9E5B'], ['connect', '연결', 'link', '#1C7ED6'],
     ['help', '도움말', 'help', '#9B4DCA'], ['about', '정보', 'info', '#6A7A8C'],
   ];
-  $('#nav').innerHTML = PAGES.map(([id, name, icon, c]) => `<button class="nav" data-go="${id}" style="--c:${c}"><span class="ni">${flow.icon(icon, 15, 2)}</span>${name}</button>`).join('');
+  $('#nav').innerHTML = PAGES.map(([id, name, icon, c]) => `<button class="nav" data-go="${id}" aria-label="${name}" style="--c:${c}"><span class="ni">${flow.icon(icon, 15, 2)}</span><span class="nav-label">${name}</span></button>`).join('');
   $('#close').innerHTML = flow.icon('close', 14, 2.4, '닫기');
 
   const go = id => {
@@ -363,13 +363,25 @@
   P.on('visible', m => { if (!m.value) stopRecording(); anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(regions, 60); });
   function regions() {
     const side = $('#side').getBoundingClientRect(), main = $('#main').getBoundingClientRect();
-    const drag = [[side.left, side.top, side.width, 56], [main.left, main.top, main.width, 64]];
+    const drag = [[side.left, side.top, side.width, Math.min(56, $('#nav').getBoundingClientRect().top - side.top)]];
+    // After scrolling, settings controls move through the old title drag area.
+    const active = $('.page.on');
+    if (!active?.scrollTop) drag.push([main.left, main.top, main.width, 64]);
     const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
     const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
     const nodrag = $$('button, input, .tog, .slider, .pills').filter(visible).map(rect);
     flow.send('regions', { drag, nodrag });
   }
   window.addEventListener('resize', regions);
+  $$('.page').forEach(el => {
+    let atTop = true;
+    el.addEventListener('scroll', () => {
+      const top = el.scrollTop === 0;
+      if (atTop === top) return;
+      atTop = top;
+      if (el.classList.contains('on')) regions();
+    });
+  });
 
   go('general');
 

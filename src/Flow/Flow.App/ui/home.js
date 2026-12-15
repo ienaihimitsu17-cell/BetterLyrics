@@ -5,6 +5,14 @@
   const $$ = s => [...document.querySelectorAll(s)];
   const P = flow.player;
   const win = $('#win');
+  // Fit both columns and the fixed footer together. Zoom only the card so
+  // pointer positions, drag regions and the page-level tooltip stay in viewport pixels.
+  function fitHome() {
+    const zoom = Math.min(1, innerWidth / 1260, innerHeight / 868);
+    if (zoom > 0) win.style.zoom = zoom < 1 ? String(zoom) : '';
+  }
+  fitHome();
+  window.addEventListener('resize', fitHome);
   const ART = 'radial-gradient(circle at 50% 62%, #FFD27A 0 17%, transparent 18%), repeating-linear-gradient(180deg, transparent 0 9px, rgba(59,30,110,.35) 9px 11px) 0 70% / 100% 30% no-repeat, linear-gradient(180deg, #FF7A59 0%, #C23B6F 55%, #3B1E6E 100%)';
   const state = { mode: 'B', auto: true, look: { size: 'normal', style: 'cover' } };
 
@@ -330,6 +338,8 @@
     flow.send('regions', { drag: [rect($('#top'))], nodrag });
   }
   new ResizeObserver(regions).observe(win);
+  // A proportional resize can change zoom without changing the layout box.
+  window.addEventListener('resize', regions);
 
   renderSwatches();
   renderSizes();

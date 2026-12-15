@@ -207,3 +207,47 @@ body.light .tourcard { background: linear-gradient(120deg, rgba(255,122,89,.2), 
 body.light .tourcard span, body.light .scr span { color: var(--sub); }
 body.light .src.dragging { background: #fff; }
 body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
+
+/* The navigation and the current page can scroll independently on short desktops. */
+@media (max-height: 640px), (max-width: 1060px) {
+  :root { --pad: 16px; }
+  .side { padding: 12px 8px; }
+  #nav { overflow-y: auto; scrollbar-width: thin; }
+  .brand { flex: none; padding-bottom: 10px; }
+  .page { padding: 20px; word-break: keep-all; overflow-wrap: anywhere; }
+  .page > * { flex: none; }
+  .row, .krow, .pear, .tourcard, .btns, .h1row { flex-wrap: wrap; row-gap: 8px; }
+  .row > span:first-child, .krow > span:first-child, .pear .ptx, .tourcard div { flex: 1 0 min(160px, 100%); }
+  .krow { padding-block: 8px; }
+  .pills, .keybtn { max-width: 100%; flex-wrap: wrap; }
+  .pill, .tbtn, .scr { max-width: 100%; }
+  .scr .box { max-width: 100%; }
+  .mc .tags span { white-space: normal; }
+}
+@media (max-height: 640px) {
+  .first { display: none; }
+  .nav { padding-block: 5px; }
+}
+@media (max-width: 1060px) {
+  .side { width: 152px; }
+}
+@media (max-width: 940px) {
+  .mcards, .styles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cols, .helps { grid-template-columns: 1fr; }
+}
+@media (max-width: 680px) {
+  .side { width: 64px; }
+  .brand, .nav { justify-content: center; padding-inline: 0; }
+  .brand b, .nav-label, .first { display: none; }
+  .page { padding: 16px; gap: 12px; }
+  .pills { justify-content: flex-start; }
+  .srow { gap: 12px; }
+  .srow > span { width: 86px; }
+}
+@media (max-width: 500px) {
+  :root { --pad: 8px; }
+  .page, .group, .pear, .tourcard { padding-inline: 10px; }
+  .mcards, .styles { grid-template-columns: 1fr; }
+  .srow { height: auto; flex-wrap: wrap; gap: 4px; padding-block: 4px; }
+  .srow > span { width: 100%; }
+}
