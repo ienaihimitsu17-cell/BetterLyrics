@@ -9,6 +9,8 @@ internal sealed partial class FlowApp
 {
     bool _refreshPending, _forceRefresh;
 
+    void CheckDisplayScale() => QueueDisplayRefresh(force: false);
+
     void QueueDisplayRefresh(bool force)
     {
         _forceRefresh |= force;
@@ -43,6 +45,7 @@ internal sealed partial class FlowApp
             else if (s is HomeSurface or FirstRunSurface or SettingsSurface or LyricsWindowSurface or PanelSurface)
                 s.KeepReachable();
         }
+        if (LyricsWindowShown is { } lyrics) _panel?.Follow(lyrics);
         if (_settings is { IsShown: true }) PushSettings(_settings, false);
         if (_firstRun is { IsShown: true }) PushSettings(_firstRun, false);
         Arrange();

@@ -12,4 +12,21 @@ internal static class Placement
         y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - height));
         return new Native.RECT { Left = x, Top = y, Right = x + width, Bottom = y + height };
     }
+
+    // Prefer the original position on either side. If neither fits, move the
+    // pair together and take excess width from the lyrics first.
+    internal static (Native.RECT Lyrics, Native.RECT Panel)? Dock(Native.RECT work, Native.RECT lyrics, double scale, double panelWidth)
+    {
+        int Px(double css) => (int)Math.Round(css * scale);
+        int gap = Px(PanelSurface.Gap), minPanel = Px(340), minLyrics = Px(420), minHeight = Px(420);
+        var available = work.Width - gap;
+        if (available < minPanel + minLyrics || work.Height < minHeight) return null;
+        var pw = Math.Clamp(Px(panelWidth), minPanel, available - minLyrics);
+        var lw = Math.Clamp(lyrics.Width, minLyrics, available - pw);
+        var h = Math.Clamp(lyrics.Height, minHeight, work.Height);
+        var right = lyrics.Left + lw + gap + pw <= work.Right || lyrics.Left - gap - pw < work.Left;
+        var pair = Fit(work, right ? lyrics.Left : lyrics.Left - gap - pw, lyrics.Top, lw + gap + pw, h);
+        return (Fit(work, right ? pair.Left : pair.Right - lw, pair.Top, lw, h),
+            Fit(work, right ? pair.Right - pw : pair.Left, pair.Top, pw, h));
+    }
 }

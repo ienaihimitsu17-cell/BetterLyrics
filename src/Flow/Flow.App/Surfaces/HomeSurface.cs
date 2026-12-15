@@ -17,12 +17,10 @@ internal sealed class HomeSurface : WebSurface
 
     public HomeSurface(FlowApp app) : base("home.html", new SurfaceOptions { AppWindow = true, NoActivate = false }) => _app = app;
 
-    protected override void OnPageReady()
+    protected override void OnShowing()
     {
         if (!_placed) { PlaceCentered(Width + Pad * 2, Height + Pad * 2); _placed = true; }
     }
-
-    protected override void OnDpiChanged() => PlaceCentered(Width + Pad * 2, Height + Pad * 2, Screens.Of(Hwnd));
 
     protected override void OnMessage(string type, JsonElement msg)
     {

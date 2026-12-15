@@ -122,6 +122,7 @@ internal sealed partial class FlowApp
         Media.MetadataChanged += () => _ = IdentifyAsync(_track, recheck: true);
         WebSurface.LostSurface += OnSurfaceLost;
         WebSurface.Reshown += Replay;
+        WebSurface.DisplayScaleChanged += CheckDisplayScale;
 
         // Arrange starts only the selected overlays. Media startup need not wait for WebView2.
         _budget.Sample();
@@ -171,6 +172,7 @@ internal sealed partial class FlowApp
         _search?.Cancel();
         Lyrics.ForgetNext();
         WebSurface.Reshown -= Replay;
+        WebSurface.DisplayScaleChanged -= CheckDisplayScale;
         WebSurface.LostSurface -= OnSurfaceLost;
         try { MediaKeys.Stop(); _beat?.Dispose(); } catch (Exception) { }
         Log.Write("quit");

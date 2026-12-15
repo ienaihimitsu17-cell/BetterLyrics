@@ -87,7 +87,9 @@ internal abstract partial class WebSurface
     object? _firstMessage;
     bool _presented;
     public bool Presented => _presented && IsShown && IsReady;
-    int _displayGeneration = Screens.Generation;
+    bool _settingBounds;
+    bool Movable => _opt.AppWindow || _opt.Resizable;
+    protected bool MovingWindow => _movingWindow;
     bool _movingWindow;
     public bool IntroPending => _firstMessage != null;
     nint _parent;
@@ -363,6 +365,7 @@ internal abstract partial class WebSurface
 
     /// <summary>Raised when a hidden screen comes back, so it can be given what changed while it slept.</summary>
     public static event Action<WebSurface>? Reshown;
+    public static event Action? DisplayScaleChanged;
 
     async Task ShowCore(object? firstMessage)
     {
@@ -414,8 +417,7 @@ internal abstract partial class WebSurface
         Wake();
         SetMemoryLow(false);
         OnShowing();
-        if (_displayGeneration != Screens.Generation && this is HomeSurface or SettingsSurface or FirstRunSurface or LyricsWindowSurface or PanelSurface)
-            KeepReachable();
+        if (Movable) KeepReachable();
         if (IsClosed) return;
         Reshown?.Invoke(this);
         SetVisible(true);
@@ -630,8 +632,13 @@ internal abstract partial class WebSurface
             if (!ScreenToClient(_parent, ref point)) return;
             x = point.X; y = point.Y;
         }
-        Native.SetWindowPos(Hwnd, 0, x, y, w, h, 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE);
+        // SetWindowPos can synchronously send DPI, move and size messages.
+        // A placement already computed for the target monitor takes precedence.
+        _settingBounds = true;
+        try { Native.SetWindowPos(Hwnd, 0, x, y, w, h, 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE); }
+        finally { _settingBounds = false; }
         ResizeBrowser();
+        OnBoundsChanged();
     }
 
     /// <summary>Puts the window's bottom-right corner at (right, bottom); size in CSS px at <paramref name="scale"/>.</summary>
@@ -723,24 +730,35 @@ internal abstract partial class WebSurface
     [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
     [DllImport("user32.dll")] static extern int SetWindowRgn(nint hwnd, nint rgn, bool redraw);
 
+    double _browserScale;
+    Rectangle _browserBounds;
+
     void ResizeBrowser()
     {
-        if (_cc == null) return;
-        GetClientRect(Hwnd, out var rc);
-        _cc.RasterizationScale = CssScale;
-        _cc.Bounds = new Rectangle(0, 0, rc.Width, rc.Height);
+        if (_cc == null || _settingBounds || !GetClientRect(Hwnd, out var rc) || rc.Width <= 0 || rc.Height <= 0) return;
+        var scale = CssScale;
+        var bounds = new Rectangle(0, 0, rc.Width, rc.Height);
+        if (_browserScale == scale && _browserBounds == bounds) return;
+        if (_browserScale != scale) _cc.RasterizationScale = scale;
+        if (_browserBounds != bounds) _cc.Bounds = bounds;
+        _browserScale = scale;
+        _browserBounds = bounds;
         Composition.Commit();
     }
 
-    /// <summary>Screen rectangle of the window (physical px).</summary>
+    static Native.RECT FitWindow(Native.RECT r)
+    {
+        var work = Screens.At(r.Left + r.Width / 2, r.Top + r.Height / 2).Work;
+        return Placement.Fit(work, r.Left, r.Top, r.Width, r.Height);
+    }
+
     public void KeepReachable()
     {
-        if (IsClosed || IsIconic(Hwnd)) return;
-        _displayGeneration = Screens.Generation;
+        if (IsClosed || !Screens.Available || IsIconic(Hwnd)) return;
         var r = WindowRect();
-        var work = Screens.At(r.Left + r.Width / 2, r.Top + r.Height / 2).Work;
-        var fit = Placement.Fit(work, r.Left, r.Top, r.Width, r.Height);
+        var fit = FitWindow(r);
         if (!fit.Equals(r)) SetBounds(fit);
+        else ResizeBrowser();
     }
 
     public void CancelDisplayDrag()
@@ -779,16 +797,26 @@ internal abstract partial class WebSurface
                 Lost("its window was destroyed", destroying: true);
                 return false;
             case 0x0005: // WM_SIZE
+                if (wParam == 1 || _settingBounds) return false; // SIZE_MINIMIZED
                 ResizeBrowser();
                 OnBoundsChanged();
                 return false;
             case 0x0003: // WM_MOVE
                 try { _cc?.NotifyParentWindowPositionChanged(); } catch (Exception) { }
-                OnBoundsChanged();
+                if (!_settingBounds && (!Movable || !IsIconic(Hwnd))) OnBoundsChanged();
                 return false;
-            case 0x02E0: // WM_DPICHANGED: we place our windows ourselves
-                ResizeBrowser();
-                OnDpiChanged();
+            case 0x02E0: // WM_DPICHANGED
+                if (_settingBounds) return true;
+                if (Movable && lParam != 0 && Screens.Available && !IsIconic(Hwnd))
+                    SetBounds(FitWindow(Marshal.PtrToStructure<Native.RECT>(lParam)));
+                else
+                {
+                    // The shell may deliver this before WM_SETTINGCHANGE. Recheck the
+                    // shared snapshot after the burst, never during a captured drag.
+                    if (!_movingWindow) DisplayScaleChanged?.Invoke();
+                    OnDpiChanged();
+                    ResizeBrowser();
+                }
                 result = 0;
                 return true;
             case 0x0010: // WM_CLOSE
@@ -827,8 +855,11 @@ internal abstract partial class WebSurface
                 OnMoveStarted();
                 return false;
             case 0x0232: // WM_EXITSIZEMOVE
-                if (_movingWindow) OnMoved();
-                _movingWindow = false;
+                if (_movingWindow)
+                {
+                    _movingWindow = false;
+                    OnMoved();
+                }
                 return false;
             case 0x0216: // WM_MOVING: a surface may keep the window on a line (the taskbar strip)
                 var rect = Marshal.PtrToStructure<Native.RECT>(lParam);
