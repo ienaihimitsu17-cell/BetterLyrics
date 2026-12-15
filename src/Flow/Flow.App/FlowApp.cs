@@ -131,6 +131,7 @@ internal sealed class FlowApp
         await Media.StartAsync();
         _ = RefreshVolumeAsync();
         StartVolumePolling();
+        UiThread.Every(TimeSpan.FromMinutes(1), ReleaseIdleScreens);
         MediaKeys.Pressed += OnMediaKey;
         if (S.MediaFlyout) MediaKeys.Start();
         Audio.SpeakerVolumeChanged += OnSpeakerVolume;
@@ -1511,6 +1512,28 @@ internal sealed class FlowApp
     /// A few seconds after start, the settings, lyrics window and lyrics-fix screens are loaded in the background,
     /// so opening them later is instant (with their animation) instead of waiting for a page to load.
     /// </summary>
+    // ---------------------------------------------------------------- memory
+    // Every screen is its own little browser page (10–60 MB each). The ones used now and then are made ready a
+    // few seconds after start (so they open at once), and after sitting hidden for a while they are closed to give
+    // the memory back; the next time they are opened they are simply made again (a fraction of a second).
+    void ReleaseIdleScreens()
+    {
+        if (_quitting) return;
+        var now = DateTime.UtcNow;
+        bool Idle(WebSurface? s, double minutes) => s is { IsClosed: false, IsShown: false, HiddenSince: { } h } && (now - h).TotalMinutes >= minutes;
+        void Release(WebSurface s, string name) { Log.Write($"memory: closed the hidden {name}"); s.Close(); }
+
+        if (Idle(_settings, 10)) { Release(_settings!, "settings"); _settings = null; }
+        if (Idle(_fix, 10)) { Release(_fix!, "lyrics fix"); _fix = null; }
+        if (Idle(_firstRun, 2)) { Release(_firstRun!, "first-run"); _firstRun = null; }
+        if (Idle(_lyricsWindow, 20)) { Release(_lyricsWindow!, "lyrics window"); _lyricsWindow = null; }
+        if (Idle(_panel, 20)) { Release(_panel!, "music panel"); _panel = null; }
+        if (Idle(_caption, 15)) { Release(_caption!, "game subtitles"); _caption = null; }
+        if (_island is { Persistent: false } && Idle(_island, 30) && !S.MediaFlyout && !S.UpNext) { Release(_island, "island"); _island = null; }
+        for (var i = _pickers.Count - 1; i >= 0; i--)
+            if (Idle(_pickers[i], 3)) { Release(_pickers[i], "monitor picker"); _pickers.RemoveAt(i); }
+    }
+
     async Task PrewarmAsync()
     {
         try

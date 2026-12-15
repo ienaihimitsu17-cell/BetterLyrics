@@ -180,7 +180,7 @@ internal abstract partial class WebSurface
         core.Navigate($"https://flow.ui/{_page}");
         await _pageReady.Task.WaitAsync(TimeSpan.FromSeconds(20));
         OnPageReady();
-        if (!IsShown) SetMemoryLow(true);
+        if (!IsShown) { SetMemoryLow(true); HiddenSince ??= DateTime.UtcNow; } // made ready ahead: counts as hidden from now
     }
 
     protected abstract void OnMessage(string type, JsonElement msg);
@@ -225,6 +225,9 @@ internal abstract partial class WebSurface
         }
     }
 
+    /// <summary>When it was hidden (null while on screen or never shown).</summary>
+    public DateTime? HiddenSince { get; private set; }
+
     /// <summary>Raised when a hidden screen comes back, so it can be given what changed while it slept.</summary>
     public static event Action<WebSurface>? Reshown;
 
@@ -234,6 +237,7 @@ internal abstract partial class WebSurface
         var version = ++_visibilityVersion;
         var wasShown = IsShown;
         IsShown = true;
+        HiddenSince = null;
         if (Core is { IsSuspended: true } core) core.Resume();
         if (!wasShown && IsReady) Reshown?.Invoke(this);
         SetMemoryLow(false);
@@ -282,6 +286,7 @@ internal abstract partial class WebSurface
         if (!IsShown || IsClosed) return;
         var version = ++_visibilityVersion;
         IsShown = false;
+        HiddenSince ??= DateTime.UtcNow;
         OnHidden();
         Post(new { type = "visible", value = false, animate = true });
         await Task.Delay(230);
@@ -302,8 +307,10 @@ internal abstract partial class WebSurface
         ++_visibilityVersion;
         var was = IsShown;
         IsShown = false;
+        HiddenSince ??= DateTime.UtcNow;
         if (was) OnHidden();
         ShowWindow(Hwnd, Native.SW_HIDE);
+        if (was) Post(new { type = "visible", value = false, animate = false }); // the page stops its timers too
         SetVisible(false);
         SetMemoryLow(true);
     }
@@ -347,8 +354,10 @@ internal abstract partial class WebSurface
         Log.Write($"{_page}: lost ({why}); a new one is made when needed");
         IsClosed = true;
         IsShown = false;
+        HiddenSince ??= DateTime.UtcNow;
         try { _cc?.Close(); } catch (Exception) { }
         _cc = null;
+        ReleaseComposition();
         Windows.Remove(Hwnd);
         if (!destroying && IsWindow(Hwnd)) DestroyWindow(Hwnd);
         var self = this;
@@ -360,14 +369,29 @@ internal abstract partial class WebSurface
 
     [DllImport("user32.dll")] static extern bool IsWindow(nint hwnd);
 
+    /// <summary>Lets go of the window's drawing surface right away (instead of whenever .NET gets to it).</summary>
+    void ReleaseComposition()
+    {
+        try
+        {
+            if (_visual != null && Marshal.IsComObject(_visual)) Marshal.FinalReleaseComObject(_visual);
+            if (_target != null && Marshal.IsComObject(_target)) Marshal.FinalReleaseComObject(_target);
+        }
+        catch (Exception) { }
+        _visual = null;
+        _target = null;
+    }
+
     /// <summary>Destroys the window and its page (screens used now and then, to give the memory back).</summary>
     public void Close()
     {
         if (IsClosed) return;
         IsClosed = true;
         IsShown = false;
+        HiddenSince ??= DateTime.UtcNow;
         try { _cc?.Close(); } catch (Exception) { }
         _cc = null;
+        ReleaseComposition();
         Windows.Remove(Hwnd);
         DestroyWindow(Hwnd);
     }

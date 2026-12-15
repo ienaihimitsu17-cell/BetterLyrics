@@ -75,6 +75,8 @@
     if (!raf) { lastFrame = performance.now(); raf = requestAnimationFrame(frame); }
   });
   function frame(now) {
+    // at most ~144 updates a second: the light moves slowly, more would only spend power on fast monitors
+    if (now - lastFrame < 6.5) { raf = requestAnimationFrame(frame); return; }
     const dt = Math.min(.1, (now - lastFrame) / 1000); lastFrame = now;
     if (now - lastBeat > 700) tl = tb = 0;                       // the music stopped: settle back
     const step = (v, t) => v + (t - v) * (1 - Math.exp(-dt / (t > v ? .25 : 1.2)));
