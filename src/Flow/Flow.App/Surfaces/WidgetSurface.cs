@@ -33,6 +33,7 @@ internal sealed class WidgetSurface : WebSurface
     bool _expanded, _sizing, _placing;
     (int X, int Y)? _grab;
     (double W, double H) _area = (1100, 1000);
+    (double W, double H) _dragLimit;
     double _scale;
     // Windows assigns DPI by the largest intersection with the HWND. Most of the reserve can
     // be on a different display from the card, so the browser, input and region use its anchor.
@@ -83,16 +84,11 @@ internal sealed class WidgetSurface : WebSurface
         return (work.Work.Right - inset, work.Work.Bottom - inset, work);
     }
 
-    // Shrink unused space near the upper/left edges, but leave room for a preset or a
-    // customised card. The transparent portion can extend past the monitor.
-    static (double W, double H) Reserve(int r, int b, Native.RECT work, double sc, (double W, double H) card)
-    {
-        static double Limit(double room, double extent, double minimum, double cap) =>
-            Math.Floor(Math.Max(1, Math.Min(Math.Min(extent - 2 * Pad, cap), Math.Max(minimum, room - Pad - 8))));
-        var large = CardSize(WidgetSize.Large);
-        return (Limit((r - work.Left) / sc, work.Width / sc, Math.Max(card.W, large.W), 1100),
-                Limit((b - work.Top) / sc, work.Height / sc, Math.Max(card.H, large.H), 1000));
-    }
+    // Keep the viewport fixed across drops on the same display, even if the transparent
+    // part hangs off-screen. Only a drag depends on the space above and left of the anchor.
+    static double Reserve(double extent, double cap) => Math.Clamp(Math.Floor(extent - 2 * Pad), 1, cap);
+    static double DragLimit(double area, double room, double minimum) =>
+        Math.Min(area, Math.Max(minimum, Math.Floor(room - Pad - 8)));
 
     void Place()
     {
@@ -102,8 +98,9 @@ internal sealed class WidgetSurface : WebSurface
         {
             var (r, b, screen) = Anchor();
             var sc = screen.Scale;
-            var card = Card();
-            _area = _cScreen == null ? Reserve(r, b, screen.Work, sc, card) : card;
+            var work = screen.Work;
+            _area = _cScreen == null ? (Reserve(work.Width / sc, 1100), Reserve(work.Height / sc, 1000)) : Card();
+            _dragLimit = (DragLimit(_area.W, (r - work.Left) / sc, 300), DragLimit(_area.H, (b - work.Top) / sc, 84));
             var pad = (int)Math.Round(Pad * sc);
             var rect = WindowRect();
             var w = (int)Math.Round((_area.W + 2 * Pad) * sc);
@@ -114,7 +111,7 @@ internal sealed class WidgetSurface : WebSurface
                 SetBounds(r + pad - w, b + pad - h, w, h);
             // Keep input bounded even before the first page layout or after a DPI change.
             if (resized && !_sizing) BoundCard();
-            Post(new { type = "sizeArea", maxW = _area.W, maxH = _area.H });
+            Post(new { type = "sizeArea", maxW = _area.W, maxH = _area.H, dragW = _dragLimit.W, dragH = _dragLimit.H });
             PushLook();
         }
         finally { _placing = false; }
@@ -138,8 +135,10 @@ internal sealed class WidgetSurface : WebSurface
             if (_expanded || Math.Abs(cw - old.W) > .5 || Math.Abs(ch - old.H) > .5)
             {
                 _expanded = false;
-                S.WidgetWidth = Math.Min(_area.W, Math.Round(Math.Max(cw, 300)));
-                S.WidgetHeight = Math.Min(_area.H, Math.Round(Math.Max(ch, 84)));
+                // A card placed flush with an edge can already occupy the safety margin.
+                // Resizing just the other axis must not shrink that dimension.
+                S.WidgetWidth = cw == old.W ? old.W : Math.Min(_dragLimit.W, Math.Round(Math.Max(cw, 300)));
+                S.WidgetHeight = ch == old.H ? old.H : Math.Min(_dragLimit.H, Math.Round(Math.Max(ch, 84)));
                 S.WidgetSize = S.WidgetHeight <= 110 ? WidgetSize.Small : S.WidgetHeight >= 380 ? WidgetSize.Large : WidgetSize.Normal;
                 FlowSettings.Save();
                 _app.PushLook();
@@ -213,12 +212,13 @@ internal sealed class WidgetSurface : WebSurface
                 if (rects.Count > 0) SetShape(rects);
                 break;
             case "sizeStart":
-                if (!S.WidgetLocked && _cScreen == null && HasLeftCapture)
+                if (!IsShown || S.WidgetLocked || _cScreen != null || LeftCaptureLost)
+                    Post(new { type = "sizeCancel" });
+                else if (!LeftReleased)
                 {
                     _sizing = true;
                     SetShape(null);
                 }
-                else Post(new { type = "sizeCancel" });
                 break;
             case "sizeEnd": EndSizing(msg); break;
             case "rects": TourRects = msg.Clone(); break;

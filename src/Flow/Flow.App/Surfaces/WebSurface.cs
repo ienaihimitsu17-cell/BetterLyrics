@@ -193,6 +193,10 @@ internal abstract partial class WebSurface
     /// <summary>After a crash-reload the page starts empty; surfaces send their state again.</summary>
     protected virtual void OnReloaded() => OnPageReady();
     protected virtual void OnMoveStarted() { }
+    // WM_LBUTTON* follows the logical primary button, including swapped mice. The browser
+    // can post its drag start after we forwarded mouseup. Cancelling then can swallow a click.
+    protected bool LeftReleased { get; private set; }
+    protected bool LeftCaptureLost => !LeftReleased && GetCapture() != Hwnd;
     protected virtual void OnCaptureLost() { }
     protected virtual void OnMoved() { }
     /// <summary>The window moved or changed size (also while being dragged).</summary>
@@ -652,6 +656,7 @@ internal abstract partial class WebSurface
                 if (msg is 0x020B or 0x020C or 0x020D) data = (uint)((wParam >> 16) & 0xFFFF); // X buttons
                 pt = new Point((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
             }
+            if (msg is 0x0201 or 0x0202) LeftReleased = msg == 0x0202;
             if (msg is 0x0201 or 0x0204 or 0x0207 or 0x020B) SetCapture(Hwnd);
             if (msg == 0x0201 && NoActivate && TakesKeysOnClick && GetForegroundWindow() != Hwnd && Screens.FullscreenScreen() == null)
             {
@@ -777,7 +782,6 @@ internal abstract partial class WebSurface
     [DllImport("user32.dll")] static extern bool ShowWindow(nint hWnd, int cmd);
     [DllImport("user32.dll")] static extern bool GetClientRect(nint hWnd, out Native.RECT rect);
     [DllImport("user32.dll")] static extern bool ScreenToClient(nint hWnd, ref Native.POINT point);
-    protected bool HasLeftCapture => GetCapture() == Hwnd && (GetAsyncKeyState(1) & 0x8000) != 0;
     [DllImport("user32.dll")] static extern nint GetCapture();
     [DllImport("user32.dll")] static extern nint SetCapture(nint hWnd);
     [DllImport("user32.dll")] static extern bool ReleaseCapture();

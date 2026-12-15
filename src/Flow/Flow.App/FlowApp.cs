@@ -1810,10 +1810,22 @@ internal sealed class FlowApp
 
     // ================================================================ tray, shortcuts
 
+    bool _arrangePending;
+
     bool OnHostMessage(uint msg, nint wParam, nint lParam)
     {
         if (msg == Program.WM_SHOW_HOME) { ShowHome(); return true; }
-        if (msg == 0x007E /* WM_DISPLAYCHANGE */) { UiThread.After(TimeSpan.FromMilliseconds(800), Arrange); return false; }
+        // The widget's anchor can change DPI without Windows changing the DPI of its reserve.
+        // Let the shell finish updating monitor and taskbar bounds before placing both overlays.
+        if ((msg == 0x007E /* WM_DISPLAYCHANGE */ || msg == 0x001A /* WM_SETTINGCHANGE */) && !_arrangePending)
+        {
+            _arrangePending = true;
+            UiThread.After(TimeSpan.FromMilliseconds(800), () =>
+            {
+                _arrangePending = false;
+                if (!_quitting) Arrange();
+            });
+        }
         return false;
     }
 

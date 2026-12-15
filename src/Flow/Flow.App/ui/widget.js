@@ -196,14 +196,18 @@
     let frame = 0, dx = 0, dy = 0;
     const draw = () => {
       frame = 0;
-      let w = s.w + (mode === 'y' ? 0 : dx);
-      let h = Math.min(area.maxH, s.h + (mode === 'x' ? 0 : dy));
+      // Keep the untouched axis of a saved size. Hover expansion is temporary, so
+      // both dimensions must fit before it can become a custom size.
+      const maxW = area.dragW ?? area.maxW, maxH = area.dragH ?? area.maxH;
+      const fixedH = mode === 'x' && s.h === look.h;
+      let h = fixedH ? s.h : Math.min(maxH, s.h + (mode === 'x' ? 0 : dy));
       // Leave a dead band around each boundary so a shaky pointer cannot flip the layout back and forth.
       const prev = expanded ? 'normal' : card.dataset.size;
       const compact = h < (prev === 'small' ? 162 : 138);
       const large = h >= (prev === 'large' ? 368 : 392);
-      h = Math.min(area.maxH, compact ? 84 : Math.max(190, h));
-      w = Math.min(area.maxW, Math.max(compact ? 300 : 340, w));
+      if (!fixedH) h = Math.min(maxH, compact ? 84 : Math.max(190, h));
+      const w = mode === 'y' && s.w === look.w ? s.w :
+        Math.min(maxW, Math.max(compact ? 300 : 340, s.w + (mode === 'y' ? 0 : dx)));
       s.cw = Math.round(w); s.ch = Math.round(h);
       if (expanded) { expanded = false; card.classList.remove('expanded'); }
       setCard(s.cw, s.ch, compact ? 'small' : large ? 'large' : 'normal');

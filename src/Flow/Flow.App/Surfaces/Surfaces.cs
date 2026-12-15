@@ -149,9 +149,9 @@ internal sealed class StripSurface : WebSurface
         switch (type)
         {
             case "resizeStart":
-                if (!IsShown || _scale <= 0 || !HasLeftCapture) { CancelDrag(); break; }
+                if (!IsShown || _scale <= 0 || LeftCaptureLost) { CancelDrag(); break; }
                 _edge = msg.GetProperty("edge").GetString() == "left" ? "left" : "right";
-                Shape();
+                if (!LeftReleased) Shape();
                 break;
             case "resizeEnd":
                 if (_edge == null) break;
