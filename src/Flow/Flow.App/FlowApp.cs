@@ -77,7 +77,8 @@ internal sealed class FlowApp
 
     async Task<T?> ReadyAsync<T>(Func<T> get) where T : WebSurface
     {
-        if (_quitting) return null;
+        // A transient flash or prewarm must not replace a persistent island awaiting retry.
+        if (_quitting || _waiting.Contains(typeof(T))) return null;
         try
         {
             var screen = get();
@@ -85,6 +86,38 @@ internal sealed class FlowApp
             return !_quitting && screen.IsReady ? screen : null;
         }
         catch (Exception ex) { Log.Write($"{typeof(T).Name} failed: {ex.Message}"); return null; }
+    }
+
+    // Mode screens call Show before awaiting the controller. Keep HWND failures
+    // local too, so one broken window can't interrupt the rest of Arrange.
+    T? Surface<T>(ref T? slot, Func<T> create, Action? retry = null) where T : WebSurface
+    {
+        if (slot is { IsClosed: false }) return slot;
+        if (_quitting || _waiting.Contains(typeof(T))) return null;
+        try { return slot = create(); }
+        catch (Exception ex)
+        {
+            Log.Write($"{typeof(T).Name} window failed: {ex.Message}");
+            if (retry != null) _ = RetryStartAsync(typeof(T), retry);
+            return null;
+        }
+    }
+
+    readonly Dictionary<Type, int> _startFailures = [];
+    readonly HashSet<Type> _waiting = [];
+
+    async Task RetryStartAsync(Type type, Action retry)
+    {
+        // A shared renderer failure can schedule several Arranges. Don't let
+        // one window's retry bypass another's backoff.
+        var failures = _startFailures.GetValueOrDefault(type);
+        if (failures >= 3 || !_waiting.Add(type)) return;
+        _startFailures[type] = failures + 1;
+        await Task.Delay(TimeSpan.FromSeconds(1 << failures));
+        _waiting.Remove(type);
+        if (_quitting) return;
+        try { retry(); }
+        catch (Exception ex) { Log.Write($"{type.Name} retry failed: {ex.Message}"); }
     }
 
     // ================================================================ start
@@ -185,6 +218,7 @@ internal sealed class FlowApp
     int _lyricsVersion;
     void Replay(WebSurface surface)
     {
+        _startFailures.Remove(surface.GetType());
         surface.Post(ThemeMessage());
         surface.Post(ModesMessage());
         if (_lastSongMessage != null) surface.Post(_lastSongMessage);
@@ -831,7 +865,7 @@ internal sealed class FlowApp
         _warningPending = false;
         if (!_volume.Crossfade) return;
         _warnedCrossfade = true;
-        Toast.Pop(screen, S.ToastPosition, warning: true);
+        Toast?.Pop(screen, S.ToastPosition, warning: true);
     }
 
     /// <summary>Playback commands shared by every screen.</summary>
@@ -1186,8 +1220,14 @@ internal sealed class FlowApp
         {
             _pickers.RemoveAll(p => p.IsClosed);
             while (_pickers.Count < screens.Count) _pickers.Add(new PickerSurface(this));
-            await Task.WhenAll(_pickers.Select(p => p.InitAsync()));
+            var pickers = _pickers.ToArray();
+            await Task.WhenAll(pickers.Select(p => p.InitAsync()));
             if (_quitting || _picking != mode) return;
+            if (!_pickers.SequenceEqual(pickers) || pickers.Any(p => !p.IsReady))
+            {
+                MonitorPicked(null, false);
+                return;
+            }
             var (work, game) = Screens.Roles();
             var current = mode == "B" ? WidgetScreen.Device : S.ModeMonitors.GetValueOrDefault(mode) ?? (mode == "C" ? game.Device : work.Device);
             var (name, what) = mode switch
@@ -1201,13 +1241,13 @@ internal sealed class FlowApp
             {
                 var sc = sorted[i];
                 var where = sorted.Count == 2 ? (i == 0 ? "왼쪽 모니터" : "오른쪽 모니터") : $"{i + 1}번째 모니터";
-                _pickers[i].Open(sc, new
+                pickers[i].Open(sc, new
                 {
                     type = "pick", mode, modeName = name, what, screen = sc.Name, where,
                     size = $"{sc.Bounds.Width}×{sc.Bounds.Height}", primary = sc.Primary, current = sc.Device == current,
                 });
             }
-            foreach (var p in _pickers.Skip(sorted.Count)) p.HideNow();
+            foreach (var p in pickers.Skip(sorted.Count)) p.HideNow();
         }
         catch (Exception ex)
         {
@@ -1248,18 +1288,10 @@ internal sealed class FlowApp
         PushModes();
     }
 
-    int _arrangement;
-
     /// <summary>Shows and places every screen for the current mode, fullscreen apps and pause state.</summary>
     void Arrange()
     {
         if (_quitting) return;
-        ++_arrangement; // slow island/caption opens must not undo a later fullscreen or mode change
-        // An initial load (including a replacement) may fail. Show starts the new
-        // controller when its mode is requested again.
-        if (_widget is { IsClosed: true }) _widget = new WidgetSurface(this);
-        if (_strip is { IsClosed: true }) _strip = new StripSurface(this);
-        if (_stage is { IsClosed: true }) _stage = new StageSurface(this);
         var mode = _applied;
         var hidden = S.HiddenAll || (_pauseHidden && !_touring);
         var (work, game) = Screens.Roles();
@@ -1270,19 +1302,19 @@ internal sealed class FlowApp
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
         var islandScreen = FlyoutScreen();
         var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !(fs != null && fs.Device == islandScreen.Device);
-        if (islandOn) _ = ShowIslandAsync(islandScreen);
+        if (islandOn) Surface(ref _island, () => new IslandSurface(this), Arrange)?.SetPersistent(true, islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
 
         // Widget (B)
         var widgetOn = !hidden && !S.WidgetClosed && mode == "B" && (S.WidgetOn || _touring);
-        if (widgetOn && _widget != null)
+        if (widgetOn && Surface(ref _widget, () => new WidgetSurface(this), Arrange) is { } widget)
         {
-            _widget.PlaceFor(null);
-            var onFsScreen = fs != null && _widget.AnchorScreen.Device == fs.Device;
-            if (onFsScreen) _widget.HideNow();
-            else if (!_widget.IsShown)
+            widget.PlaceFor(null);
+            var onFsScreen = fs != null && widget.AnchorScreen.Device == fs.Device;
+            if (onFsScreen) widget.HideNow();
+            else if (!widget.IsShown)
             {
-                _widget.Show(_introPending ? new { type = "intro" } : null);
+                widget.Show(_introPending ? new { type = "intro" } : null);
                 _introPending = false;
             }
         }
@@ -1290,19 +1322,24 @@ internal sealed class FlowApp
 
         // Taskbar lyrics (B only)
         var stripOn = !hidden && mode == "B" && S.StripOn;
-        if (stripOn && _strip != null && _strip.Place())
+        if (stripOn && Surface(ref _strip, () => new StripSurface(this), Arrange) is { } strip && strip.Place())
         {
-            var onFsScreen = fs != null && Screens.Of(_strip.Hwnd).Device == fs.Device;
-            if (onFsScreen) _strip.HideNow(); else if (!_strip.IsShown) _strip.Show();
+            var onFsScreen = fs != null && Screens.Of(strip.Hwnd).Device == fs.Device;
+            if (onFsScreen) strip.HideNow(); else if (!strip.IsShown) strip.Show();
         }
         else if (_strip is { IsShown: true }) _strip.Hide();
 
         // Wallpaper lyrics (A)
-        if (!S.HiddenAll && mode == "A" && _stage != null) { if (!_stage.IsShown) _stage.ShowOn(Picked("A") ?? work); }
+        if (!S.HiddenAll && mode == "A")
+        {
+            if (Surface(ref _stage, () => new StageSurface(this), Arrange) is { IsShown: false } stage)
+                stage.ShowOn(Picked("A") ?? work);
+        }
         else if (_stage is { IsShown: true }) _stage.Hide();
 
         // Game subtitles (C): on the full-screen game's monitor, else the one picked for C, else the game monitor
-        if (!hidden && mode == "C") ShowCaption(fs ?? Picked("C") ?? game);
+        if (!hidden && mode == "C")
+            Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(fs ?? Picked("C") ?? game);
         else if (_caption is { IsShown: true }) _caption.Hide();
 
         // The free lyrics window follows "모두 숨기기"
@@ -1341,7 +1378,14 @@ internal sealed class FlowApp
         }
     }
 
-    void OnSurfaceLost(WebSurface lost) => _ = ReplaceLostAsync(lost);
+    void OnSurfaceLost(WebSurface lost)
+    {
+        if (_quitting) return;
+        if (!lost.Initialized && lost.WasShown &&
+            lost is WidgetSurface or StripSurface or StageSurface or IslandSurface or CaptionSurface or HomeSurface)
+            _ = RetryStartAsync(lost.GetType(), () => _ = ReplaceLostAsync(lost));
+        else _ = ReplaceLostAsync(lost);
+    }
 
     // Re-evaluate mode and fullscreen placement after a loss. Popups and transient
     // notifications are recreated on demand so stale actions cannot reopen.
@@ -1353,6 +1397,7 @@ internal sealed class FlowApp
             if (lost == _stage || lost == _widget || lost == _strip || lost == _island || lost == _caption)
             {
                 if (lost == _stage) { _beat?.Dispose(); _beat = null; }
+                if (lost == _widget && lost.IntroPending) _introPending = true;
                 if (lost == _island) _island = null;
                 if (lost == _caption) _caption = null;
                 Arrange();
@@ -1366,7 +1411,7 @@ internal sealed class FlowApp
             else if (lost == _home)
             {
                 _home = null;
-                if (lost.WasShown) ShowHome();
+                if (lost.WasShown) OpenHome(lost.IntroPending);
             }
             else if (lost == _settings)
             {
@@ -1393,13 +1438,6 @@ internal sealed class FlowApp
     }
 
     // ---------------------------------------------------------------- 섬 · media flyout · 다음 곡
-    async Task ShowIslandAsync(Screen screen)
-    {
-        var version = _arrangement;
-        if (await ReadyAsync(Island) is { } isl && version == _arrangement)
-            isl.SetPersistent(true, screen);
-    }
-
     Screen WidgetScreen => _widget?.AnchorScreen ?? Screens.Roles().Work;
     Screen FlyoutScreen() => Screens.ByDevice(S.IslandMonitor) ?? WidgetScreen;
 
@@ -1526,13 +1564,6 @@ internal sealed class FlowApp
         Media.Repick();
     }
 
-    async void ShowCaption(Screen screen)
-    {
-        var version = _arrangement;
-        var caption = await ReadyAsync(() => _caption is { IsClosed: false } ? _caption : _caption = new CaptionSurface(this));
-        if (version == _arrangement) caption?.ShowOn(screen);
-    }
-
     /// <summary>Once a second: full-screen apps, being away, and "일시정지하면 위젯 숨기기".</summary>
     void ModeTick()
     {
@@ -1566,9 +1597,9 @@ internal sealed class FlowApp
     void OpenHome(bool intro)
     {
         if (_quitting) return;
-        if (_home is not { IsClosed: false }) _home = new HomeSurface(this);
-        if (intro) _home.Show(new { type = "intro" });
-        else _home.BringToFront();
+        var home = Surface(ref _home, () => new HomeSurface(this), () => OpenHome(intro));
+        if (intro) home?.Show(new { type = "intro" });
+        else home?.BringToFront();
     }
 
     void ShowWidget()
@@ -1597,7 +1628,7 @@ internal sealed class FlowApp
         PushModes();
     }
 
-    ToastSurface Toast => _toast is { IsClosed: false } ? _toast : _toast = new ToastSurface(this);
+    ToastSurface? Toast => Surface(ref _toast, () => new ToastSurface(this));
 
     void PopToast()
     {
@@ -1612,7 +1643,7 @@ internal sealed class FlowApp
             corner = ToastCorner.BottomLeft; // mockup C: bottom-left of the free monitor
         }
         else screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
-        Toast.Pop(screen, corner);
+        Toast?.Pop(screen, corner);
     }
 
     public async void ShowModeMenu(Native.RECT? anchor)
@@ -1654,6 +1685,7 @@ internal sealed class FlowApp
         if (Idle(_panel, 20)) { Release(_panel!, "music panel"); _panel = null; }
         if (Idle(_caption, 15)) { Release(_caption!, "game subtitles"); _caption = null; }
         if (_island is { Persistent: false } && Idle(_island, 30) && !S.MediaFlyout && !S.UpNext) { Release(_island, "island"); _island = null; }
+        if (_picking != null) return;
         for (var i = _pickers.Count - 1; i >= 0; i--)
             if (Idle(_pickers[i], 3)) { Release(_pickers[i], "monitor picker"); _pickers.RemoveAt(i); }
     }
@@ -1859,7 +1891,7 @@ internal sealed class FlowApp
             case "stageReactive": S.StageReactive = B(); UpdateStageReactive(); break;
             case "pearDiscord": _ = SetPearPluginAsync("discord", B(), from); break;
             case "pearCrossfade": _ = SetPearPluginAsync("crossfade", B(), from); break;
-            case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast.Pop(Screens.Roles().Work, S.ToastPosition); break;
+            case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
             case "checkUpdates": S.CheckUpdates = B(); break;
             // 모드 · 배치
             case "autoMode": S.AutoMode = B(); _stableTicks = 0; break;

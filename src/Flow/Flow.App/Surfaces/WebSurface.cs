@@ -42,7 +42,7 @@ internal abstract partial class WebSurface
 
     public static Task<CoreWebView2Environment> Environment =>
         _environment is { IsFaulted: false, IsCanceled: false } ? _environment :
-        _environment = CreateEnvironment();
+        _environment = CreateEnvironment().WaitAsync(TimeSpan.FromSeconds(25));
 
     static Task<CoreWebView2Environment> CreateEnvironment() => CoreWebView2Environment.CreateAsync(
         null, FlowPaths.WebData, new CoreWebView2EnvironmentOptions
@@ -70,14 +70,19 @@ internal abstract partial class WebSurface
     readonly SurfaceOptions _opt;
     static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     TaskCompletionSource _ready = Signal(), _pageReady = Signal();
-    bool _started, _initialized;
+    bool _started;
+    public bool Initialized { get; private set; }
     CoreWebView2CompositionController? _cc;
     Composition.IDCompositionTarget? _target;
     Composition.IDCompositionVisual? _visual;
     bool _tracking, _releasing;
     RectangleF[] _drag = [], _noDrag = [];
     int _visibilityVersion;
-    bool _shownOnce;
+    long _firstHang, _lastHang;
+    ulong? _navigation;
+    object? _firstMessage;
+    bool _presented;
+    public bool IntroPending => _firstMessage != null;
     nint _parent;
 
     public nint Hwnd { get; }
@@ -155,15 +160,17 @@ internal abstract partial class WebSurface
                 ReleaseInput();
                 ShowWindow(Hwnd, Native.SW_HIDE);
                 Wake();
+                _navigation = null;
                 Core!.Reload();
             }
-            else await CreatePageAsync();
-
-            await _pageReady.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            // Bound the whole startup, including controller creation. WebView2 can't
+            // cancel that call, so CreatePageAsync closes any late controller.
+            var load = reload ? _pageReady.Task : CreatePageAsync();
+            await load.WaitAsync(TimeSpan.FromSeconds(30));
             if (IsClosed) return;
             OnPageReady();
             if (IsClosed) return;
-            _initialized = true;
+            Initialized = true;
             if (!IsShown)
             {
                 if (reload) SetVisible(false); // a reload can interrupt the delayed end of Hide
@@ -174,20 +181,14 @@ internal abstract partial class WebSurface
             if (restore && IsShown && version == _visibilityVersion)
             {
                 Present(reloading: true);
-                Post(new { type = "visible", value = true });
+                if (version == _visibilityVersion) NotifyVisible(false);
             }
         }
         catch (Exception ex)
         {
             if (IsClosed) return;
-            if (ex is OperationCanceledException) _ready.TrySetCanceled();
-            else _ready.TrySetException(ex);
-            if (reload)
-            {
-                _ = Ready.Exception; // a background reload may have no waiters
-                Lost($"reload failed: {ex.Message}");
-            }
-            else Close(); // the next open can retry; never loop on a broken page
+            Lost($"load failed: {ex.Message}", error: ex);
+            _ = Ready.Exception; // a background reload may have no waiters
         }
     }
 
@@ -231,6 +232,7 @@ internal abstract partial class WebSurface
             try
             {
                 if (IsClosed) return;
+                _firstHang = 0; // the renderer is responding again
                 using var doc = JsonDocument.Parse(e.WebMessageAsJson);
                 var root = doc.RootElement;
                 var type = root.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
@@ -248,6 +250,16 @@ internal abstract partial class WebSurface
         {
             if (IsClosed) return;
             var kind = e.ProcessFailedKind;
+            if (kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+            {
+                // The same hang is reported repeatedly. A slow launch or an
+                // in-progress reload already has a deadline of its own.
+                if (!IsReady) return;
+                var now = System.Environment.TickCount64;
+                if (_firstHang == 0 || now - _lastHang > 20000) _firstHang = now;
+                _lastHang = now;
+                if (now - _firstHang < 10000) return;
+            }
             Log.Write($"{_page}: web process failed ({kind})");
             if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
             {
@@ -262,6 +274,7 @@ internal abstract partial class WebSurface
                         Lost("renderer stopped during initialization");
                     return;
                 }
+                _firstHang = 0;
                 _ready = Signal();
                 LyricsVersion = 0;
                 _pageReady = Signal();
@@ -269,17 +282,26 @@ internal abstract partial class WebSurface
                 _ = LoadAsync(reload: true);
             }
         };
+        var url = $"https://flow.ui/{_page}";
+        core.NavigationStarting += (_, e) =>
+        {
+            if (e.Uri == url) _navigation = e.NavigationId;
+        };
         core.NavigationCompleted += (_, e) =>
         {
-            if (!e.IsSuccess) _pageReady.TrySetException(new InvalidOperationException($"{_page}: navigation failed"));
+            // A superseded navigation can finish after the replacement has started.
+            if (e.IsSuccess || e.NavigationId != _navigation || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+            _pageReady.TrySetException(new InvalidOperationException($"{_page}: navigation failed ({e.WebErrorStatus})"));
         };
-        core.Navigate($"https://flow.ui/{_page}");
+        core.Navigate(url);
+        await _pageReady.Task;
     }
 
     protected abstract void OnMessage(string type, JsonElement msg);
     protected virtual void OnPageReady() { }
     /// <summary>Before the page becomes visible, including after a renderer restart.</summary>
     protected virtual void OnShowing() { }
+    protected virtual void OnVisible() { }
     protected virtual void OnInputReset() { }
     protected virtual void OnMoveStarted() { }
     // WM_LBUTTON* follows the logical primary button, including swapped mice. The browser
@@ -321,8 +343,8 @@ internal abstract partial class WebSurface
         catch (Exception ex)
         {
             Log.Write($"{_page}: show failed {ex}");
-            if (_shownOnce) Lost("show failed");
-            else Close(); // a replacement that cannot show must not trigger another replacement
+            if (_presented) Lost("show failed");
+            else Close(); // a broken presentation hook must not trigger an endless replacement loop
         }
     }
 
@@ -335,6 +357,7 @@ internal abstract partial class WebSurface
     async Task ShowCore(object? firstMessage)
     {
         if (IsClosed) return;
+        if (!_presented) _firstMessage ??= firstMessage;
         var wasShown = IsShown;
         // Bringing a window forward must not cancel its pending first visible message.
         var version = wasShown ? _visibilityVersion : ++_visibilityVersion;
@@ -352,17 +375,26 @@ internal abstract partial class WebSurface
             return;
         }
         Present(reloading: false);
-        if (!_shownOnce)
+        var first = !_presented;
+        if (first)
         {
-            _shownOnce = true;
             // Give the compositor a few frames to put the window on screen before any intro starts,
             // otherwise it would play while nothing is visible yet.
             await Task.Delay(140);
             if (version != _visibilityVersion || IsClosed) return;
-            Post(new { type = "visible", value = true });
-            if (firstMessage != null) Post(firstMessage);
         }
-        else Post(new { type = "visible", value = true, animate = true });
+        NotifyVisible(!first);
+    }
+
+    void NotifyVisible(bool animate)
+    {
+        if (!IsShown || !IsReady) return;
+        Post(new { type = "visible", value = true, animate });
+        if (IsClosed) return;
+        _presented = true;
+        OnVisible();
+        if (_firstMessage != null) Post(_firstMessage);
+        _firstMessage = null;
     }
 
     void Present(bool reloading)
@@ -524,12 +556,12 @@ internal abstract partial class WebSurface
     /// The window or its page went away without Flow closing it (the wallpaper's host window was rebuilt by
     /// Windows, the display driver reset…). It counts as closed, so Flow makes a fresh one the next time.
     /// </summary>
-    void Lost(string why, bool destroying = false)
+    void Lost(string why, bool destroying = false, Exception? error = null)
     {
         if (IsClosed) return;
         Log.Write($"{_page}: lost ({why}); a new one is made when needed");
-        DisposeWindow(destroying, new InvalidOperationException($"{_page}: {why}"));
-        if (_initialized) UiThread.Run(() => LostSurface?.Invoke(this));
+        DisposeWindow(destroying, error ?? new InvalidOperationException($"{_page}: {why}"));
+        if (Initialized || WasShown) UiThread.Run(() => LostSurface?.Invoke(this));
     }
 
     /// <summary>Raised when a screen was lost (see <see cref="Lost"/>).</summary>
@@ -558,8 +590,6 @@ internal abstract partial class WebSurface
         if (IsClosed) return;
         WasShown = IsShown;
         IsClosed = true;
-        if (error != null) _ready.TrySetException(error);
-        else _ready.TrySetCanceled();
         _pageReady.TrySetCanceled();
         StopShowing();
         try { _cc?.Close(); } catch (Exception) { }
@@ -567,6 +597,9 @@ internal abstract partial class WebSurface
         ReleaseComposition();
         Windows.Remove(Hwnd);
         if (!destroying && IsWindow(Hwnd)) DestroyWindow(Hwnd);
+        // A failed Ready can wake callers that immediately create a replacement.
+        if (error == null || error is OperationCanceledException) _ready.TrySetCanceled();
+        else _ready.TrySetException(error);
     }
 
     /// <summary>Moves/resizes in physical pixels (screen coordinates, or the parent's when embedded).</summary>

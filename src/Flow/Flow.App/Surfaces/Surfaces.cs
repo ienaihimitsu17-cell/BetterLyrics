@@ -875,9 +875,9 @@ internal sealed class TourSurface : WebSurface
     public TourSurface(FlowApp app) : base("tour.html", new SurfaceOptions { Topmost = true, NoActivate = false, Popup = false }) => _app = app;
 
     object? _targets;
-    protected override void OnPageReady()
+    protected override void OnVisible()
     {
-        if (_targets == null || !IsShown) return;
+        if (_targets == null) return;
         Post(_targets);
         Post(new { type = "start" });
     }
@@ -887,8 +887,8 @@ internal sealed class TourSurface : WebSurface
         Screen = screen;
         var b = screen.Bounds;
         SetBounds(b.Left, b.Top, b.Width, b.Height);
-        Post(_targets = new { type = "targets", value = targets, scale = screen.Scale });
-        Show(new { type = "start" });
+        _targets = new { type = "targets", value = targets, scale = screen.Scale };
+        Show();
     }
 
     protected override void OnCloseRequested() => Finish();
@@ -910,9 +910,14 @@ internal sealed class FirstRunSurface : WebSurface
 
     public FirstRunSurface(FlowApp app) : base("firstrun.html", new SurfaceOptions { AppWindow = true, NoActivate = false }) => _app = app;
 
+    bool _placed;
     protected override void OnShowing()
     {
-        PlaceCentered(W + Pad * 2, H + Pad * 2, Screens.Roles().Work);
+        if (!_placed)
+        {
+            PlaceCentered(W + Pad * 2, H + Pad * 2, Screens.Roles().Work);
+            _placed = true;
+        }
         _app.PushSettings(this);
         _ = _app.CheckSetupAsync(this);
     }
