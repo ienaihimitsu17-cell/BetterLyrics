@@ -119,6 +119,13 @@ internal sealed partial class FlowApp
         if (S.RecentSongs.Count > MaxRecent) S.RecentSongs.RemoveRange(MaxRecent, S.RecentSongs.Count - MaxRecent);
         FlowSettings.Save();
         if (_panel is { IsShown: true }) SendRecent(_panel);
+    }
+
+    async Task RefreshNextAsync(TrackContext track)
+    {
+        // Queue and like-state don't need the current recording's video id.
+        await Task.Delay(1500);
+        if (!Current(track)) return;
         var next = await Pear.NextSongAsync();
         if (!Current(track)) return;
         next ??= await NextFromQueueAsync();
@@ -148,15 +155,9 @@ internal sealed partial class FlowApp
     void PrefetchLyrics(PearClient.SongRef? next)
     {
         if (!Media.Current.IsPear || next == null || next.VideoId == Media.Current.VideoId) return;
-        double seconds = 0;
-        foreach (var part in (next.Duration ?? "").Split(':'))
-        {
-            if (!int.TryParse(part, out var n) || n < 0) { seconds = 0; break; }
-            seconds = seconds * 60 + n;
-        }
         Lyrics.Prefetch(NowPlaying.Empty with
         {
-            Title = next.Title, Artist = next.Artist, DurationMs = seconds * 1000, VideoId = next.VideoId, IsPear = true,
+            Title = next.Title, Artist = next.Artist, DurationMs = DurationMs(next), VideoId = next.VideoId, IsPear = true,
         });
     }
 

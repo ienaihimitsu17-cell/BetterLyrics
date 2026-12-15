@@ -207,3 +207,21 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
   }
   .flowing, .eq i, .spin, .spin svg, #findBtn.busy svg { animation: none !important; }
 }
+
+/* Horizontal recommendations in Home and the music panel. */
+.rail { position: relative; }
+.rail > :first-child { touch-action: pan-y; }
+.rail .swiping, .rail .swiping * { cursor: grabbing; }
+.rail-arrow {
+  position: absolute; z-index: 1; top: 35%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  color: white; background: rgba(25,20,31,.91); box-shadow: 0 2px 12px #0005;
+  opacity: 0; pointer-events: none; transition: opacity .16s;
+}
+.rail-arrow:first-of-type { left: 5px; }
+.rail-arrow:first-of-type svg { transform: rotate(180deg); }
+.rail-arrow:last-of-type { right: 5px; }
+.rail-arrow[hidden] { display: none; }
+.rail:hover .rail-arrow, .rail-arrow:focus-visible { opacity: 1; pointer-events: auto; }
+.rail-arrow:hover { background: #100d14; }
+body.light .rail-arrow { background: #fffffff0; color: #251a2d; }

@@ -58,7 +58,8 @@ internal sealed partial class FlowApp
         node["workMonitor"] = Screens.ByDevice(S.WorkMonitor)?.Id ?? "";
         node["gameMonitor"] = Screens.ByDevice(S.GameMonitor)?.Id ?? "";
         var assignments = S.ModeMonitors.Where(kv => Screens.ByDevice(kv.Value) != null).ToDictionary();
-        if (S.WidgetAnchor != null) assignments["B"] = WidgetSurface.SavedAnchor().Screen.Id;
+        node["widgetMonitor"] = WidgetScreen.Id;
+        node["stripMonitor"] = assignments.GetValueOrDefault("B") ?? work.Id;
         node["modeMonitors"] = JsonSerializer.SerializeToNode(assignments);
         node["pearDiscord"] = PearPlugins.IsEnabled("discord");
         node["pearCrossfade"] = PearPlugins.IsEnabled("crossfade");
@@ -208,7 +209,7 @@ internal sealed partial class FlowApp
                 return;
         }
         FlowSettings.Save();
-        if (key is "widgetStyle" or "widgetSize" or "blur" or "opacity" or "radius" or "mood" or "coverSlot" or "lyricsAlign" or "lyricsTextSize" or "showTranslation" or "showRomanization" or "hints")
+        if (key is "widgetStyle" or "widgetSize" or "blur" or "opacity" or "radius" or "mood" or "appearance" or "coverSlot" or "lyricsAlign" or "lyricsTextSize" or "showTranslation" or "showRomanization" or "hints")
             PushLook();
         if (key is "autoMode" or "mode" or "hotkey" or "hotkeysDefault") PushModes();
         // Every open settings-like screen shows the new values.

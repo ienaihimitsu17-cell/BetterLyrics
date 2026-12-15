@@ -278,12 +278,13 @@ internal sealed class PanelSurface : WebSurface
     double _width = W;
     double _freeScale = 1;
     Native.RECT? _free;      // where it was dragged to (while not against the lyrics window)
-    bool _snapping;          // during a drag: close enough to the lyrics window to snap
+    bool? _rightSide;       // preserve the chosen edge while the pair moves
     bool _placing;           // moving it ourselves (no snapping logic then)
 
-    public PanelSurface(FlowApp app) : base("panel.html", new SurfaceOptions { NoActivate = false, Resizable = true, MinWidth = 340, MinHeight = 420 }) => _app = app;
+    public PanelSurface(FlowApp app) : base("panel.html", new SurfaceOptions { AppWindow = true, NoActivate = false, Resizable = true, MinWidth = 340, MinHeight = 420 }) => _app = app;
 
     public bool IsDocked => _dockedTo != null;
+    public bool WaitingForRoom => _waitingForRoom != null;
 
     public string? Tab { get; private set; }
 
@@ -302,7 +303,6 @@ internal sealed class PanelSurface : WebSurface
 
     protected override void OnHidden()
     {
-        _snapping = false;
         _waitingForRoom = null;
         Undock(); // destroying a hidden owner would destroy the panel too
         _app.PanelHidden();
@@ -346,7 +346,7 @@ internal sealed class PanelSurface : WebSurface
         _placing = true;
         try
         {
-            if (Placement.Dock(screen.Work, lr, screen.Scale, _width) is not { } pair)
+            if (Placement.Dock(screen.Work, lr, screen.Scale, _width, _rightSide) is not { } pair)
             {
                 // A narrow display should not turn off the user's magnet preference.
                 Undock();
@@ -360,6 +360,7 @@ internal sealed class PanelSurface : WebSurface
             // Don't fight the OS drag loop. Settle the owner's final bounds on drop.
             lyrics.FitDock(pair.Lyrics);
             Move(pair.Panel);
+            _rightSide = pair.Panel.Left >= pair.Lyrics.Right;
             if (_dockedTo == lyrics) return;
             SetOwner(lyrics.Hwnd);
             _dockedTo = lyrics;
@@ -397,40 +398,44 @@ internal sealed class PanelSurface : WebSurface
         else Hide();
     }
 
-    protected override bool OnMoving(ref Native.RECT rect)
+    // Match either adjacent edge, even when the title bars aren't aligned yet.
+    // Test the actual drop again: WM_MOVING can be skipped or followed by a DPI change.
+    bool Magnet(LyricsWindowSurface lyrics, Native.RECT rect, out bool right, out Native.RECT target)
     {
-        if (_placing) return false;
-        var lyrics = _app.LyricsWindowShown;
-        _snapping = false;
-        if (lyrics == null) return false;
-        var w = rect.Right - rect.Left;
         var lr = lyrics.WindowRect();
         var screen = MonitorOf(lr);
-        if (Placement.Dock(screen.Work, lr, screen.Scale, w / Scale) is not { } pair) return false;
-        var target = pair.Panel;
-        var snap = (int)Math.Round(Snap * Scale);
-        if (Math.Abs(rect.Left - target.Left) < snap && Math.Abs(rect.Top - target.Top) < snap * 3)
-        {
-            var h = rect.Bottom - rect.Top;
-            rect = new Native.RECT { Left = target.Left, Top = target.Top, Right = target.Left + w, Bottom = target.Top + h };
-            _snapping = true;
-            return true;
-        }
-        return false;
+        var snap = (int)Math.Round(Snap * screen.Scale);
+        right = rect.Left + rect.Width / 2 >= lr.Left + lr.Width / 2;
+        target = default;
+        if (Math.Min(rect.Bottom, lr.Bottom) - Math.Max(rect.Top, lr.Top) < snap) return false;
+        if (Placement.Dock(screen.Work, lr, screen.Scale, rect.Width / Scale, right) is not { } pair) return false;
+        target = pair.Panel;
+        if (right != (target.Left >= pair.Lyrics.Right)) return false;
+        var distance = right ? rect.Left - lr.Right : lr.Left - rect.Right;
+        return Math.Abs(distance) <= snap || Math.Abs(distance - PanelSurface.Gap * screen.Scale) <= snap;
     }
 
-    protected override void OnMoved() // a drag (or an edge resize) ended
+    protected override bool OnMoving(ref Native.RECT rect)
+    {
+        if (_placing || _app.LyricsWindowShown is not { } lyrics || !Magnet(lyrics, rect, out _, out var target)) return false;
+        // Keep the grabbed point under the pointer vertically until release.
+        rect.Right = target.Left + rect.Width;
+        rect.Left = target.Left;
+        return true;
+    }
+
+    protected override void OnMoved()
     {
         var lyrics = _app.LyricsWindowShown;
-        _width = WindowRect().Width / Scale;
-        if (lyrics != null && (_snapping || IsDocked && Near(lyrics)))
+        var rect = WindowRect();
+        _width = rect.Width / Scale;
+        if (lyrics != null && Magnet(lyrics, rect, out var right, out _))
         {
-            _snapping = false;
+            _rightSide = right;
             DockTo(lyrics);
             if (!S.PanelDocked) { S.PanelDocked = true; FlowSettings.Save(); }
             return;
         }
-        _snapping = false;
         Undock();
         _waitingForRoom = null;
         KeepReachable();
@@ -439,24 +444,13 @@ internal sealed class PanelSurface : WebSurface
         if (S.PanelDocked && lyrics != null) { S.PanelDocked = false; FlowSettings.Save(); }
     }
 
-    /// <summary>Still where a docked panel belongs (only its width was changed).</summary>
-    bool Near(LyricsWindowSurface lyrics)
-    {
-        var r = WindowRect();
-        var lr = lyrics.WindowRect();
-        var screen = MonitorOf(lr);
-        if (Placement.Dock(screen.Work, lr, screen.Scale, _width) is not { } pair) return false;
-        var t = pair.Panel;
-        var snap = (int)Math.Round(Snap * Scale);
-        return Math.Abs(r.Left - t.Left) < snap && Math.Abs(r.Top - t.Top) < snap;
-    }
-
     protected override void OnMessage(string type, JsonElement msg)
     {
         string? Str(string k) => msg.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         int Int(string k) => msg.TryGetProperty(k, out var v) && v.TryGetInt32(out var i) ? i : -1;
         switch (type)
         {
+            case "dismissFound": _app.DismissFound(); return;
             case "panelTab": Tab = Str("value"); return;
             case "close": Hide(); return;
             case "openList" when Str("browseId") is { Length: > 0 } bid: _ = _app.OpenListAsync(this, bid, Str("title"), Str("playlistId")); return;
@@ -1047,7 +1041,7 @@ internal sealed class FirstRunSurface : WebSurface
 internal sealed class LyricsWindowSurface : WebSurface
 {
     readonly FlowApp _app;
-    public LyricsWindowSurface(FlowApp app) : base("lyricswin.html", new SurfaceOptions { NoActivate = false, Resizable = true, MinWidth = 420, MinHeight = 300 }) => _app = app;
+    public LyricsWindowSurface(FlowApp app) : base("lyricswin.html", new SurfaceOptions { AppWindow = true, NoActivate = false, Resizable = true, MinWidth = 420, MinHeight = 300 }) => _app = app;
 
     protected override void OnShowing()
     {

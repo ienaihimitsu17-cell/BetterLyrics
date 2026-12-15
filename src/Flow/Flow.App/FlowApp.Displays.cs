@@ -39,6 +39,7 @@ internal sealed partial class FlowApp
         var changed = Screens.Refresh(_forceRefresh);
         if (!Screens.Available) return; // ModeTick retries, including a cold start without a desktop
         _forceRefresh = false;
+        if (_home is { IsShown: true }) _home.EnsurePlacement();
         RetryMissingTargets();
         if (!changed)
         {

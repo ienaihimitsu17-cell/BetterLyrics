@@ -62,8 +62,7 @@ internal sealed partial class FlowApp
             SystemVolumeKey(step > 0 ? (byte)0xAF : (byte)0xAE);
             return;
         }
-        await _volume.NudgeAsync(step);
-        if (flash) FlashPearVolume();
+        if (await _volume.NudgeAsync(step) && flash) FlashPearVolume();
     }
 
     public Task SetVolumeAsync(int value, bool final)

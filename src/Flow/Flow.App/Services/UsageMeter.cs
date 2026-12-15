@@ -53,6 +53,7 @@ internal sealed partial class UsageMeter
         catch { }
 
         double totalMb = 0, totalCpu = 0;
+        var partsByPid = new Dictionary<int, double>();
         var seen = new HashSet<int>();
         foreach (var (pid, name) in procs)
         {
@@ -64,6 +65,7 @@ internal sealed partial class UsageMeter
                 var cpuTime = p.TotalProcessorTime;
                 var cpu = _lastCpu.TryGetValue(pid, out var before) ? (cpuTime - before).TotalSeconds / wall / Environment.ProcessorCount * 100 : 0;
                 _lastCpu[pid] = cpuTime;
+                partsByPid[pid] = mb;
                 totalMb += mb;
                 totalCpu += cpu;
                 parts.Add((name, mb, cpu));
@@ -75,9 +77,29 @@ internal sealed partial class UsageMeter
         if (now - _lastLogged > TimeSpan.FromMinutes(1))
         {
             _lastLogged = now;
+            if (_env != null) LogRenderers(_env, partsByPid);
             Log.Write($"usage {Last.Short} | controllers={controllers} renderers={renderers} | " + string.Join(", ", parts.Select(x => $"{x.Item1} {x.Item2:0}MB {x.Item3:0.0}%")));
         }
         return Last;
+    }
+
+    // Renderers can host several pages. Log one line per PID and never log
+    // arbitrary frame URLs (queries may contain private data).
+    static async void LogRenderers(CoreWebView2Environment env, Dictionary<int, double> memory)
+    {
+        try
+        {
+            foreach (var info in await env.GetProcessExtendedInfosAsync())
+            {
+                if (info.ProcessInfo.Kind != CoreWebView2ProcessKind.Renderer) continue;
+                var id = info.ProcessInfo.ProcessId;
+                var pages = info.AssociatedFrameInfos.Select(f => f.Source)
+                    .Where(s => Uri.TryCreate(s, UriKind.Absolute, out var u) && u.Host == "flow.ui")
+                    .Select(s => Path.GetFileName(new Uri(s).AbsolutePath)).Distinct();
+                Log.Trace($"renderer: pid={id} {memory.GetValueOrDefault(id):0}MB pages={string.Join(",", pages)}");
+            }
+        }
+        catch (Exception ex) { Log.Trace($"renderer: mapping unavailable ({ex.GetType().Name})"); }
     }
 
     [StructLayout(LayoutKind.Sequential)]

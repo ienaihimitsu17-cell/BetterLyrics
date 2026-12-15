@@ -22,9 +22,11 @@ internal sealed record NowPlaying(
 {
     public static readonly string[] DefaultPalette = ["#E2553F", "#A83273", "#4A2384"];
     public static readonly NowPlaying Empty = new("", "", "", 0, 0, 0, false, null, DefaultPalette, "", false);
-    // Existing hand picks and timing corrections are stored by title and artist.
-    public string MetadataKey => $"{Source}\u0001{Key}\u0001{Album}";
+    // Hold the clock/cache identity stable if Windows fills in the album later.
+    public string? InitialAlbum { get; init; }
+    public string MetadataKey => $"{Source}\u0001{Key}\u0001{InitialAlbum ?? Album}";
     public string RecordingKey => $"{MetadataKey}\u0001{VideoId}";
+    // Existing hand picks and timing corrections are stored by title and artist.
     public string Key => $"{Title}\u0001{Artist}";
 }
 
@@ -40,7 +42,7 @@ internal sealed class MediaService
     GlobalSystemMediaTransportControlsSession? _session;
     CancellationTokenSource? _cover;
     IRandomAccessStreamReference? _thumbnail;
-    string? _retiredArt;
+    int _coverGeneration, _identifiedCover, _appliedCover;
     bool _stopped;
     readonly SemaphoreSlim _refreshGate = new(1, 1);
     int _refreshQueued, _metadataQueued;
@@ -56,10 +58,17 @@ internal sealed class MediaService
         // known id invalidates Windows artwork even if all displayed tags match.
         if (Current.VideoId != null && videoId != Current.VideoId)
         {
-            _retiredArt = Current.Art ?? _retiredArt ?? ""; // an old read may still be in flight
-            LoadCover(null);
-            Current = Current with { Art = null, SmallArt = null, Palette = NowPlaying.DefaultPalette };
+            // Windows can publish the new thumbnail before Pear resolves the id.
+            // Keep that request (even when two recordings share an album image).
+            if (_coverGeneration == _identifiedCover)
+            {
+                _thumbnail = null;
+                LoadCover(null);
+            }
+            if (_appliedCover != _coverGeneration)
+                Current = Current with { Art = null, SmallArt = null, Palette = NowPlaying.DefaultPalette };
         }
+        _identifiedCover = _coverGeneration;
         return Current = Current with { VideoId = videoId };
     }
 
@@ -69,15 +78,20 @@ internal sealed class MediaService
         if (now == NowPlaying.Empty) { _tlKey = ""; _modelPlaying = false; _modelPos = 0; }
         else
         {
+            // A late album field enriches the display without resetting the clock,
+            // playback instance, sleep timer or the in-flight recording search.
+            if (now.Source == Current.Source && now.Key == Current.Key &&
+                (now.Album == Current.Album || now.Album.Length == 0 || Current.Album.Length == 0))
+                now = now with { Album = now.Album.Length == 0 ? Current.Album : now.Album,
+                    InitialAlbum = Current.InitialAlbum ?? Current.Album };
             var (pos, at) = Track(now.MetadataKey, now.Playing, now.PositionMs, now.PositionAt);
             now = now with { PositionMs = pos, PositionAt = at };
         }
         var same = now.MetadataKey == Current.MetadataKey;
-        if (!same) _retiredArt = null;
         // MediaPropertiesChanged may replace an existing placeholder. Avoid opening
         // Pear's stream on every timeline event just because WinRT wrapped it again.
         var replacement = thumb != null && (metadata || _thumbnail == null ||
-            (!now.IsPear || _retiredArt != null) && !ReferenceEquals(thumb, _thumbnail));
+            !now.IsPear && !ReferenceEquals(thumb, _thumbnail));
         if (!same || replacement) _thumbnail = thumb;
         if (same) now = now with
         {
@@ -95,6 +109,7 @@ internal sealed class MediaService
 
     void LoadCover(IRandomAccessStreamReference? thumb)
     {
+        var generation = ++_coverGeneration;
         _cover?.Cancel();
         _cover?.Dispose();
         _cover = null;
@@ -109,8 +124,9 @@ internal sealed class MediaService
                 if (art == null || token.IsCancellationRequested) return;
                 UiThread.Run(() =>
                 {
-                    if (token.IsCancellationRequested || art.Full == _retiredArt || art.Full == Current.Art) return;
-                    _retiredArt = null;
+                    if (token.IsCancellationRequested || generation != _coverGeneration) return;
+                    _appliedCover = generation;
+                    if (art.Full == Current.Art) return;
                     // Merge into the latest sample, preserving seeks, pause and resolved video id.
                     Current = Current with { Art = art.Full, SmallArt = art.Small, Palette = art.Palette };
                     Log.Trace($"media: cover {Stopwatch.GetElapsedTime(started).TotalMilliseconds:0}ms");

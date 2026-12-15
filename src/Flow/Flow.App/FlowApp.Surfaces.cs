@@ -147,19 +147,20 @@ internal sealed partial class FlowApp
         Release(ref _panel, light ? 2 : 10);
         Release(ref _caption, light ? 1 : 5);
         Release(ref _stage, light ? .25 : 1);
-        Release(ref _home, light ? 2 : 10);
+        Release(ref _home, 1);
         Release(ref _menu, light ? 1 : 5);
         Release(ref _toast, light ? 1 : 5);
         Release(ref _widget, light ? 2 : 10);
         Release(ref _strip, light ? 2 : 10);
-        if (light) Release(ref _ctx, 2);
-        if (_island is { Persistent: false } && (light || !S.MediaFlyout && !S.UpNext))
-            Release(ref _island, light ? 1 : 5);
+        Release(ref _ctx, 1);
+        if (!S.IslandOn) Release(ref _island, 1);
         if (_picking == null)
         {
             for (var i = _pickers.Count - 1; i >= 0; i--)
                 if (Idle(_pickers[i], .25)) { _pickers[i].Close(); _pickers.RemoveAt(i); }
         }
+        foreach (var s in Live)
+            if (Idle(s, .5)) s.SuspendHidden();
         Log.Trace($"memory: idle sweep, {WebSurface.ControllerCount} controllers, {Live.Count(s => s.IsShown)} shown");
     }
 
@@ -168,7 +169,7 @@ internal sealed partial class FlowApp
     {
         bool CanWarm() => !_quitting && !_budget.Constrained && Live.Any(s => s.Presented);
         if (!CanWarm()) return;
-        if (S.MediaFlyout || S.UpNext) await ReadyAsync(Island);
+        if (S.IslandOn) await ReadyAsync(Island);
         if (CanWarm()) await ReadyAsync(ContextMenu);
     }
 
@@ -226,10 +227,20 @@ internal sealed partial class FlowApp
         try
         {
             if (await ReadyAsync(Panel) is not { } panel) return;
-            if (panel.IsShown && tab == null && !(fromLyrics && !panel.IsDocked)) { panel.Hide(); return; }
-            if (fromLyrics && !S.PanelDocked) { S.PanelDocked = true; FlowSettings.Save(); } // its button puts it back against it
-            panel.Open(tab, LyricsWindowShown);
-            LyricsWindowShown?.PanelShown(panel.IsShown);
+            var lyrics = LyricsWindowShown;
+            var rejoin = lyrics != null && !panel.IsDocked && !panel.WaitingForRoom;
+            if (panel.IsShown && tab == null && !rejoin && !panel.Minimized) { panel.Hide(); return; }
+            // Dragging away is a choice for this open panel. An explicit reopen
+            // beside visible lyrics must also recover older saved detached layouts.
+            if (lyrics != null && (fromLyrics || !panel.IsShown || rejoin) && !S.PanelDocked)
+            {
+                S.PanelDocked = true;
+                FlowSettings.Save();
+            }
+            if (lyrics is { Minimized: true }) lyrics.BringToFront();
+            if (panel.Minimized) panel.BringToFront();
+            panel.Open(tab, lyrics);
+            lyrics?.PanelShown(panel.IsShown);
         }
         catch (Exception ex) { Log.Write($"panel failed: {ex.Message}"); }
     }

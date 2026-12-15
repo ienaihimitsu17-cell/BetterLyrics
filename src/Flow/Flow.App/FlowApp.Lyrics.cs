@@ -10,14 +10,14 @@ internal sealed partial class FlowApp
 {
     LyricsService.Search? _search;
 
-    async Task LoadLyricsAsync(NowPlaying song, TrackContext track, bool refining = false)
+    async Task LoadLyricsAsync(NowPlaying song, TrackContext track, bool refining = false, bool fresh = false)
     {
         _lyricsCts?.Cancel();
         var cts = _lyricsCts = new CancellationTokenSource();
         if (!refining)
         {
             _search?.Cancel();
-            _search = null;
+            _search = fresh ? new LyricsService.Search { Fresh = true } : null;
             if (!song.IsPear) Lyrics.ForgetNext();
             SendLyrics(LyricsState.Loading(song.Key));
         }
@@ -230,6 +230,6 @@ internal sealed partial class FlowApp
         var song = Media.Current;
         if (string.IsNullOrEmpty(song.Title)) return;
         Lyrics.ClearPick(song);
-        _ = LoadLyricsAsync(song, _track);
+        _ = LoadLyricsAsync(song, _track, fresh: true);
     }
 }

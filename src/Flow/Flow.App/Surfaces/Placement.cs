@@ -17,7 +17,7 @@ internal static class Placement
 
     // Prefer the original position on either side. If neither fits, move the
     // pair together and take excess width from the lyrics first.
-    internal static (Native.RECT Lyrics, Native.RECT Panel)? Dock(Native.RECT work, Native.RECT lyrics, double scale, double panelWidth)
+    internal static (Native.RECT Lyrics, Native.RECT Panel)? Dock(Native.RECT work, Native.RECT lyrics, double scale, double panelWidth, bool? rightSide = null)
     {
         int Px(double css) => (int)Math.Round(css * scale);
         int gap = Px(PanelSurface.Gap), minPanel = Px(340), minLyrics = Px(420), minHeight = Px(420);
@@ -26,7 +26,9 @@ internal static class Placement
         var pw = Math.Clamp(Px(panelWidth), minPanel, available - minLyrics);
         var lw = Math.Clamp(lyrics.Width, minLyrics, available - pw);
         var h = Math.Clamp(lyrics.Height, minHeight, work.Height);
-        var right = lyrics.Left + lw + gap + pw <= work.Right || lyrics.Left - gap - pw < work.Left;
+        var fitsRight = lyrics.Left + lw + gap + pw <= work.Right;
+        var fitsLeft = lyrics.Left - gap - pw >= work.Left;
+        var right = rightSide == false ? !fitsLeft && fitsRight : fitsRight || !fitsLeft;
         var pair = Fit(work, right ? lyrics.Left : lyrics.Left - gap - pw, lyrics.Top, lw + gap + pw, h);
         return (Fit(work, right ? pair.Left : pair.Right - lw, pair.Top, lw, h),
             Fit(work, right ? pair.Right - pw : pair.Left, pair.Top, pw, h));

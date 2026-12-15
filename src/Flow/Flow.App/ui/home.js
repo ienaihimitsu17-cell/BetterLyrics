@@ -218,6 +218,7 @@
       }).join('')}</div></div>`).join('');
     const head = `<div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span><button class="link refresh" id="refreshFeed" aria-label="YouTube Music 추천을 새로 받기">${flow.icon('refresh', 12, 2.4)} 새로고침</button></div>`;
     $('#shelves').innerHTML = html ? head + html : head + `<div class="shelf"><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
+    flow.bindShelves($('#shelves'));
     refreshWatch = P.watchInView($('#refreshFeed'));
   });
   document.addEventListener('click', e => {

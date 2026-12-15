@@ -153,8 +153,13 @@
     bubble.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(y) + 'px)';
   }
 
+  let hints = true;
+  flow.on('theme', m => {
+    if (typeof m.hints === 'boolean') hints = m.hints;
+    if (!hints && owner) dismiss();
+  });
   function hint(e) {
-    if (e.buttons) return;
+    if (!hints || e.buttons) return;
     const el = e.target.closest?.('[aria-label]:not(svg):not(.interlude)');
     if (!el?.ariaLabel || el === owner || el.matches(':disabled,.off') || document.querySelector('.bar.dragging')) return;
     dismiss();

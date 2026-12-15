@@ -8,10 +8,13 @@ internal sealed partial class FlowApp
 {
     SongRecognizer.Match? _found;
 
+    public void DismissFound() => _found = null;
+
     public async void RecognizeNow()
     {
         if (_recognizing) return;
         _recognizing = true;
+        _found = null;
         Log.Write("recognize: listening");
         Flash(new { type = "flash", kind = "next", label = "듣는 중…", title = "지금 나오는 소리를 10초 들어요", artist = "", ms = 12000 });
         Broadcast(new { type = "recognizing", value = true });
@@ -22,12 +25,12 @@ internal sealed partial class FlowApp
             if (m != null)
             {
                 Flash(new { type = "flash", kind = "found", label = "찾았어요", title = m.Title, artist = m.Artist, image = m.Image, ms = 6500 });
-                _panel?.Post(new { type = "found", title = m.Title, artist = m.Artist, image = m.Image });
+                if (_panel is { IsShown: true }) _panel.Post(new { type = "found", title = m.Title, artist = m.Artist, image = m.Image });
             }
             else
             {
                 Flash(new { type = "flash", kind = "next", label = "못 찾았어요", title = err ?? "어떤 곡인지 찾지 못했어요", artist = "음악이 나오는 동안 다시 해 보세요", ms = 4000 });
-                _panel?.Post(new { type = "found", error = err ?? "어떤 곡인지 찾지 못했어요" });
+                if (_panel is { IsShown: true }) _panel.Post(new { type = "found", error = err ?? "어떤 곡인지 찾지 못했어요" });
             }
         }
         catch (Exception ex) { Log.Write($"recognize failed: {ex}"); }

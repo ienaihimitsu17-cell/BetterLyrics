@@ -45,6 +45,8 @@ internal sealed partial class FlowApp
         {
             surface.Post(SleepMessage());
             surface.Post(new { type = "recognizing", value = _recognizing });
+            if (_found is { } song)
+                surface.Post(new { type = "found", title = song.Title, artist = song.Artist, image = song.Image, replay = true });
             SendRecent(surface);
         }
     }

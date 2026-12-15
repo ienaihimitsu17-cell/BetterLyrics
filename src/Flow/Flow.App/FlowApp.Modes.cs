@@ -187,6 +187,7 @@ internal sealed partial class FlowApp
     {
         // A drop can change the default island monitor or put the card over a game.
         if (Fullscreen != null || (S.IslandOn && string.IsNullOrEmpty(S.IslandMonitor))) Arrange();
+        if (_settings is { IsShown: true }) PushSettings(_settings, false);
     }
 
     /// <summary>Once a second: full-screen apps, being away, and "일시정지하면 위젯 숨기기".</summary>

@@ -64,12 +64,13 @@ internal sealed partial class FlowApp
             if (_fix is { IsShown: true }) _ = LoadCandidatesAsync(_fix);
             if (now.IsPear)
             {
+                _ = RefreshLikedAsync(track);
+                _ = RefreshNextAsync(track);
                 if (identified == null) _ = IdentifyAsync(track);
                 else
                 {
                     _ = RememberSongAsync(track, identified);
                     _ = LoadSharpArtAsync(track, identified);
-                    _ = RefreshLikedAsync(track);
                 }
             }
             if (_panel is { IsShown: true }) { _ = SendQueueAsync(_panel); _ = SendRelatedAsync(_panel); }
@@ -154,12 +155,33 @@ internal sealed partial class FlowApp
     }
 
     // ---- sharp cover: Windows hands over a small thumbnail; Pear knows the full-size image ----
+    static double DurationMs(PearClient.SongRef song)
+    {
+        double seconds = 0;
+        foreach (var part in (song.Duration ?? "").Split(':'))
+        {
+            if (!int.TryParse(part, out var n) || n < 0) return 0;
+            seconds = seconds * 60 + n;
+        }
+        return seconds * 1000;
+    }
+
     static bool Matches(NowPlaying now, PearClient.SongRef song)
     {
         var title = LyricsConvert.NormalizeTitle(now.Title);
-        var artist = LyricsConvert.NormalizeArtists(now.Artist).FirstOrDefault();
-        return title.Length > 0 && title == LyricsConvert.NormalizeTitle(song.Title)
-            && artist != null && artist == LyricsConvert.NormalizeArtists(song.Artist).FirstOrDefault();
+        if (title.Length == 0 || title != LyricsConvert.NormalizeTitle(song.Title)) return false;
+        var a = LyricsConvert.NormalizeArtists(now.Artist);
+        var b = LyricsConvert.NormalizeArtists(song.Artist);
+        if (a.Length > 0 && b.Length > 0 && a[0] == b[0]) return true;
+        var duration = DurationMs(song);
+        if (now.DurationMs <= 0 || duration <= 0 || Math.Abs(now.DurationMs - duration) > 3000) return false;
+        // Co-credits may be in a different order. A missing or slightly misspelled
+        // credit needs a second stable id as well as a matching running time.
+        if (a.Length == 0 || b.Length == 0 || a.Intersect(b).Any()) return true;
+        // The lyric ranker also awards .85 for a one-letter substring. Don't
+        // accept such a coincidence as a recording match.
+        return a.Any(x => b.Any(y => Math.Min(x.Length, y.Length) >= 5 && Math.Abs(x.Length - y.Length) <= 1
+            && LyricsConvert.Match(x, y) >= .8));
     }
 
     async Task IdentifyAsync(TrackContext track, bool recheck = false)
@@ -167,14 +189,21 @@ internal sealed partial class FlowApp
         // Pear can lag Windows at a skip. Share the validated id with lyrics,
         // history and cover art, including when only the recording changed.
         var probe = ++track.Probe;
-        for (var i = 0; i < 8; i++)
+        string? candidate = null;
+        for (var i = 0; i < 10; i++)
         {
-            await Task.Delay(i == 0 ? (recheck ? 450 : 80) : 400);
+            await Task.Delay(i == 0 ? (recheck ? 450 : 80) : i < 7 ? 400 : 1500);
             if (!Current(track) || probe != track.Probe) return;
             var info = await Pear.CurrentSongAsync();
             if (!Current(track) || probe != track.Probe) return;
             var now = Media.Current;
-            if (info == null || !Matches(now, info)) continue;
+            if (info == null || !Matches(now, info)) { candidate = null; continue; }
+            var first = LyricsConvert.NormalizeArtists(now.Artist).FirstOrDefault();
+            if ((first == null || first != LyricsConvert.NormalizeArtists(info.Artist).FirstOrDefault()) && candidate != info.VideoId)
+            {
+                candidate = info.VideoId;
+                continue;
+            }
             if (now.VideoId != info.VideoId) OnSongChanged(Media.Identify(info.VideoId), info);
             else if (track.Info == null)
             {
@@ -249,7 +278,6 @@ internal sealed partial class FlowApp
                 if (msg.GetProperty("revision").GetInt32() == _lyricsRevision)
                     NudgeOffset(msg.GetProperty("delta").GetDouble(), flash: true);
                 return true;
-            case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +4 : -4, flash: true); return true;
             case "volumeStep" when msg.TryGetProperty("d", out var d) && d.TryGetInt32(out var step): _ = NudgeVolumeAsync(step, flash: true); return true;
             case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean()); return true;
             case "like": _ = LikeAsync(); return true;

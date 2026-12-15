@@ -103,6 +103,7 @@ internal abstract partial class WebSurface
 
     public nint Hwnd { get; }
     public bool IsShown { get; private set; }
+    public bool Minimized => IsShown && IsIconic(Hwnd);
     public bool IsClosed { get; private set; }
     public bool WasShown { get; private set; }
     public int LyricsVersion { get; set; }
@@ -524,14 +525,20 @@ internal abstract partial class WebSurface
         ShowWindow(Hwnd, Native.SW_HIDE);
         SetVisible(false); // the engine stops drawing while hidden
         SetMemoryLow(true);
-        if (_opt.AppWindow && IsReady)
+        if (_opt.AppWindow) SuspendHidden();
+    }
+
+    bool _suspending;
+    public async void SuspendHidden()
+    {
+        if (_suspending || IsShown || !IsReady) return;
+        _suspending = true;
+        try
         {
-            try
-            {
-                if (Core != null && await Core.TrySuspendAsync() && IsShown) Wake(); // shown during suspend
-            }
-            catch (Exception) { }
+            if (Core is { IsSuspended: false } core && await core.TrySuspendAsync() && IsShown) Wake();
         }
+        catch (Exception) { } // renderer lost or shown during suspend
+        finally { _suspending = false; }
     }
 
     /// <summary>Hides at once, without the fade (used when another screen replaces this one).</summary>

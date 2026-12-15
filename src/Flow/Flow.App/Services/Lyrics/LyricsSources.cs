@@ -237,13 +237,17 @@ internal sealed class LocalSource : ILyricsSource
     DateTime _expires;
     string? _folder;
 
+    int _revision, _listed;
+    public void Invalidate() => Interlocked.Increment(ref _revision);
+
     // Publish only complete listings. A cancelled scan must not leave half a directory cached.
     List<(string Path, string Name, string Title)> Files(string folder, CancellationToken ct)
     {
         _gate.Wait(ct);
         try
         {
-            if (_folder == folder && DateTime.UtcNow < _expires) return _files;
+            var revision = Volatile.Read(ref _revision);
+            if (_listed == revision && _folder == folder && DateTime.UtcNow < _expires) return _files;
             var files = new List<(string, string, string)>();
             var ttml = new List<(string, string, string)>();
             var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 6 };
@@ -260,6 +264,7 @@ internal sealed class LocalSource : ILyricsSource
             }
             ct.ThrowIfCancellationRequested();
             files.AddRange(ttml); // keep LRC first on equal scores
+            _listed = revision;
             _folder = folder;
             _expires = DateTime.UtcNow.AddMinutes(1);
             return _files = files;

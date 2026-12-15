@@ -114,7 +114,7 @@
     $('#screens').innerHTML = mons.map((m, i) => {
       const ratio = m.h / m.w, w = 230, h = Math.round(Math.max(90, Math.min(160, w * ratio)));
       const tags = [m.device === onA && 'A 바탕화면 가사', m.device === onC && mons.length > 1 && 'C 게임 자막'].filter(Boolean);
-      return `<div class="scr"><div class="box" style="height:${h}px">${tags.length ? `<span class="g">${tags.join(' · ')}</span>` : ''}${m.device === onB ? '<div class="w">B 위젯</div><div class="tb">작업표시줄 가사</div>' : ''}${m.device === onC && mons.length > 1 ? '<div class="cap"></div>' : ''}</div><span>${pos(i)}${flow.esc(m.name)}${m.primary ? ' · 주 모니터' : ''}</span></div>`;
+      return `<div class="scr"><div class="box" style="height:${h}px">${tags.length ? `<span class="g">${tags.join(' · ')}</span>` : ''}${m.device === (S.widgetMonitor || onB) ? '<div class="w">B 위젯</div>' : ''}${m.device === (S.stripMonitor || onB) ? '<div class="tb">작업표시줄 가사</div>' : ''}${m.device === onC && mons.length > 1 ? '<div class="cap"></div>' : ''}</div><span>${pos(i)}${flow.esc(m.name)}${m.primary ? ' · 주 모니터' : ''}</span></div>`;
     }).join('') || '<div class="note">모니터 정보를 읽는 중…</div>';
     const pick = (box, field, key) => {
       box.innerHTML = `<button class="pill${!S[field] ? ' on' : ''}" data-v="">자동</button>` + mons.map(m => `<button class="pill${S[field] === m.device ? ' on' : ''}" data-v="${flow.esc(m.device)}">${flow.esc(m.name)}</button>`).join('');

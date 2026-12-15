@@ -82,6 +82,7 @@ internal sealed partial class LyricsService
     internal sealed class Search(bool speculative = false)
     {
         public bool Speculative => speculative;
+        public bool Fresh { get; init; }
         readonly CancellationTokenSource _stop = new();
         readonly Dictionary<LyricsSource, Task<List<LyricsResult>>> _jobs = [];
 
@@ -147,6 +148,7 @@ internal sealed partial class LyricsService
 
     public Search Begin(NowPlaying song, Search? previous)
     {
+        if (previous is { Fresh: true }) return previous;
         if (song.VideoId != null && _next is { } next)
         {
             _next = null;
@@ -179,7 +181,7 @@ internal sealed partial class LyricsService
             using var registration = search == null ? ct.Register(jobs.Cancel) : default;
             var q = Query(song);
             if (pick != null && await FromPickAsync(q, ct) is { } picked) return new LyricsState(q.Key, picked, "ok");
-            if (FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached && !IsRomanized(cached, q))
+            if (!jobs.Fresh && FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached && !IsRomanized(cached, q))
                 return new LyricsState(q.Key, cached, "ok");
             if (predicted) await Task.Delay(200, ct);
             return await FindAsync(q, song.RecordingKey, jobs, order, epoch, preview, ct);
@@ -330,6 +332,7 @@ internal sealed partial class LyricsService
     public void ClearPick(NowPlaying song)
     {
         var key = song.Key;
+        if (_sources.GetValueOrDefault(LyricsSource.Local) is LocalSource local) local.Invalidate();
         if (_prefs.Picks.Remove(key)) SavePrefs();
         lock (_cacheEpoch)
         {

@@ -1,5 +1,5 @@
 // Shared by every Flow screen: song state, the clock, progress bars, lyrics timing, and the controls
-// (play, prev/next, like, seek bar, volume bar, mouse wheel). Screens only decide how things look.
+// (play, prev/next, like, seek bar, volume bar, keyboard). Screens only decide how things look.
 //
 // The lyric timer follows line boundaries. The clock and progress bars share a slower tick so a song
 // does not keep the compositor busy for a fraction of a pixel per frame.

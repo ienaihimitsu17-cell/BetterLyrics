@@ -295,6 +295,7 @@
 </div>
 <script src="flow.js"></script>
 <script src="player.js"></script>
+<script src="shelves.js"></script>
 <script src="lyrics.js"></script>
 <script src="mood.js"></script>
 <script>
@@ -327,10 +328,10 @@
     $('fta').textContent = m.error ? '음악이 나오는 동안 다시 해 보세요' : m.artist || '';
     $('fcv').style.backgroundImage = m.image ? `url("${String(m.image).replace(/"/g, '%22')}")` : '';
     f.hidden = false;
-    if (tab !== 'now') go('now');
+    if (!m.replay && tab !== 'now') go('now');
   });
   $('fplay').addEventListener('click', () => flow.send('playFound'));
-  $('fx').addEventListener('click', () => { $('found').hidden = true; });
+  $('fx').addEventListener('click', () => { $('found').hidden = true; flow.send('dismissFound'); });
 
   // ---------- 잠자기 타이머 ----------
   let sleep = { on: false }, sleepTick = 0;
@@ -430,6 +431,7 @@
     if (!(m.shelves || []).length) { $('shelves').innerHTML = `<div class="msg">${m.error ? 'Pear에 연결되면 YouTube Music 추천이 여기 떠요.' : '추천이 아직 없어요.'}</div>`; return; }
     shelvesLoaded = true;
     $('shelves').innerHTML = m.shelves.map(sh => `<div class="shelf"><h3 style="margin-top:14px">${esc(sh.title)}</h3><div class="hrow">${sh.items.map(it => itemHtml(it, keep(it))).join('')}</div></div>`).join('');
+    flow.bindShelves($('shelves'));
   });
   $('refresh').addEventListener('click', () => { $('refresh').classList.add('spin'); flow.send('refreshFeed'); });
   const clickItem = it => {

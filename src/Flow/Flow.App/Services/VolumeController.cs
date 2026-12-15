@@ -149,7 +149,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
 
     public async Task RefreshAsync(int retries = 0)
     {
-        if (!IsPear || _pending != null || Fading || _fadeReading) return;
+        if (!IsPear || _pending != null || Fading || _fadeReading || _stepRead == _read) return;
         var generation = Generation;
         for (var i = 0; ; i++)
         {
@@ -164,13 +164,23 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
             // An empty report is not permission to write an old saved level.
             if (i >= retries) return;
             await Task.Delay(5000);
-            if (generation != Generation || _pending != null || Fading || _fadeReading || Level != null) return;
+            if (generation != Generation || _pending != null || Fading || _fadeReading || _stepRead == _read || Level != null) return;
         }
     }
 
-    public async Task NudgeAsync(int step)
+    long _stepRead = -1;
+    int _steps;
+
+    public async Task<bool> NudgeAsync(int step)
     {
-        if (!IsPear) return;
+        if (!IsPear) return false;
+        // One fresh sample for a burst of relative commands. An absolute command
+        // invalidates the whole burst by advancing _read, just like a player switch.
+        if (_stepRead == _read)
+        {
+            _steps += step;
+            return false;
+        }
         var generation = Generation;
         var id = _id;
         var level = Level;
@@ -179,15 +189,21 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         var pending = _pending != null;
         if (step < 0 || (!pending && (Fading || level == null || DateTime.UtcNow - ObservedAt > TimeSpan.FromSeconds(3))))
         {
-            var read = ++_read;
+            var read = _stepRead = ++_read;
+            _steps = step;
             var r = await ReadAsync();
-            if (generation != Generation || id != _id || read != _read || !Valid(r) || r is not { Level: int current } report) return;
+            if (_stepRead != read) return false;
+            _stepRead = -1;
+            step = _steps;
+            if (step == 0) return false;
+            if (generation != Generation || id != _id || read != _read || !Valid(r) || r is not { Level: int current } report) return false;
             if (Fading || pending) level = Math.Min(current, level ?? current);
             else { Observe(report); level = current; }
-            if (report.Muted && step < 0) return;
+            if (report.Muted && step < 0) return false;
         }
-        if (level is int value && !(Muted && step < 0))
-            await SetAsync(Math.Clamp(value + step, 0, 100), true, show: true);
+        if (level is not int value || (Muted && step < 0)) return false;
+        await SetAsync(Math.Clamp(value + step, 0, 100), true, show: true);
+        return true;
     }
 
     public Task SetAsync(int value, bool final, bool show = false)
@@ -226,7 +242,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     // never send an upward step if the user or another fader lowered the output.
     public async Task FadeAsync(double fraction)
     {
-        if (!IsPear || _fadeCancelled || AwaitingPause || _pending != null || _fadeReading) return;
+        if (!IsPear || _fadeCancelled || AwaitingPause || _pending != null || _fadeReading || _stepRead == _read) return;
         var read = ++_read;
         _fadeReading = true;
         var r = await ReadAsync();
