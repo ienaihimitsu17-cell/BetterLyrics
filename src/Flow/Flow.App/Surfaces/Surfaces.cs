@@ -534,10 +534,11 @@ internal sealed class IslandSurface : WebSurface
 
     static FlowSettings S => FlowSettings.Current;
 
-    // Where it may rest. Left–right: it snaps to tenths of the monitor's width (½ is the original spot), but only
+    // Where it may rest. Left–right: it snaps to sixths of the monitor's width (½ is the original spot), but only
     // when dropped close to one; anywhere else it stays where it was put. Up–down: free, a little magnet to the
     // top and bottom edges. The half of the screen it is in decides whether it grows downward or upward.
     const double SnapDrop = 100; // how close (CSS px) to a spot or an edge counts as "near" when it is let go
+    const int Divisions = 6;     // resting spots across the width: 1/6 … 5/6 (fewer, wider apart)
 
     (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom, double offY)
     {
@@ -567,8 +568,8 @@ internal sealed class IslandSurface : WebSurface
         var work = screen.Work;
         var cx = (rect.Left + rect.Right) / 2.0;
         var fx = (cx - work.Left) / Math.Max(1, work.Width);
-        var nearest = Math.Round(fx * 10) / 10;                 // tenths of the width
-        nearest = Math.Clamp(nearest, 0.1, 0.9);
+        var nearest = Math.Round(fx * Divisions) / Divisions;   // sixths of the width (½ is the original spot)
+        nearest = Math.Clamp(nearest, 1.0 / Divisions, 1 - 1.0 / Divisions);
         if (Math.Abs((nearest - fx) * work.Width) <= snap * sc) fx = nearest;
         var bottom = (rect.Top + rect.Bottom) / 2.0 > (work.Top + work.Bottom) / 2.0;
         var offY = (bottom ? work.Bottom - rect.Bottom : rect.Top - work.Top) / sc;
