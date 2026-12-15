@@ -95,12 +95,20 @@ internal static partial class Audio
         try
         {
             var en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
-            return en.GetDefaultAudioEndpoint(eRender, eMultimedia, out var dev) == 0 ? dev : null;
+            try { return en.GetDefaultAudioEndpoint(eRender, eMultimedia, out var dev) == 0 ? dev : null; }
+            finally { Marshal.ReleaseComObject(en); }
         }
         catch (Exception) { return null; }
     }
 
+    static string? DeviceId(IMMDevice dev)
+    {
+        try { return dev.GetId(out var id) == 0 ? id : null; }
+        catch (Exception) { return null; }
+    }
+
     // ---------------------------------------------------------------- speaker volume
+    static string? _endpointId;
     static IAudioEndpointVolume? _endpoint;
     static VolumeCallback? _callback;
 
@@ -121,12 +129,22 @@ internal static partial class Audio
             if (dev == null) return null;
             var iid = typeof(IAudioEndpointVolume).GUID;
             if (dev.Activate(ref iid, CLSCTX_ALL, 0, out var o) != 0) return null;
+            _endpointId = DeviceId(dev);
             _endpoint = (IAudioEndpointVolume)o;
             _callback = new VolumeCallback();
             _endpoint.RegisterControlChangeNotify(_callback);
             return _endpoint;
         }
         catch (Exception ex) { Log.Write($"speaker volume unavailable: {ex.Message}"); return null; }
+    }
+
+    static void CheckEndpoint(string? id)
+    {
+        if (_endpoint == null || id == _endpointId) return;
+        try { if (_callback != null) _endpoint.UnregisterControlChangeNotify(_callback); }
+        catch (Exception) { }
+        _endpoint = null;
+        Endpoint();
     }
 
     /// <summary>Starts listening for speaker volume changes (keyboard keys, Bluetooth headphones, the tray…).</summary>
@@ -153,14 +171,43 @@ internal static partial class Audio
     /// </summary>
     public static Loopback StartLoopback(Action<float[], int, int> onSamples) => new(onSamples);
 
+    // Keep only packet energy for the last few seconds. Squaring before mixing channels
+    // avoids reporting silence for out-of-phase stereo. No audio samples are retained.
+    internal sealed class MixHistory
+    {
+        public volatile string? Device;
+        readonly Queue<(long At, double Energy, int Count)> _packets = new();
+        public void Add(long at, double energy, int count)
+        {
+            lock (_packets)
+            {
+                while (_packets.TryPeek(out var p) && p.At < at - 4000) _packets.Dequeue();
+                if (count > 0 && double.IsFinite(energy) && energy > count * 1e-10)
+                    _packets.Enqueue((at, energy, count));
+            }
+        }
+
+        public double? At(long at)
+        {
+            double energy = 0;
+            int count = 0;
+            lock (_packets)
+                foreach (var p in _packets)
+                    if (p.At > at - 400 && p.At <= at) { energy += p.Energy; count += p.Count; }
+            return count == 0 ? null : 10 * Math.Log10(energy / count);
+        }
+    }
+
     internal sealed class Loopback : IDisposable
     {
-        readonly Action<float[], int, int> _onSamples;
+        readonly Action<float[], int, int>? _onSamples;
+        readonly MixHistory? _history;
         volatile bool _stop;
-        public bool Failed { get; private set; }
+        public volatile bool Failed;
 
-        public Loopback(Action<float[], int, int> onSamples)
+        public Loopback(Action<float[], int, int>? onSamples, MixHistory? history = null)
         {
+            _history = history;
             _onSamples = onSamples;
             // everything Core Audio happens on this one (multithreaded) thread
             new Thread(Run) { IsBackground = true, Name = "Flow loopback", Priority = ThreadPriority.AboveNormal }.Start();
@@ -169,9 +216,11 @@ internal static partial class Audio
         void Run()
         {
             IAudioClient? client = null;
+            IMMDevice? dev = null;
+            IAudioCaptureClient? capture = null;
             try
             {
-                var dev = DefaultSpeakers();
+                dev = DefaultSpeakers();
                 if (dev == null) { Failed = true; return; }
                 var iid = typeof(IAudioClient).GUID;
                 if (dev.Activate(ref iid, CLSCTX_ALL, 0, out var o) != 0) { Failed = true; return; }
@@ -195,19 +244,61 @@ internal static partial class Audio
                 finally { Marshal.FreeCoTaskMem(fmt); }
                 var cid = typeof(IAudioCaptureClient).GUID;
                 if (client.GetService(ref cid, out var c) != 0) { Failed = true; return; }
-                var capture = (IAudioCaptureClient)c;
+                capture = (IAudioCaptureClient)c;
                 if (client.Start() != 0) { Failed = true; return; }
 
+                var nextCheck = Environment.TickCount64 + 1500;
+                if (_history != null)
+                {
+                    var id = _history.Device = DeviceId(dev);
+                    UiThread.Run(() => CheckEndpoint(id));
+                }
                 var mono = new float[4096];
                 while (!_stop)
                 {
                     Thread.Sleep(15);
-                    while (!_stop && capture.GetNextPacketSize(out var packet) == 0 && packet > 0)
+                    if (_history != null && Environment.TickCount64 >= nextCheck)
                     {
+                        nextCheck = Environment.TickCount64 + 1500;
+                        var current = DefaultSpeakers();
+                        try
+                        {
+                            if (current == null || DeviceId(current) != _history.Device)
+                            {
+                                Log.Write("volume: default endpoint changed, restarting meter");
+                                Failed = true;
+                                return;
+                            }
+                        }
+                        finally { if (current != null) Marshal.ReleaseComObject(current); }
+                    }
+                    while (!_stop)
+                    {
+                        if (capture.GetNextPacketSize(out var packet) != 0) { Failed = true; return; }
+                        if (packet == 0) break;
                         if (capture.GetBuffer(out var data, out var frames, out var flags, out _, out _) != 0) break;
                         var n = (int)frames;
                         if (mono.Length < n) mono = new float[n];
                         const uint AUDCLNT_BUFFERFLAGS_SILENT = 2;
+                        if (_history != null)
+                        {
+                            var count = n * channels;
+                            double energy = 0;
+                            if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0)
+                            {
+                                unsafe
+                                {
+                                    for (var i = 0; i < count; i++)
+                                    {
+                                        double v = isFloat ? ((float*)data)[i] : ((short*)data)[i] / 32768.0;
+                                        energy += v * v;
+                                    }
+                                }
+                            }
+                            capture.ReleaseBuffer(frames);
+                            _history.Add(Environment.TickCount64, energy, count);
+                            continue;
+                        }
                         if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) Array.Clear(mono, 0, n);
                         else unsafe
                         {
@@ -223,12 +314,18 @@ internal static partial class Audio
                             }
                         }
                         capture.ReleaseBuffer(frames);
-                        try { _onSamples(mono, n, rate); } catch (Exception ex) { Log.Write($"loopback consumer failed: {ex.Message}"); }
+                        try { _onSamples!(mono, n, rate); } catch (Exception ex) { Log.Write($"loopback consumer failed: {ex.Message}"); }
                     }
                 }
             }
             catch (Exception ex) { Log.Write($"loopback failed: {ex.Message}"); Failed = true; }
-            finally { try { client?.Stop(); } catch (Exception) { } }
+            finally
+            {
+                try { client?.Stop(); } catch (Exception) { }
+                if (capture != null) Marshal.ReleaseComObject(capture);
+                if (client != null) Marshal.ReleaseComObject(client);
+                if (dev != null) Marshal.ReleaseComObject(dev);
+            }
         }
 
         public void Dispose() => _stop = true;

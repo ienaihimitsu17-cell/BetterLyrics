@@ -83,7 +83,7 @@ internal sealed partial class FlowApp
     }
 
     enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit, HideWidget, Panel,
-        SleepOff, Sleep15, Sleep30, Sleep45, Sleep60, Sleep90, SleepSong, Recognize, IslandToggle, StripToggle, WidgetToggle }
+        SleepOff, Sleep15, Sleep30, Sleep45, Sleep60, Sleep90, SleepSong, Recognize, IslandToggle, StripToggle, WidgetToggle, VolumeTest, WidgetPanel }
 
     // ---------------------------------------------------------------- 따라갈 플레이어
     Services.MenuItem PlayerMenu()
@@ -151,7 +151,7 @@ internal sealed partial class FlowApp
         var items = new List<Services.MenuItem>
         {
             new((int)Cmd.Home, "메인 메뉴 열기"),
-            new((int)Cmd.Panel, "음악 패널 (대기열 · 내 음악)"),
+            new((int)Cmd.WidgetPanel, "음악 패널 (대기열 · 내 음악)"),
             new((int)Cmd.LyricsWindow, "가사 창 열기"),
             new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"),
             SleepMenu(),
@@ -224,6 +224,7 @@ internal sealed partial class FlowApp
             new((int)Cmd.Tour, "1분 둘러보기"),
             Services.MenuItem.Separator,
             new((int)Cmd.Usage, $"사용량 · {Meter.Last.Short}"),
+            new((int)Cmd.VolumeTest, "음량 진단 (15초)"),
             new((int)Cmd.Logs, "로그 폴더 열기"),
             Services.MenuItem.Separator,
             new((int)Cmd.Quit, "Flow 끝내기"),
@@ -235,6 +236,7 @@ internal sealed partial class FlowApp
     {
         switch (cmd)
         {
+            case Cmd.VolumeTest: DiagnoseVolume(); break;
             case Cmd.Home: ShowHome(); break;
             case Cmd.ModeA: RequestMode("A"); break;
             case Cmd.ModeB: RequestMode("B"); break;
@@ -265,6 +267,7 @@ internal sealed partial class FlowApp
             case Cmd.Quit: Quit(); break;
             case Cmd.HideWidget: HideWidget(); break;
             case Cmd.Panel: TogglePanel("now"); break;
+            case Cmd.WidgetPanel: TogglePanel("now", from: _widget is { IsShown: true } ? _widget : null); break;
             case Cmd.SleepOff: SetSleep(0); break;
             case Cmd.Sleep15: SetSleep(15); break;
             case Cmd.Sleep30: SetSleep(30); break;

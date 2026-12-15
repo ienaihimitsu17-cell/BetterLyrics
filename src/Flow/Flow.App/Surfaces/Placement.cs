@@ -34,6 +34,37 @@ internal static class Placement
             Fit(work, right ? pair.Right - pw : pair.Left, pair.Top, pw, h));
     }
 
+    // The widget stays at its saved anchor. Shrink only the panel and only when
+    // needed. Empty space above the card must still allow access to its hover bar.
+    internal enum Side { Left, Right, Above, Below }
+    internal static IEnumerable<(Side Side, Native.RECT Rect)> Adjacent(Native.RECT work, Native.RECT card,
+        double scale, double width, double height, bool widget)
+    {
+        int Px(double css) => (int)Math.Round(css * scale);
+        var gap = Px(PanelSurface.Gap);
+        int w = Px(Math.Max(340, width)), h = Px(Math.Max(420, height));
+        var top = widget ? card.Bottom - h : card.Top;
+        int left = card.Left - gap - work.Left, right = work.Right - card.Right - gap;
+        foreach (var side in left > right ? new[] { Side.Left, Side.Right } : new[] { Side.Right, Side.Left })
+        {
+            var available = side == Side.Left ? left : right;
+            if (available < Px(340)) continue;
+            var pw = Math.Min(w, available);
+            var x = side == Side.Left ? card.Left - gap - pw : card.Right + gap;
+            yield return (side, Fit(work, x, top, pw, h));
+        }
+        var x0 = card.Right - w;
+        var above = card.Top - gap - (widget ? Px(WidgetSurface.Pad) : 0);
+        if (above - work.Top >= Px(420))
+        {
+            var ph = Math.Min(h, above - work.Top);
+            yield return (Side.Above, Fit(work, x0, above - ph, w, ph));
+        }
+        var below = card.Bottom + gap;
+        if (work.Bottom - below >= Px(420))
+            yield return (Side.Below, Fit(work, x0, below, w, Math.Min(h, work.Bottom - below)));
+    }
+
     internal static TaskbarEdge Edge(Native.RECT screen, Native.RECT bar)
     {
         if (bar.Width <= 0 || bar.Height <= 0) return TaskbarEdge.None;

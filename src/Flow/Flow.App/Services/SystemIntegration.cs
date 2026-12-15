@@ -24,7 +24,9 @@ internal static class PearProcess
     {
         try
         {
-            if (IsRunning() || !Installed) return;
+            if (!Installed) return;
+            if (IsRunning()) { Log.Write("Pear already running; leaving resumeOnStart unchanged"); return; }
+            PearPlugins.DisableResume();
             Process.Start(new ProcessStartInfo(ExecutablePath, hidden ? "--hidden" : "") { UseShellExecute = false })?.Dispose();
             Log.Write($"started Pear{(hidden ? " hidden" : "")}");
         }
@@ -47,7 +49,9 @@ internal static class PearProcess
     {
         try
         {
-            if (Installed) Process.Start(new ProcessStartInfo(ExecutablePath) { UseShellExecute = false })?.Dispose();
+            if (!Installed) return;
+            if (!IsRunning()) EnsureRunning(hidden: false);
+            else Process.Start(new ProcessStartInfo(ExecutablePath) { UseShellExecute = false })?.Dispose();
         }
         catch (Exception ex) { Log.Write($"could not show Pear: {ex.Message}"); }
     }
@@ -130,6 +134,33 @@ internal static class PearPlugins
         catch (Exception ex) { return $"Pear settings unreadable: {ex.Message}"; }
     }
 
+    // A saved /watch URL starts playing as soon as Pear navigates to it. Flow keeps
+    // its own continue card and never needs to clear the saved URL or pause another instance.
+    internal static void DisableResume()
+    {
+        try
+        {
+            var path = ConfigPath;
+            var root = File.Exists(path) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject() : new();
+            var options = (root["options"] ??= new System.Text.Json.Nodes.JsonObject()).AsObject();
+            if (options["resumeOnStart"]?.GetValue<bool>() != false)
+            {
+                options["resumeOnStart"] = false;
+                Save(path, root);
+            }
+            Log.Write("Pear launch: options.resumeOnStart=false");
+        }
+        catch (Exception ex) { Log.Write($"Pear launch: could not disable resumeOnStart ({ex.GetType().Name})"); }
+    }
+
+    static void Save(string path, System.Text.Json.Nodes.JsonObject root)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp = path + ".flow-tmp";
+        File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        File.Move(tmp, path, overwrite: true);
+    }
+
     // Pear can advance to the next song well before the timeline reaches zero.
     // Its advanced settings use seconds for that lead but milliseconds for fades.
     public static (double LeadMs, double FadeMs) CrossfadeWindow()
@@ -191,10 +222,7 @@ internal static class PearPlugins
             var plugin = plugins[id] as System.Text.Json.Nodes.JsonObject ?? [];
             plugins[id] = plugin;
             plugin["enabled"] = on;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var tmp = path + ".flow-tmp";
-            File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-            File.Move(tmp, path, overwrite: true);
+            Save(path, root);
             ok = true;
             Log.Write($"Pear plugin {id}: {(on ? "on" : "off")} ({path})");
         }

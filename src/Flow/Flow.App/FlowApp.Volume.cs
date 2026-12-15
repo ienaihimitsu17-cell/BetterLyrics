@@ -6,10 +6,75 @@ namespace Flow;
 internal sealed partial class FlowApp
 {
     bool _showingFade;
+    SessionVolume _sessions = null!;
+    readonly Audio.MixHistory _mix = new();
+    Audio.Loopback? _monitor;
+    CancellationTokenSource? _testCancel;
+    Task? _testRun;
+    int? _testLevel;
+
+    void WatchMix()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        if (!_quitting && Media.Current.Playing)
+        {
+            if (_monitor == null || _monitor.Failed)
+            {
+                _testCancel?.Cancel();
+                _monitor = new Audio.Loopback(null, _mix);
+            }
+        }
+        else { _monitor?.Dispose(); _monitor = null; }
+    }
+
+    string MixAt(long at)
+    {
+        var db = _mix.At(at);
+        var v = Audio.SpeakerVolume();
+        return $"output={_mix.Device?.GetHashCode():x8} systemMix={(db == null ? "unavailable" : $"{db:F1}dBFS")} defaultEndpoint={v?.Level} endpointMuted={v?.Muted}";
+    }
+
+    void DiagnoseVolume()
+    {
+        if (_testRun is { IsCompleted: false }) return;
+        _testRun = DiagnoseAsync();
+    }
+
+    async Task DiagnoseAsync()
+    {
+        void Notify(string text)
+        {
+            Log.Write($"volume test verdict: {text}");
+            if (!_quitting && Screens.Available) Toast?.Pop(Screens.Roles().Work, S.ToastPosition, text);
+        }
+
+        if (!Media.Current.IsPear || !Media.Current.Playing || _volume.Output is null || _volume.Muted ||
+            _volume.Fading || _volume.Recovery != null || _volume.AwaitingPause || _volume.Pending || _monitor is not { Failed: false })
+        {
+            Notify("Pear 재생 중에 다시 시도해 주세요");
+            return;
+        }
+        using var cancel = _testCancel = new();
+        try
+        {
+            Log.Write($"volume test started displayed={_volume.Output} playing=true crossfade={_volume.Crossfade} {_sessions.Diagnostics}");
+            var result = await _sessions.TestAsync(_mix, Audio.SpeakerVolume,
+                level => { _testLevel = level; ShowVolume(false); }, cancel.Token);
+            Notify(result);
+        }
+        catch (OperationCanceledException) { Notify("음량 진단을 중단했어요"); }
+        catch (Exception ex) { Log.Write($"volume test failed ({ex.GetType().Name})"); Notify("음량을 측정하지 못했어요"); }
+        finally
+        {
+            _testCancel = null;
+            _testLevel = null;
+            if (!_quitting) { ShowVolume(false); _ = _volume.RefreshAsync(); }
+        }
+    }
 
     void ShowVolume(bool show)
     {
-        var value = _volume.Output;
+        var value = _testLevel ?? _volume.Output;
         var muted = _volume.Muted;
         var pending = _volume.Pending;
         var fading = _volume.Fading;
@@ -32,6 +97,7 @@ internal sealed partial class FlowApp
         int tick = 0;
         _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(1), () =>
         {
+            if (_monitor?.Failed == true && ++tick % 3 == 0) WatchMix();
             if (!_quitting && Media.Current.IsPear && (Media.Current.Playing || (++tick % 4 == 0 && Live.Any(x => x.IsShown))))
                 _ = _volume.RefreshAsync();
         });
@@ -43,11 +109,29 @@ internal sealed partial class FlowApp
         Native.keybd_event(key, 0, 2 /* KEYUP */, 0);
     }
 
-    public Task ToggleMuteAsync()
+    long _systemInput;
+    async void SystemInput(string source, string request)
     {
+        var at = Environment.TickCount64;
+        var id = ++_systemInput;
+        Log.Write($"volume system #{id} issued source={source} request={request} playing={Media.Current.Playing} -1s {MixAt(at - 1000)}");
+        await Task.Delay(1500);
+        if (!_quitting) Log.Write($"volume system #{id} +1.5s latest=#{_systemInput} {MixAt(at + 1500)}");
+    }
+
+    void VolumeInput(string source, string request)
+    {
+        _testCancel?.Cancel();
+        if (!Media.Current.IsPear) SystemInput(source, request);
+        else Log.Write($"volume input source={source} request={request} route=pear displayed={_testLevel ?? _volume.Output}");
+    }
+
+    public Task ToggleMuteAsync(string source = "keys")
+    {
+        VolumeInput(source, "mute");
         if (Media.Current.IsPear)
         {
-            var write = _volume.ToggleAsync();
+            var write = _volume.ToggleAsync(source);
             FlashPearVolume();
             return write;
         }
@@ -55,20 +139,31 @@ internal sealed partial class FlowApp
         return Task.CompletedTask;
     }
 
-    public async Task NudgeVolumeAsync(int step, bool flash = false)
+    public async Task NudgeVolumeAsync(int step, bool flash = false, string source = "keys")
     {
+        var testLevel = _testLevel;
+        VolumeInput(source, $"step {step}");
+        if (testLevel is int current && Media.Current.IsPear)
+        {
+            _testLevel = null;
+            await _volume.SetAsync(Math.Clamp(current + step, 0, 100), true, show: true, source: source);
+            if (flash) FlashPearVolume();
+            return;
+        }
         if (!Media.Current.IsPear)
         {
             SystemVolumeKey(step > 0 ? (byte)0xAF : (byte)0xAE);
             return;
         }
-        if (await _volume.NudgeAsync(step) && flash) FlashPearVolume();
+        if (await _volume.NudgeAsync(step, source) && flash) FlashPearVolume();
     }
 
-    public Task SetVolumeAsync(int value, bool final)
+    public Task SetVolumeAsync(int value, bool final, string source = "bar")
     {
+        VolumeInput(source, $"{value} final={final}");
+        _testLevel = null;
         if (!Media.Current.IsPear) return Task.CompletedTask;
-        var write = _volume.SetAsync(value, final);
+        var write = _volume.SetAsync(value, final, source: source);
         if (final) FlashPearVolume();
         return write;
     }

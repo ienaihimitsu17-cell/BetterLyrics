@@ -179,6 +179,7 @@ internal sealed partial class FlowApp
     {
         if (_quitting) return;
         var home = Surface(ref _home, () => new HomeSurface(this), () => OpenHome(intro));
+        home?.ClaimLaunch();
         if (intro) home?.Show(new { type = "intro" });
         else home?.BringToFront();
     }
@@ -221,14 +222,17 @@ internal sealed partial class FlowApp
         lyrics.PanelShown(_panel is { IsShown: true });
     }
 
-    /// <summary>Opens the music panel (against the lyrics window when that is open); with no tab, a second press closes it.</summary>
-    public async void TogglePanel(string? tab = null, bool fromLyrics = false)
+    public void WidgetLayoutChanged(WidgetSurface widget) => _panel?.Follow(widget);
+
+    // An explicit source takes priority over both old floating coordinates and another monitor's lyrics.
+    public async void TogglePanel(string? tab = null, bool fromLyrics = false, WebSurface? from = null)
     {
         try
         {
-            if (await ReadyAsync(Panel) is not { } panel) return;
-            var lyrics = LyricsWindowShown;
-            var rejoin = lyrics != null && !panel.IsDocked && !panel.WaitingForRoom;
+            if (await ReadyAsync(Panel) is not { } panel || from is { IsClosed: true }) return;
+            var lyrics = from == null ? LyricsWindowShown : null;
+            var rejoin = from != null ? !panel.AttachedTo(from)
+                : lyrics != null && !panel.AttachedTo(lyrics) && !panel.WaitingForRoom;
             if (panel.IsShown && tab == null && !rejoin && !panel.Minimized) { panel.Hide(); return; }
             // Dragging away is a choice for this open panel. An explicit reopen
             // beside visible lyrics must also recover older saved detached layouts.
@@ -239,8 +243,8 @@ internal sealed partial class FlowApp
             }
             if (lyrics is { Minimized: true }) lyrics.BringToFront();
             if (panel.Minimized) panel.BringToFront();
-            panel.Open(tab, lyrics);
-            lyrics?.PanelShown(panel.IsShown);
+            panel.Open(tab, lyrics, from);
+            LyricsWindowShown?.PanelShown(panel.IsShown);
         }
         catch (Exception ex) { Log.Write($"panel failed: {ex.Message}"); }
     }

@@ -19,6 +19,8 @@ internal sealed partial class FlowApp
 
     void OnMediaKey(MediaKeys.Key key)
     {
+        if (key is MediaKeys.Key.VolumeUp or MediaKeys.Key.VolumeDown or MediaKeys.Key.VolumeMute)
+            SystemInput("mediaKeys", key.ToString());
         if (!S.MediaFlyout) return;
         if (key is MediaKeys.Key.Next or MediaKeys.Key.Previous or MediaKeys.Key.PlayPause or MediaKeys.Key.Stop)
             Flash(new { type = "flash", kind = "media", ms = 3000 });
@@ -26,6 +28,7 @@ internal sealed partial class FlowApp
 
     void OnSpeakerVolume()
     {
+        Log.Write($"volume system changed {MixAt(Environment.TickCount64)}");
         if (!S.MediaFlyout || DateTime.UtcNow < _speakerQuietUntil) return;
         var v = Audio.SpeakerVolume();
         Flash(new { type = "flash", kind = "volume", source = "system", level = v?.Level, muted = v?.Muted });

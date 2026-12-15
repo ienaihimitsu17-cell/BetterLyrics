@@ -140,6 +140,7 @@ internal sealed class WidgetSurface : WebSurface
             // Keep input bounded even before the first page layout or after a DPI change.
             if (resized && !_sizing) BoundCard();
             if (sendLayout && IsShown && IsReady) SendLayout();
+            _app.WidgetLayoutChanged(this);
         }
         finally { _placing = false; }
     }
@@ -151,6 +152,20 @@ internal sealed class WidgetSurface : WebSurface
         SendLimits();
         PushLook();
     }
+
+    public override Native.RECT ContentRect()
+    {
+        var r = WindowRect();
+        var sc = CssScale;
+        var card = _expanded ? CardSize(WidgetSize.Normal) : Card();
+        r.Right -= (int)Math.Round(Pad * sc);
+        r.Bottom -= (int)Math.Round(Pad * sc);
+        r.Left = r.Right - (int)Math.Round(Math.Min(_area.W, card.W) * sc);
+        r.Top = r.Bottom - (int)Math.Round(Math.Min(_area.H, card.H) * sc);
+        return r;
+    }
+
+    protected override void OnHidden() => _app.WidgetLayoutChanged(this);
 
     void BoundCard()
     {
@@ -223,13 +238,14 @@ internal sealed class WidgetSurface : WebSurface
                 var on = msg.GetProperty("on").GetBoolean();
                 if (_cScreen != null || (on && Card().H > 110)) break;
                 _expanded = on;
+                _app.WidgetLayoutChanged(this);
                 if (on) Post(new { type = "expanded", value = true });
                 break;
             case "menu": _app.ShowWidgetMenu(); break;
             case "modes": _app.ShowModeMenu(ElementRect(msg)); break;
             case "fix": _app.ShowLyricsFix(ElementRect(msg), msg); break;
             case "hide": _app.HideWidget(); break;
-            case "cover": _app.TogglePanel(); break; // the cover opens the music panel (mockup)
+            case "cover": _app.TogglePanel(from: this); break; // the cover opens the music panel (mockup)
             case "home": _app.ShowHome(); break;
             case "shape": // where the card is: the transparent margin around it lets clicks through
                 if (!msg.TryGetProperty("rects", out var rs) || rs.ValueKind != JsonValueKind.Array) break;

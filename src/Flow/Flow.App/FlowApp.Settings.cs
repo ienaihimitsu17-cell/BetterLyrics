@@ -13,6 +13,7 @@ internal sealed partial class FlowApp
     {
         var name = id == "discord" ? "Discord에 듣는 곡 표시" : "크로스페이드";
         if (PearProcess.IsRunning()) from.Post(new { type = "toast", text = $"{name}를 바꾸려고 Pear를 잠깐 다시 켜요" });
+        _testCancel?.Cancel();
         _volume.Reset(starting: true);
         var ok = await PearPlugins.SetAsync(id, on, Pear);
         if (_quitting) return;
@@ -190,6 +191,7 @@ internal sealed partial class FlowApp
             case "pearReconnect":
                 if (key == "pearPort") S.PearPort = Math.Clamp(I(), 1, 65535);
                 Pear.Forget();
+                _testCancel?.Cancel();
                 _volume.Reset(starting: true);
                 _ = _volume.RefreshAsync(12);
                 break;

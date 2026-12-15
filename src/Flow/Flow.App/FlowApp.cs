@@ -97,15 +97,17 @@ internal sealed partial class FlowApp
         _covered = Screens.Fullscreen();
         _continueFrom = S.LastSong;
         var (lead, fade) = PearPlugins.CrossfadeWindow();
-        var output = new SessionVolume(Pear, Audio.PearSessions, () =>
+        var output = _sessions = new SessionVolume(Pear, Audio.PearSessions, () =>
             Media.Current.IsPear && Media.Current.Playing &&
             Media.Current.DurationMs - Media.PositionNow() > 6000 + (_volume.Crossfade ? lead : 0),
-            previous: S.PearSessionLimit, guardMs: fade);
+            previous: S.PearSessionLimit, guardMs: fade, inspect: Pear.InspectVolumeAsync);
         output.LimitChanged += limit => { S.PearSessionLimit = limit; FlowSettings.Save(); };
         _volume = new VolumeController(output, S.LastVolume, PearPlugins.IsEnabled("crossfade"), S.InterruptedFade)
         {
+            MixAt = MixAt,
             StillPaused = () => Media.Current.IsPear && Media.IsPaused,
         };
+        Log.Write($"volume startup displayed=? LastVolume={S.LastVolume} savedCap={S.PearSessionLimit} crossfade={_volume.Crossfade} meter=default-system-mix");
         S.InterruptedFade = null;
         _volume.Changed += ShowVolume;
         _volume.Confirmed += level => { S.LastVolume = level; FlowSettings.Save(); };
@@ -120,7 +122,6 @@ internal sealed partial class FlowApp
         _tray.LeftClick += ShowHome;
         _tray.RightClick += ShowTrayMenu;
 
-        if (S.PearWithFlow) EnsurePear();
         Startup.Apply(S.StartWithWindows);
 
         Media.Changed += now => OnSongChanged(now);
@@ -140,6 +141,8 @@ internal sealed partial class FlowApp
             if (!S.FirstRunDone) OpenFirstRun();
             else OpenHome(true);
         }
+
+        if (S.PearWithFlow) EnsurePear();
 
         // YouTube Music's own lyrics: found by the playing video (from Pear), so they are always this recording
         // Source searches run on workers. Keep Pear's auth and backoff state on the UI thread.
@@ -184,6 +187,9 @@ internal sealed partial class FlowApp
     {
         if (_quitting) return;
         _quitting = true;
+        _testCancel?.Cancel();
+        if (_testRun != null) await _testRun;
+        _monitor?.Dispose();
         _track.Lifetime.Cancel();
         Media.Stop();
         _lyricsCts?.Cancel();

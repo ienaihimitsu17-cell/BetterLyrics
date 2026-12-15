@@ -56,6 +56,7 @@ internal sealed partial class FlowApp
             _volume.EndFade();
             return;
         }
+        _testCancel?.Cancel();
         if (left > 0.9)
         {
             if (now.IsPear && now.Playing) _ = _volume.FadeAsync((left - 0.9) / (SleepFadeSeconds - 0.9));

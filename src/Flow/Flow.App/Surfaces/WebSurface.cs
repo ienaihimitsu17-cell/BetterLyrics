@@ -411,6 +411,15 @@ internal abstract partial class WebSurface
     void NotifyVisible(bool animate)
     {
         if (!IsShown || !IsReady) return;
+        if (_firstMessage != null && (this is WidgetSurface or HomeSurface or FirstRunSurface))
+        {
+            // ShowWindow preceded the compositor delay. Reassert the intended band
+            // just before the logo, without activating an autostart widget.
+            var raised = Native.SetWindowPos(Hwnd, _opt.Topmost ? Native.HWND_TOPMOST : 0, 0, 0, 0, 0,
+                Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
+            if (!NoActivate && !Minimized) ForceForeground();
+            Log.Write($"{_page}: intro raised={raised} topmost={_opt.Topmost} foreground={GetForegroundWindow() == Hwnd}");
+        }
         Post(new { type = "visible", value = true, animate });
         if (IsClosed) return;
         if (!_presented) Trace("first visible");

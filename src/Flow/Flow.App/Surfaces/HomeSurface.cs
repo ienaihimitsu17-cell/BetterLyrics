@@ -17,7 +17,25 @@ internal sealed class HomeSurface : WebSurface
 
     public HomeSurface(FlowApp app) : base("home.html", new SurfaceOptions { AppWindow = true, NoActivate = false }) => _app = app;
 
-    protected override void OnShowing() => EnsurePlacement();
+    bool _launching;
+
+    public void ClaimLaunch()
+    {
+        if (IsShown || IsReady || IsClosed) return;
+        // Use the launcher's foreground grant before waiting for WebView2. Keep
+        // transparent client space out of hit testing until the first presentation.
+        EnsurePlacement();
+        _launching = true;
+        SetShape([(0, 0, 1, 1, 0)]);
+        Native.ShowWindow(Hwnd, 5 /* SW_SHOW */);
+        Log.Write($"home: launch foreground={Native.SetForegroundWindow(Hwnd)}");
+    }
+
+    protected override void OnShowing()
+    {
+        EnsurePlacement();
+        if (_launching) { SetShape(null); _launching = false; }
+    }
 
     public void EnsurePlacement()
     {
@@ -26,8 +44,18 @@ internal sealed class HomeSurface : WebSurface
         _placed = true;
     }
 
+    public override Native.RECT ContentRect()
+    {
+        var r = WindowRect();
+        var pad = (int)Math.Round(Pad * Math.Min(CssScale, Math.Min(r.Width / 1260d, r.Height / 868d)));
+        r.Left += pad; r.Right -= pad;
+        r.Top += pad; r.Bottom -= pad;
+        return r;
+    }
+
     protected override void OnMessage(string type, JsonElement msg)
     {
+        if (type == "openPanel") { _app.TogglePanel("now", from: this); return; }
         if (_app.HandlePlayback(type, msg) || _app.HandleCommon(type, msg)) return;
         switch (type)
         {

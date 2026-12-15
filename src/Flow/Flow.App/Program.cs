@@ -15,7 +15,12 @@ internal static partial class Program
         if (!first)
         {
             var other = FindWindow("FlowHost", "Flow");
-            if (other != 0) Native.PostMessage(other, WM_SHOW_HOME, 0, 0);
+            if (other != 0)
+            {
+                GetWindowThreadProcessId(other, out var pid);
+                if (pid != 0) AllowSetForegroundWindow(pid);
+                Native.PostMessage(other, WM_SHOW_HOME, 0, 0);
+            }
             return;
         }
 
@@ -44,6 +49,8 @@ internal static partial class Program
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public Native.POINT pt; public uint lPrivate; }
 
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, nint hWnd, uint min, uint max);
     [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG msg);
     [DllImport("user32.dll")] static extern nint DispatchMessage(ref MSG msg);

@@ -5,6 +5,9 @@ internal interface IVolumeTransport
     Task<(int? Level, bool Muted)?> GetVolumeAsync(bool refresh = false);
     Task<bool> SetVolumeAsync(int volume);
     Task<bool> SetMutedAsync(bool muted);
+    string Diagnostics => "";
+    void Probe(long id, string phase) { }
+    void Writing(long id) { }
     void Reset() { }
     void Playback(bool playing, bool changed) { }
 }
@@ -20,15 +23,15 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
 {
     enum Kind { Level, Mute, Preview, Fade, Restore }
 
-    sealed class Operation(long id, int generation, Kind kind, int? level, bool muted, bool playing)
+    sealed class Operation(long id, int generation, Kind kind, int? level, bool muted, string source)
     {
         public readonly long Id = id;
         public readonly int Generation = generation;
         public Kind Kind = kind;
         public readonly int? Level = level;
         public readonly bool Muted = muted;
-        public readonly bool Playing = playing;
-        public readonly DateTime Started = DateTime.UtcNow;
+        public readonly string Source = source;
+        public readonly long Started = Environment.TickCount64;
         public int? Before, EarlyLevel;
         public bool Retry, LevelSent, SawChange, RequirePause;
         public string Early = "-", Settled = "-";
@@ -51,6 +54,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     int? _shownOutput;
     public int Divergences { get; private set; }
     public bool Crossfade { get; set; } = crossfade;
+    public Func<long, string>? MixAt { get; init; }
     public event Action<bool>? Changed;
     public event Action<int>? Confirmed;
     public event Action? Diverged;
@@ -71,7 +75,11 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     {
         if (playing || trackChanged) _pausedSamples = 0;
         _playing = playing;
-        if (trackChanged) _trackChanged = DateTime.UtcNow;
+        if (trackChanged)
+        {
+            _trackChanged = DateTime.UtcNow;
+            Log.Write($"volume: track changed pear={isPear} playing={playing} lastOp=#{_id}");
+        }
         pear.Playback(isPear && playing, trackChanged);
         if (isPear == IsPear) return;
         IsPear = isPear;
@@ -158,7 +166,9 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
             if (read != _read || generation != Generation) return;
             if (r is { } report && Valid(report))
             {
+                var first = Observed == null;
                 Observe(report);
+                if (first) Log.Write($"volume startup displayed={Format(Output, Muted)} LastVolume={LastConfirmed} {Context()}");
                 return;
             }
             // An empty report is not permission to write an old saved level.
@@ -171,7 +181,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     long _stepRead = -1;
     int _steps;
 
-    public async Task<bool> NudgeAsync(int step)
+    public async Task<bool> NudgeAsync(int step, string source = "keys")
     {
         if (!IsPear) return false;
         // One fresh sample for a burst of relative commands. An absolute command
@@ -202,11 +212,11 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
             if (report.Muted && step < 0) return false;
         }
         if (level is not int value || (Muted && step < 0)) return false;
-        await SetAsync(Math.Clamp(value + step, 0, 100), true, show: true);
+        await SetAsync(Math.Clamp(value + step, 0, 100), true, show: true, source: source);
         return true;
     }
 
-    public Task SetAsync(int value, bool final, bool show = false)
+    public Task SetAsync(int value, bool final, bool show = false, string source = "bar")
     {
         if (!IsPear) return Task.CompletedTask;
         CancelRestore();
@@ -215,12 +225,13 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (final && !show && _pending is { Kind: Kind.Preview, Muted: false } drag && drag.Level == value)
         {
             drag.Kind = Kind.Level;
+            Trace(drag, "released");
             return Task.CompletedTask;
         }
-        return RequestAsync(final ? Kind.Level : Kind.Preview, Math.Clamp(value, 0, 100), !final && Muted, show || !final);
+        return RequestAsync(final ? Kind.Level : Kind.Preview, Math.Clamp(value, 0, 100), !final && Muted, show || !final, source: source);
     }
 
-    public Task ToggleAsync()
+    public Task ToggleAsync(string source = "mute")
     {
         if (!IsPear) return Task.CompletedTask;
         // Muting a fade must silence it immediately. Keep its original level for
@@ -228,7 +239,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         var level = _pending?.Kind is Kind.Level or Kind.Preview or Kind.Mute ? _pending.Level : null;
         CancelRestore();
         if (Muted && Recovery != null) level = Recovery.From;
-        return RequestAsync(Kind.Mute, level, !Muted);
+        return RequestAsync(Kind.Mute, level, !Muted, source: source);
     }
 
     void CancelRestore()
@@ -311,16 +322,19 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         _ = RequestAsync(Kind.Restore, Recovery.From, false);
     }
 
-    Task RequestAsync(Kind kind, int? level, bool muted, bool show = false, bool requirePause = false)
+    Task RequestAsync(Kind kind, int? level, bool muted, bool show = false, bool requirePause = false, string source = "sleep")
     {
         _read++;
         // A following mute inherits the level for confirmation, even if its POST is still in flight.
         var sent = kind == Kind.Mute && level != null && _pending?.LevelSent == true && _pending.Level == level;
         var before = _pending == null ? Observed?.Level : null;
         Finish("superseded");
-        _pending = new Operation(++_id, Generation, kind, level, muted, _playing) {
+        _pending = new Operation(++_id, Generation, kind, level, muted, source) {
             LevelSent = sent, RequirePause = requirePause, Before = before
         };
+        Trace(_pending, "issued");
+        pear.Probe(_id, "before");
+        if (MixAt != null) _ = AfterAsync(_pending);
         if (kind == Kind.Restore) Display(Level, Muted);
         else if (kind != Kind.Fade) Display(level ?? Level, muted, show);
         return WriteAsync();
@@ -344,6 +358,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         {
             while (_pending is { } op)
             {
+                pear.Writing(op.Id);
                 bool ok = true;
                 try
                 {
@@ -430,6 +445,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         // A third value (or a value that changed back) may be a newer outside edit.
         if (mismatch && !op.Retry && op.Kind == Kind.Level && !op.SawChange && report.Level == op.Before && !report.Muted)
         {
+            Trace(op, "retry");
             op.Retry = true;
             op.LevelSent = false;
             await WriteAsync();
@@ -459,18 +475,23 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         _pending = null;
         PendingUntil = null;
         if (result is not ("superseded" or "reset")) Display(Level, Muted);
-        // A drag is logged at release, a temporary fade at restore.
-        if (op.Kind != Kind.Fade && (op.Kind != Kind.Preview || result != "superseded"))
-            _ = LogAsync(op, result, Crossfade);
+        Trace(op, result);
     }
 
-    async Task LogAsync(Operation op, string result, bool enabled)
+    string Context() => $"crossfade={(Crossfade ? "on" : "off")} playing={_playing} trackLast5s={DateTime.UtcNow - _trackChanged <= TimeSpan.FromSeconds(5)} {pear.Diagnostics}";
+
+    void Trace(Operation op, string phase)
     {
-        // Include the next track as well as the previous one when a fade straddles the change.
-        var until = op.Started.AddSeconds(5);
-        var remaining = until - DateTime.UtcNow;
-        if (remaining > TimeSpan.Zero) await Task.Delay(remaining);
-        var nearby = Math.Abs((_trackChanged - op.Started).TotalSeconds) <= 5;
-        Log.Write($"volume #{op.Id} {op.Kind} requested={Format(op.Level, op.Muted)} observed@300ms={op.Early} observed@1.5s={op.Settled} crossfade={(enabled ? "on" : "off")} playing={op.Playing} track±5s={nearby} {result}");
+        var detail = phase == "issued" ? $"before={Format(Output, Muted)} -1s {MixAt?.Invoke(op.Started - 1000)}"
+            : $"observed@300ms={op.Early} observed@1.5s={op.Settled} displayed={Format(Output, Muted)}";
+        Log.Write($"volume #{op.Id} {phase} source={op.Source} {op.Kind} requested={Format(op.Level, op.Muted)} {detail} {Context()}");
+    }
+
+    async Task AfterAsync(Operation op)
+    {
+        await Task.Delay(1500);
+        if (Generation != op.Generation) return;
+        pear.Probe(op.Id, "after");
+        Log.Write($"volume #{op.Id} +1.5s latest=#{_id} {MixAt?.Invoke(op.Started + 1500)} {Context()}");
     }
 }

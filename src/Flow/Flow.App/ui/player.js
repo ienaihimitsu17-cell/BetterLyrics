@@ -251,9 +251,10 @@
       b.ariaLabel = label;
     });
   };
-  const toggleMute = () => {
+  const page = location.pathname.split('/').pop().split('.')[0];
+  const toggleMute = (key = false) => {
     if (P.song?.isPear !== false) { P.muted = !P.muted; showMute(); }
-    flow.send('mute');
+    flow.send('mute', key ? { page, key } : { page });
   };
   flow.on('volume', m => {
     const known = typeof m.value === 'number' && m.value >= 0;
@@ -392,7 +393,7 @@
       clearTimeout(volSendTimer);
       const send = () => {
         lastVolumeSent = performance.now();
-        flow.send('volume', { value: v, live: true });
+        flow.send('volume', { page, value: v, live: true });
       };
       const wait = 40 - (performance.now() - lastVolumeSent);
       if (start || wait <= 0) send();
@@ -404,7 +405,7 @@
       const v = Math.round(f * 100);
       P.volume = v;
       showLevel(v);
-      flow.send('volume', { value: v });
+      flow.send('volume', { page, value: v });
     }, () => {
       clearTimeout(volSendTimer);
       volDragging = false;
@@ -429,7 +430,7 @@
       else if (k === 'ArrowUp' && !e.ctrlKey) P.volumeBy(5);
       else if (k === 'ArrowDown' && !e.ctrlKey) P.volumeBy(-5);
       else if (e.code === 'KeyL' && P.song?.isPear && !e.ctrlKey && !e.repeat) flow.send('like');
-      else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) toggleMute();
+      else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) toggleMute(true);
       else done = false;
       if (done) e.preventDefault(); // also stops Space from pressing a focused button again
     }, true);
@@ -442,7 +443,7 @@
       P.volume = Math.max(0, Math.min(100, Math.round(P.volume + d)));
       showLevel(P.volume);
     }
-    flow.send('volumeStep', { d });
+    flow.send('volumeStep', { page, d });
   };
 
   /**

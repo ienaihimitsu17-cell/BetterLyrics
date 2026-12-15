@@ -24,6 +24,23 @@ internal sealed class PearClient : IPearVolume
     public async Task<(int? Level, bool Muted)?> GetVolumeAsync()
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/volume", null);
+        return await ReadVolumeAsync(r);
+    }
+
+    // Diagnostic reads must never prompt for auth, invalidate a token or trigger API backoff.
+    internal async Task<(int? Level, bool Muted)?> InspectVolumeAsync()
+    {
+        var token = FlowSettings.Current.PearToken;
+        if (string.IsNullOrEmpty(token)) return null;
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseUrl + "/api/v1/volume");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var timeout = new CancellationTokenSource(700);
+        using var r = await _http.SendAsync(req, timeout.Token);
+        return await ReadVolumeAsync(r);
+    }
+
+    static async Task<(int? Level, bool Muted)?> ReadVolumeAsync(HttpResponseMessage? r)
+    {
         if (r is not { IsSuccessStatusCode: true }) return null;
         if (r.StatusCode == HttpStatusCode.NoContent) return (null, false);
         try

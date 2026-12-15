@@ -53,6 +53,8 @@ internal sealed partial class FlowApp
         }
         var track = _track;
         var connected = now.IsPear && !_volume.IsPear;
+        if (!now.IsPear || !now.Playing || (changed && !refining)) _testCancel?.Cancel();
+        WatchMix();
         _volume.Player(now.IsPear, now.Playing, changed && !refining);
         if (connected || (now.IsPear && ((changed && !refining) || (now.Playing && !previous.Playing)))) _ = _volume.RefreshAsync(connected ? 12 : 0);
         SendSong();
@@ -265,6 +267,8 @@ internal sealed partial class FlowApp
     /// <summary>Playback commands shared by every screen.</summary>
     public bool HandlePlayback(string type, JsonElement msg)
     {
+        string Source() => msg.TryGetProperty("page", out var page) && page.GetString() is
+            ("widget" or "island" or "home" or "panel" or "lyricswin" or "strip" or "menu" or "fix" or "settings") and string name ? name : "page";
         switch (type)
         {
             case "toggle": _ = Media.TogglePlayAsync(); return true;
@@ -278,10 +282,10 @@ internal sealed partial class FlowApp
                 if (msg.GetProperty("revision").GetInt32() == _lyricsRevision)
                     NudgeOffset(msg.GetProperty("delta").GetDouble(), flash: true);
                 return true;
-            case "volumeStep" when msg.TryGetProperty("d", out var d) && d.TryGetInt32(out var step): _ = NudgeVolumeAsync(step, flash: true); return true;
-            case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean()); return true;
+            case "volumeStep" when msg.TryGetProperty("d", out var d) && d.TryGetInt32(out var step): _ = NudgeVolumeAsync(step, flash: true, source: Source() + ".keys"); return true;
+            case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean(), Source() + ".bar"); return true;
             case "like": _ = LikeAsync(); return true;
-            case "mute": _ = ToggleMuteAsync(); return true;
+            case "mute": _ = ToggleMuteAsync(Source() + (msg.TryGetProperty("key", out _) ? ".keys" : ".mute")); return true;
         }
         return false;
     }

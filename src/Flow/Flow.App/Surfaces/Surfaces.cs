@@ -279,13 +279,15 @@ internal sealed class ToastSurface : WebSurface
     public ToastSurface(FlowApp app) : base("toast.html", new SurfaceOptions { Topmost = true }) => _app = app;
 
     ToastCorner _corner;
+    string? _notice;
 
     protected override void OnShowing() => SendCorner();
-    void SendCorner() => Post(new { type = "corner", value = _corner });
+    void SendCorner() => Post(new { type = "corner", value = _corner, notice = _notice });
     protected override void OnHidden() => ++_version;
 
-    public void Pop(Screen screen, ToastCorner corner)
+    public void Pop(Screen screen, ToastCorner corner, string? notice = null)
     {
+        _notice = notice;
         var sc = screen.Scale;
         var w = (int)Math.Round((W + Pad * 2) * sc);
         var h = (int)Math.Round((H + Pad * 2) * sc);
@@ -335,6 +337,9 @@ internal sealed class PanelSurface : WebSurface
     readonly FlowApp _app;
     static FlowSettings S => FlowSettings.Current;
     LyricsWindowSurface? _dockedTo, _waitingForRoom;
+    WidgetSurface? _widget;
+    Placement.Side? _side;
+    double _height = H;
     double _width = W;
     double _freeScale = 1;
     Native.RECT? _free;      // where it was dragged to (while not against the lyrics window)
@@ -343,7 +348,8 @@ internal sealed class PanelSurface : WebSurface
 
     public PanelSurface(FlowApp app) : base("panel.html", new SurfaceOptions { AppWindow = true, NoActivate = false, Resizable = true, MinWidth = 340, MinHeight = 420 }) => _app = app;
 
-    public bool IsDocked => _dockedTo != null;
+    public bool IsDocked => _dockedTo != null || _widget != null;
+    public bool AttachedTo(WebSurface source) => source == _dockedTo || source == _widget;
     public bool WaitingForRoom => _waitingForRoom != null;
 
     public string? Tab { get; private set; }
@@ -368,13 +374,49 @@ internal sealed class PanelSurface : WebSurface
         _app.PanelHidden();
     }
 
-    public void Open(string? tab, LyricsWindowSurface? lyrics)
+    public void Open(string? tab, LyricsWindowSurface? lyrics, WebSurface? from = null)
     {
-        if (lyrics is { IsShown: true } && S.PanelDocked) DockTo(lyrics);
+        if (from != null) Beside(from);
+        else if (lyrics is { IsShown: true } && S.PanelDocked) DockTo(lyrics);
         else if (!IsShown) PlaceFree();
         if (tab != null) { _restoreTab = false; Tab = tab; Post(new { type = "tab", value = tab }); }
         if (IsShown) _app.RefreshPanel(this);
         Show();
+    }
+
+    void Beside(WebSurface from, Placement.Side? preferred = null)
+    {
+        var widget = from as WidgetSurface;
+        var card = from.ContentRect();
+        var screen = widget?.AnchorScreen ?? MonitorOf(card);
+        var sc = screen.Scale;
+        var choices = Placement.Adjacent(screen.Work, card, sc, _width, _height, widget != null);
+        var placement = choices.OrderByDescending(c => c.Side == preferred).FirstOrDefault();
+        var attached = placement.Rect.Width > 0 && widget is { IsShown: true };
+        if (widget == null || widget != _widget || !attached) Undock();
+        _waitingForRoom = null;
+        if (placement.Rect.Width > 0) Move(placement.Rect);
+        else
+        {
+            // No adjacent minimum-size rectangle fits. Keep the panel on the same display.
+            var w = (int)Math.Round(_width * sc);
+            var x = card.Left - screen.Work.Left >= screen.Work.Right - card.Right ? screen.Work.Left : screen.Work.Right - w;
+            Move(Placement.Fit(screen.Work, x, card.Top, w, (int)Math.Round(_height * sc)));
+        }
+        // An owned window would inherit the widget's topmost status and disappear from Alt+Tab.
+        if (attached)
+        {
+            _side = placement.Side;
+            _widget = widget;
+            if (IsShown) Post(new { type = "docked", value = true });
+        }
+    }
+
+    public void Follow(WidgetSurface widget)
+    {
+        if (_widget != widget || !IsShown || MovingWindow) return;
+        if (!widget.IsShown) Undock();
+        else Beside(widget, _side);
     }
 
     void PlaceFree()
@@ -401,6 +443,7 @@ internal sealed class PanelSurface : WebSurface
     public void DockTo(LyricsWindowSurface lyrics)
     {
         if (_placing || IsClosed || lyrics.IsClosed) return;
+        if (_widget != null) Undock();
         var lr = lyrics.WindowRect();
         var screen = MonitorOf(lr);
         _placing = true;
@@ -431,10 +474,13 @@ internal sealed class PanelSurface : WebSurface
 
     void Undock()
     {
-        if (_dockedTo == null) return;
+        if (!IsDocked) return;
+        var owned = _dockedTo != null;
+        _widget = null;
+        _side = null;
         _dockedTo = null;
         if (IsClosed) return;
-        SetOwner(0);
+        if (owned) SetOwner(0);
         if (IsShown) Post(new { type = "docked", value = false });
     }
 
@@ -475,9 +521,54 @@ internal sealed class PanelSurface : WebSurface
         return Math.Abs(distance) <= snap || Math.Abs(distance - PanelSurface.Gap * screen.Scale) <= snap;
     }
 
+    bool WidgetMagnet(Native.RECT rect, out Placement.Side side, out Native.RECT target)
+    {
+        side = default;
+        target = default;
+        if (_app.Widget is not { IsShown: true } widget) return false;
+        var card = widget.ContentRect();
+        var screen = widget.AnchorScreen;
+        var sc = screen.Scale;
+        var snap = (int)Math.Round(Snap * sc);
+        foreach (var c in Placement.Adjacent(screen.Work, card, sc, rect.Width / Scale, rect.Height / Scale, true))
+        {
+            var horizontal = c.Side is Placement.Side.Left or Placement.Side.Right;
+            var overlap = horizontal ? Math.Min(rect.Bottom, card.Bottom) - Math.Max(rect.Top, card.Top)
+                : Math.Min(rect.Right, card.Right) - Math.Max(rect.Left, card.Left);
+            if (overlap < snap) continue;
+            var distance = c.Side switch
+            {
+                Placement.Side.Left => rect.Right - c.Rect.Right,
+                Placement.Side.Right => rect.Left - c.Rect.Left,
+                Placement.Side.Above => rect.Bottom - c.Rect.Bottom,
+                _ => rect.Top - c.Rect.Top
+            };
+            if (Math.Abs(distance) > snap) continue;
+            (side, target) = c;
+            return true;
+        }
+        return false;
+    }
+
     protected override bool OnMoving(ref Native.RECT rect)
     {
-        if (_placing || _app.LyricsWindowShown is not { } lyrics || !Magnet(lyrics, rect, out _, out var target)) return false;
+        if (_placing) return false;
+        if (WidgetMagnet(rect, out var side, out var next))
+        {
+            int w = rect.Width, h = rect.Height;
+            if (side is Placement.Side.Left or Placement.Side.Right)
+            {
+                rect.Left = side == Placement.Side.Left ? next.Right - w : next.Left;
+                rect.Right = rect.Left + w;
+            }
+            else
+            {
+                rect.Top = side == Placement.Side.Above ? next.Bottom - h : next.Top;
+                rect.Bottom = rect.Top + h;
+            }
+            return true;
+        }
+        if (_app.LyricsWindowShown is not { } lyrics || !Magnet(lyrics, rect, out _, out var target)) return false;
         // Keep the grabbed point under the pointer vertically until release.
         rect.Right = target.Left + rect.Width;
         rect.Left = target.Left;
@@ -489,6 +580,12 @@ internal sealed class PanelSurface : WebSurface
         var lyrics = _app.LyricsWindowShown;
         var rect = WindowRect();
         _width = rect.Width / Scale;
+        _height = rect.Height / Scale;
+        if (WidgetMagnet(rect, out var side, out _) && _app.Widget is { } widget)
+        {
+            Beside(widget, side);
+            return;
+        }
         if (lyrics != null && Magnet(lyrics, rect, out var right, out _))
         {
             _rightSide = right;

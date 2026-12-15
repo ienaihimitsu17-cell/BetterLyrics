@@ -53,14 +53,20 @@
   const t = $('t');
   P.bind(document);
   $('x').innerHTML = flow.icon('close', 10, 2.6, '닫기');
-  P.on('song', m => {
+  let notice;
+  function paint(m) {
+    t.querySelector('small').textContent = notice ? '음량 진단' : '지금 재생 중';
+    t.querySelector('.heart').hidden = !!notice;
     flow.applyPalette(document.body, m.palette);
     $('cv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
-    $('title').textContent = m.title || '';
-    $('artist').textContent = m.artist || '';
-  });
+    $('title').textContent = notice || m.title || '';
+    $('artist').textContent = notice ? '자세한 결과는 로그에 남겼어요' : m.artist || '';
+  }
+  P.on('song', paint);
   flow.on('corner', m => {
     document.body.dataset.corner = m.value;
+    notice = m.notice;
+    paint(P.song || {});
   });
   const anim = cls => { t.classList.remove('showing', 'hiding', 'pulse'); void t.offsetWidth; t.classList.add('ready', cls); };
   P.on('visible', m => anim(m.value ? 'showing' : 'hiding'));
