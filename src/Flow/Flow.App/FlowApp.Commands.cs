@@ -22,10 +22,10 @@ internal sealed partial class FlowApp
             case "auto": SetAuto(msg.GetProperty("value").GetBoolean()); return true;
             case "lock": S.WidgetLocked = !S.WidgetLocked; FlowSettings.Save(); PushLook(); PushModes(); return true;
             case "widgetStyle":
-                if (Enum.TryParse<WidgetStyle>(Str("value"), true, out var style)) { _widget?.SetStyle(style); PushLook(); }
+                if (Enum.TryParse<WidgetStyle>(Str("value"), true, out var style)) { SetWidgetStyle(style); PushLook(); }
                 return true;
             case "widgetSize":
-                if (Enum.TryParse<WidgetSize>(Str("value"), true, out var size)) { _widget?.SetSize(size); PushLook(); }
+                if (Enum.TryParse<WidgetSize>(Str("value"), true, out var size)) { SetWidgetSize(size); PushLook(); }
                 return true;
             case "openSettings": OpenSettings(Str("page") ?? "general"); return true;
             case "openTour": StartTour(); return true;
@@ -238,13 +238,13 @@ internal sealed partial class FlowApp
             case Cmd.Auto: SetAuto(!S.AutoMode); break;
             case Cmd.HideAll: ToggleHideAll(); break;
             case Cmd.Lock: S.WidgetLocked = !S.WidgetLocked; FlowSettings.Save(); PushLook(); PushModes(); break;
-            case Cmd.Small: _widget?.SetSize(WidgetSize.Small); PushLook(); break;
-            case Cmd.Normal: _widget?.SetSize(WidgetSize.Normal); PushLook(); break;
-            case Cmd.Large: _widget?.SetSize(WidgetSize.Large); PushLook(); break;
-            case Cmd.StyleCover: _widget?.SetStyle(WidgetStyle.Cover); PushLook(); break;
-            case Cmd.StyleAlbum: _widget?.SetStyle(WidgetStyle.Album); PushLook(); break;
-            case Cmd.StyleMinimal: _widget?.SetStyle(WidgetStyle.Minimal); PushLook(); break;
-            case Cmd.StyleGlass: _widget?.SetStyle(WidgetStyle.Glass); PushLook(); break;
+            case Cmd.Small: SetWidgetSize(WidgetSize.Small); PushLook(); break;
+            case Cmd.Normal: SetWidgetSize(WidgetSize.Normal); PushLook(); break;
+            case Cmd.Large: SetWidgetSize(WidgetSize.Large); PushLook(); break;
+            case Cmd.StyleCover: SetWidgetStyle(WidgetStyle.Cover); PushLook(); break;
+            case Cmd.StyleAlbum: SetWidgetStyle(WidgetStyle.Album); PushLook(); break;
+            case Cmd.StyleMinimal: SetWidgetStyle(WidgetStyle.Minimal); PushLook(); break;
+            case Cmd.StyleGlass: SetWidgetStyle(WidgetStyle.Glass); PushLook(); break;
             case Cmd.Reset:
                 S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null;
                 S.WidgetWidth = S.WidgetHeight = null;

@@ -1,3 +1,4 @@
+using Flow.Services;
 using Flow.Surfaces;
 
 namespace Flow;
@@ -17,6 +18,12 @@ internal sealed partial class FlowApp
     void Replay(WebSurface surface)
     {
         _startFailures.Remove(surface.GetType());
+        if (WebSurface.LoadedEnvironment is { } env) Meter.Attach(env);
+        if (!_prewarmScheduled && !_budget.Constrained)
+        {
+            _prewarmScheduled = true;
+            UiThread.After(TimeSpan.FromSeconds(4), () => _ = PrewarmAsync());
+        }
         surface.Post(ThemeMessage());
         surface.Post(ModesMessage());
         if (_lastSongMessage != null) surface.Post(_lastSongMessage);

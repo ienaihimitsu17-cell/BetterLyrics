@@ -180,7 +180,7 @@ internal sealed partial class FlowApp
         UpdateStageReactive();
     }
 
-    Screen WidgetScreen => _widget?.AnchorScreen ?? Screens.Roles().Work;
+    Screen WidgetScreen => WidgetSurface.SavedAnchor().Screen;
     Screen FlyoutScreen() => Screens.ByDevice(S.IslandMonitor) ?? WidgetScreen;
 
     public void WidgetMoved()

@@ -30,6 +30,7 @@ internal sealed partial class FlowApp
     public MediaService Media { get; } = new();
     public PearClient Pear { get; } = new();
     public LyricsService Lyrics { get; } = new();
+    readonly ResourceBudget _budget = new();
     public UsageMeter Meter { get; } = new();
     public WidgetSurface? Widget => _widget;
 
@@ -121,24 +122,8 @@ internal sealed partial class FlowApp
         WebSurface.LostSurface += OnSurfaceLost;
         WebSurface.Reshown += Replay;
 
-        try
-        {
-            _widget = new WidgetSurface(this);
-            _strip = new StripSurface(this);
-            _toast = new ToastSurface(this);
-            _stage = new StageSurface(this);
-            _home = new HomeSurface(this);
-            _menu = new ModeMenuSurface(this);
-            await Task.WhenAll(_widget.InitAsync(), _strip.InitAsync(), _toast.InitAsync(), _stage.InitAsync(), _home.InitAsync(), _menu.InitAsync());
-            Meter.Attach(await WebSurface.Environment);
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"screens failed to start: {ex}");
-            MessageBox("Flow 화면을 열지 못했어요. 로그를 확인해 주세요:\n" + FlowPaths.Logs, "Flow");
-        }
-
-        if (_quitting) return;
+        // Arrange starts only the selected overlays. Media startup need not wait for WebView2.
+        _budget.Sample();
         ApplyMode(S.Mode, auto: false, first: true);
 
         if (!_autostart)
@@ -159,14 +144,17 @@ internal sealed partial class FlowApp
         await Media.StartAsync();
         if (_quitting) return;
         StartVolumePolling();
-        _idleTimer = UiThread.Every(TimeSpan.FromMinutes(1), ReleaseIdleScreens);
+        _idleTimer = UiThread.Every(TimeSpan.FromSeconds(30), ReleaseIdleScreens);
         MediaKeys.Pressed += OnMediaKey;
         if (S.MediaFlyout) MediaKeys.Start();
         Audio.SpeakerVolumeChanged += OnSpeakerVolume;
         if (S.MediaFlyout) UiThread.After(TimeSpan.FromSeconds(3), Audio.WatchSpeakerVolume); // after start-up noise
-        _ = PrewarmAsync();
         _syncTimer = UiThread.Every(TimeSpan.FromSeconds(20), () => _ = CheckDriftAsync());
-        _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample(WebSurface.ControllerCount)));
+        _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () =>
+        {
+            _budget.Sample();
+            UpdateTooltip(Meter.Sample(WebSurface.ControllerCount));
+        });
         _modeTimer = UiThread.Every(TimeSpan.FromSeconds(1), ModeTick);
         Log.Write($"ready in {started.ElapsedMilliseconds}ms");
         LogDisplays();

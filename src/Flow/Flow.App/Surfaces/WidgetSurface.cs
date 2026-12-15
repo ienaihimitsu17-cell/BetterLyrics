@@ -179,22 +179,10 @@ internal sealed class WidgetSurface : WebSurface
         });
     }
 
-    /// <summary>작게 · 보통 · 크게: back to that size's default card.</summary>
-    public void SetSize(WidgetSize size)
+    public void PresetChanged()
     {
-        if (size == S.WidgetSize && S.WidgetWidth == null && S.WidgetHeight == null) return;
-        S.WidgetSize = size;
-        S.WidgetWidth = S.WidgetHeight = null;
-        FlowSettings.Save();
         _expanded = false;
-        PushLook();
-    }
-
-    public void SetStyle(WidgetStyle style)
-    {
-        S.WidgetStyle = style;
-        FlowSettings.Save();
-        PushLook();
+        Place();
     }
 
     // ---------------------------------------------------------------- page messages

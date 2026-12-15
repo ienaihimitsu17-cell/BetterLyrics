@@ -31,6 +31,22 @@ internal sealed partial class FlowApp
         foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: false);
     }
 
+    // Changes made from Home or the tray must survive even if B has never been opened.
+    void SetWidgetSize(WidgetSize size)
+    {
+        if (size == S.WidgetSize && S.WidgetWidth == null && S.WidgetHeight == null) return;
+        S.WidgetSize = size;
+        S.WidgetWidth = S.WidgetHeight = null;
+        _widget?.PresetChanged();
+        FlowSettings.Save();
+    }
+
+    static void SetWidgetStyle(WidgetStyle style)
+    {
+        S.WidgetStyle = style;
+        FlowSettings.Save();
+    }
+
     public void PushSettings(WebSurface to, bool withPearStatus = true)
     {
         var (work, game) = Screens.Roles();
@@ -125,7 +141,7 @@ internal sealed partial class FlowApp
             case "askMonitor": S.AskMonitor = B(); break;
             // 화면
             case "widgetStyle": S.WidgetStyle = E<WidgetStyle>(); break;
-            case "widgetSize": _widget?.SetSize(E<WidgetSize>()); break;
+            case "widgetSize": SetWidgetSize(E<WidgetSize>()); break;
             case "blur": S.BlurPercent = Math.Clamp(I(), 0, 100); break;
             case "opacity": S.OpacityPercent = Math.Clamp(I(), 0, 80); break;
             case "radius": S.CornerRadius = Math.Clamp(I(), 0, 40); break;

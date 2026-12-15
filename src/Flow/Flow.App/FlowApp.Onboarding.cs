@@ -57,6 +57,7 @@ internal sealed partial class FlowApp
             _beforeTour = (_applied, S.AutoMode);
             if (_applied != "B" || S.HiddenAll || S.WidgetClosed) ApplyMode("B", auto: false);
             else Arrange();
+            if (_widget is { IsShown: true } widget) await widget.InitAsync();
             await Task.Delay(700);
             if (!_touring || generation != Screens.Generation) return;
             _widget?.Post(new { type = "reportRects" });

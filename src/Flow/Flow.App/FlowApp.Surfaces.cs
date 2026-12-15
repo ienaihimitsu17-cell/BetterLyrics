@@ -70,13 +70,13 @@ internal sealed partial class FlowApp
         if (_quitting) return;
         if (!lost.Initialized && lost.WasShown &&
             lost is WidgetSurface or StripSurface or StageSurface or IslandSurface or CaptionSurface or HomeSurface)
-            _ = RetryStartAsync(lost.GetType(), () => _ = ReplaceLostAsync(lost));
-        else _ = ReplaceLostAsync(lost);
+            _ = RetryStartAsync(lost.GetType(), () => ReplaceLost(lost));
+        else ReplaceLost(lost);
     }
 
     // Re-evaluate mode and fullscreen placement after a loss. Popups and transient
     // notifications are recreated on demand so stale actions cannot reopen.
-    async Task ReplaceLostAsync(WebSurface lost)
+    void ReplaceLost(WebSurface lost)
     {
         if (_quitting) return;
         try
@@ -119,45 +119,57 @@ internal sealed partial class FlowApp
             }
             else if (lost is PickerSurface picker && _pickers.Remove(picker) && _picking != null)
                 MonitorPicked(null, false);
-            if (Live.Any(s => s.IsShown)) Meter.Attach(await WebSurface.Environment);
+
         }
         catch (Exception ex) { Log.Write($"could not restore {_applied}: {ex.Message}"); }
     }
 
-    // Every screen is its own little browser page (10–60 MB each). The ones used now and then are made ready a
-    // few seconds after start (so they open at once), and after sitting hidden for a while they are closed to give
-    // the memory back; the next time they are opened they are simply made again (a fraction of a second).
     void ReleaseIdleScreens()
     {
         if (_quitting) return;
         var now = DateTime.UtcNow;
-        bool Idle(WebSurface? s, double minutes) => s is { IsClosed: false, IsShown: false, HiddenSince: { } h } && (now - h).TotalMinutes >= minutes;
-        void Release(WebSurface s, string name) { Log.Write($"memory: closed the hidden {name}"); s.Close(); }
+        var light = _budget.Constrained;
+        bool Idle(WebSurface? s, double minutes) => s is { IsReady: true, IsShown: false, HiddenSince: { } h } &&
+            (now - h).TotalMinutes >= minutes;
+        void Release<T>(ref T? slot, double minutes) where T : WebSurface
+        {
+            if (!Idle(slot, minutes)) return;
+            var old = slot!;
+            slot = null;
+            Log.Trace($"memory: closed the hidden {typeof(T).Name}");
+            old.Close();
+        }
 
-        if (Idle(_settings, 10)) { Release(_settings!, "settings"); _settings = null; }
-        if (Idle(_fix, 10)) { Release(_fix!, "lyrics fix"); _fix = null; }
-        if (Idle(_firstRun, 2)) { Release(_firstRun!, "first-run"); _firstRun = null; }
-        if (Idle(_lyricsWindow, 20)) { Release(_lyricsWindow!, "lyrics window"); _lyricsWindow = null; }
-        if (Idle(_panel, 20)) { Release(_panel!, "music panel"); _panel = null; }
-        if (Idle(_caption, 15)) { Release(_caption!, "game subtitles"); _caption = null; }
-        if (_island is { Persistent: false } && Idle(_island, 30) && !S.MediaFlyout && !S.UpNext) { Release(_island, "island"); _island = null; }
+        Release(ref _settings, light ? 1 : 5);
+        Release(ref _fix, light ? 1 : 5);
+        Release(ref _firstRun, 1);
+        Release(ref _lyricsWindow, light ? 2 : 10);
+        Release(ref _panel, light ? 2 : 10);
+        Release(ref _caption, light ? 1 : 5);
+        Release(ref _stage, light ? .25 : 1);
+        Release(ref _home, light ? 2 : 10);
+        Release(ref _menu, light ? 1 : 5);
+        Release(ref _toast, light ? 1 : 5);
+        Release(ref _widget, light ? 2 : 10);
+        Release(ref _strip, light ? 2 : 10);
+        if (light) Release(ref _ctx, 2);
+        if (_island is { Persistent: false } && (light || !S.MediaFlyout && !S.UpNext))
+            Release(ref _island, light ? 1 : 5);
         if (_picking == null)
         {
             for (var i = _pickers.Count - 1; i >= 0; i--)
-                if (Idle(_pickers[i], 3)) { Release(_pickers[i], "monitor picker"); _pickers.RemoveAt(i); }
+                if (Idle(_pickers[i], .25)) { _pickers[i].Close(); _pickers.RemoveAt(i); }
         }
         Log.Trace($"memory: idle sweep, {WebSurface.ControllerCount} controllers, {Live.Count(s => s.IsShown)} shown");
     }
 
+    bool _prewarmScheduled;
     async Task PrewarmAsync()
     {
-        await Task.Delay(TimeSpan.FromSeconds(4));
-        await ReadyAsync(Settings);
-        await ReadyAsync(Fix);
-        await ReadyAsync(LyricsWindow);
-        await ReadyAsync(Panel);
+        bool CanWarm() => !_quitting && !_budget.Constrained && Live.Any(s => s.Presented);
+        if (!CanWarm()) return;
         if (S.MediaFlyout || S.UpNext) await ReadyAsync(Island);
-        await ReadyAsync(ContextMenu);
+        if (CanWarm()) await ReadyAsync(ContextMenu);
     }
 
     public void ShowHome() => OpenHome(false);

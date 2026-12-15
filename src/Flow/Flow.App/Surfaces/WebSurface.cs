@@ -40,6 +40,7 @@ internal abstract partial class WebSurface
     // ---------------------------------------------------------------- shared browser engine
     static Task<CoreWebView2Environment>? _environment;
 
+    public static CoreWebView2Environment? LoadedEnvironment => _environment is { IsCompletedSuccessfully: true } ? _environment.Result : null;
     public static Task<CoreWebView2Environment> Environment =>
         _environment is { IsFaulted: false, IsCanceled: false } ? _environment :
         _environment = CreateEnvironment().WaitAsync(TimeSpan.FromSeconds(25));
@@ -85,6 +86,7 @@ internal abstract partial class WebSurface
     ulong? _navigation;
     object? _firstMessage;
     bool _presented;
+    public bool Presented => _presented && IsShown && IsReady;
     int _displayGeneration = Screens.Generation;
     bool _movingWindow;
     public bool IntroPending => _firstMessage != null;
@@ -400,6 +402,7 @@ internal abstract partial class WebSurface
         if (!IsShown || !IsReady) return;
         Post(new { type = "visible", value = true, animate });
         if (IsClosed) return;
+        if (!_presented) Trace("first visible");
         _presented = true;
         OnVisible();
         if (_firstMessage != null) Post(_firstMessage);
