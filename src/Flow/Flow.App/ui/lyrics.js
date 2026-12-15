@@ -90,6 +90,13 @@
       this.place(this.plain ? 0 : this.index, true);
     }
 
+    /** Left edge of line i: centred, at the left, or (second voice of a duet) at the right. */
+    xOf(i, sc, W) {
+      const w = (this.widths[i] || 0) * sc;
+      if (this.cfg.hAlign === 'center') return Math.max(0, (W - w) / 2);
+      return this.right?.[i] ? Math.max(0, W - w) : 0;
+    }
+
     /** Scale of line i while line `cur` is the current one. */
     scaleAt(i, cur) { return (i === cur && !this.plain ? 1 : this.cfg.dim) * (this.fits[i] ?? 1); }
 
@@ -155,9 +162,12 @@
       s.classList.toggle('seekable', !!this.cfg.seek && !this.plain);
       s.classList.toggle('hc', this.cfg.hAlign === 'center');
       s.classList.toggle('wrap', !!this.cfg.wrap); // long lines go on to a second row, between words
+      // a duet: the second voice's lines go to the other side (when lines are left-aligned)
+      const duet = items.some(it => it.side === 2);
+      this.right = items.map(it => duet && it.side === 2);
       this.els = items.map(item => {
         const el = document.createElement('div');
-        el.className = 'ln' + (item.note ? ' note' : '');
+        el.className = 'ln' + (item.note ? ' note' : '') + (duet && item.side === 2 ? ' duet-r' : '');
         const main = document.createElement('div');
         main.className = 'main';
         const words = item.words && item.words.length ? item.words.map(w => ({ t: w[0], d: w[1], text: w[2] })) : null;
@@ -173,6 +183,12 @@
           main.append(span);
         }
         el.append(main);
+        if (item.bg) { // background vocals, sung along with the line
+          const bg = document.createElement('div');
+          bg.className = 'bgv';
+          bg.textContent = item.bg;
+          el.append(bg);
+        }
         const sub = this.cfg.extra ? [this.showRo && item.ro, this.showTr && item.tr].filter(Boolean) : [];
         if (sub.length) {
           const x = document.createElement('div');
@@ -232,7 +248,7 @@
           y += h + gap;
           const inView = ty + h > -10 && ty < H + 10;
           const op = !inView ? 0 : this.plain || i === cur ? 1 : i < cur ? .5 : .66;
-          const tx = c.hAlign === 'center' ? Math.max(0, (W - (this.widths[i] || 0) * sc) / 2) : 0;
+          const tx = this.xOf(i, sc, W);
           el.style.transition = animate === 'scroll' ? 'transform .22s cubic-bezier(.2, .8, .3, 1), opacity .2s ease, filter .2s ease' : animate ? `transform .7s ${SPRING}, opacity .4s ease, filter .4s ease` : 'none';
           el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
           el.style.opacity = op;
@@ -266,7 +282,7 @@
         } else {
           ty = r < 0 ? -60 : H + 30; sc = c.dim; op = 0;
         }
-        const tx = c.hAlign === 'center' ? Math.max(0, (W - (this.widths[i] || 0) * sc) / 2) : 0;
+        const tx = this.xOf(i, sc, W);
         const delay = Math.min(Math.abs(r), 4) * 40;
         el.style.transition = animate
           ? `transform .8s ${SPRING} ${delay}ms, opacity .55s ease ${delay}ms, filter .55s ease`

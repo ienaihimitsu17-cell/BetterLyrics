@@ -5,8 +5,12 @@ namespace Flow.Services.Lyrics;
 /// <summary>One word (or syllable) with its own timing, in ms from the start of the song.</summary>
 internal sealed record LyricWord(double T, double D, string Text);
 
-/// <summary>One line. T/E in ms. Words are present when the source has word timing.</summary>
-internal sealed record LyricLine(double T, double E, string Text, IReadOnlyList<LyricWord>? Words = null, string? Tr = null, string? Ro = null);
+/// <summary>
+/// One line. T/E in ms. Words are present when the source has word timing. Side: 0 = one singer, 1 = the
+/// first voice of a duet, 2 = the second voice (shown on the other side). Bg: background vocals sung along
+/// with the line ("(oh, oh)"), shown smaller under it.
+/// </summary>
+internal sealed record LyricLine(double T, double E, string Text, IReadOnlyList<LyricWord>? Words = null, string? Tr = null, string? Ro = null, int Side = 0, string? Bg = null);
 
 /// <summary>Where lyrics come from. The order and on/off state are user settings (설정 → 가사).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]

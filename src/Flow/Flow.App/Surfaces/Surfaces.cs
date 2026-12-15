@@ -441,6 +441,74 @@ internal sealed class PickerSurface : WebSurface
     }
 }
 
+// ====================================================================== 섬 (island) and the media flyout
+/// <summary>
+/// A small black pill at the top centre of the B monitor with the line being sung (when B's look is "섬"),
+/// which grows into a little player on hover. The same window shows the media flyout (media keys, volume)
+/// and "다음 곡" — then, if the island isn't on, it goes away again by itself. Never takes focus; clicks
+/// outside the pill pass through.
+/// </summary>
+internal sealed class IslandSurface : WebSurface
+{
+    const double W = 620, H = 240;
+    readonly FlowApp _app;
+    bool _persistent;
+    Screen? _on;
+
+    public IslandSurface(FlowApp app) : base("island.html", new SurfaceOptions { Topmost = true, NoActivate = true }) => _app = app;
+
+    protected override void OnPageReady()
+    {
+        _app.Replay(this);
+        Post(new { type = "island", persistent = _persistent });
+    }
+
+    void PlaceOn(Screen screen)
+    {
+        _on = screen;
+        var sc = screen.Scale;
+        var w = (int)Math.Round(W * sc);
+        var h = (int)Math.Round(H * sc);
+        SetBounds(screen.Work.Left + (screen.Work.Width - w) / 2, screen.Work.Top, w, h);
+    }
+
+    /// <summary>The island as B's look (true) or only for flyouts (false).</summary>
+    public void SetPersistent(bool on, Screen screen)
+    {
+        _persistent = on;
+        if (on) { if (!IsShown || _on?.Device != screen.Device) PlaceOn(screen); if (!IsShown) Show(); }
+        Post(new { type = "island", persistent = on });
+    }
+
+    public bool Persistent => _persistent;
+
+    /// <summary>Shows a flyout (volume, media, next song) for a moment.</summary>
+    public void Flash(object message, Screen screen)
+    {
+        if (!IsShown || _on?.Device != screen.Device && !_persistent) PlaceOn(screen);
+        Post(message);
+        if (!IsShown) Show();
+    }
+
+    protected override void OnMessage(string type, JsonElement msg)
+    {
+        switch (type)
+        {
+            case "shape":
+                if (!msg.TryGetProperty("rects", out var rs) || rs.ValueKind != JsonValueKind.Array) { SetShape(null); return; }
+                var list = rs.EnumerateArray().Where(r => r.GetArrayLength() == 5)
+                    .Select(r => (r[0].GetSingle(), r[1].GetSingle(), r[2].GetSingle(), r[3].GetSingle(), r[4].GetSingle())).ToList();
+                if (list.Count == 0) list.Add((0, 0, 1, 1, 0)); // nothing to click: a 1-px corner (an empty region would mean "everything")
+                SetShape(list);
+                return;
+            case "idle": if (!_persistent) HideNow(); return; // the flyout is over
+            case "cover": _app.TogglePanel(); return;
+        }
+        if (_app.HandlePlayback(type, msg)) return;
+        _app.HandleCommon(type, msg);
+    }
+}
+
 // ====================================================================== A 감상형 (wallpaper)
 /// <summary>Big lyrics on the desktop wallpaper, behind the icons (mockup "A 감상형", moods from "배경 무드").</summary>
 internal sealed class StageSurface : WebSurface

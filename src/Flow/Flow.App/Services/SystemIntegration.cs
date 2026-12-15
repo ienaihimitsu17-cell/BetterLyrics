@@ -94,3 +94,70 @@ internal static class Shell
         catch (Exception ex) { Log.Write($"log zip failed: {ex.Message}"); return null; }
     }
 }
+
+/// <summary>
+/// Pear's own plugins that Flow can switch on for you (Discord에 듣는 곡 표시, 크로스페이드). Pear keeps them in
+/// its settings file and reads it only when it starts, so Pear is closed, the file changed, and Pear started
+/// again (the music stops for a moment).
+/// </summary>
+internal static class PearPlugins
+{
+    static string ConfigPath
+    {
+        get
+        {
+            var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            foreach (var name in new[] { "YouTube Music", "Pear Desktop", "pear-desktop", "youtube-music" })
+            {
+                var p = Path.Combine(roaming, name, "config.json");
+                if (File.Exists(p)) return p;
+            }
+            return Path.Combine(roaming, "YouTube Music", "config.json");
+        }
+    }
+
+    public static bool IsEnabled(string id)
+    {
+        try
+        {
+            if (!File.Exists(ConfigPath)) return false;
+            var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath));
+            return root?["plugins"]?[id]?["enabled"]?.GetValue<bool>() == true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>Turns a Pear plugin on or off; restarts Pear if it is running. Returns false if it could not.</summary>
+    public static async Task<bool> SetAsync(string id, bool on, PearClient pear)
+    {
+        if (IsEnabled(id) == on) return true;
+        var wasRunning = PearProcess.IsRunning();
+        if (wasRunning)
+        {
+            await pear.QuitAsync();
+            for (var i = 0; i < 40 && PearProcess.IsRunning(); i++) await Task.Delay(150);
+            if (PearProcess.IsRunning()) PearProcess.Kill();
+            await Task.Delay(300);
+        }
+        var ok = false;
+        try
+        {
+            var path = ConfigPath;
+            var root = File.Exists(path) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? [] : [];
+            var plugins = root["plugins"] as System.Text.Json.Nodes.JsonObject ?? [];
+            root["plugins"] = plugins;
+            var plugin = plugins[id] as System.Text.Json.Nodes.JsonObject ?? [];
+            plugins[id] = plugin;
+            plugin["enabled"] = on;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = path + ".flow-tmp";
+            File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tmp, path, overwrite: true);
+            ok = true;
+            Log.Write($"Pear plugin {id}: {(on ? "on" : "off")}");
+        }
+        catch (Exception ex) { Log.Write($"Pear plugin {id} change failed: {ex.Message}"); }
+        if (wasRunning) PearProcess.EnsureRunning(FlowSettings.Current.PearHidden);
+        return ok;
+    }
+}

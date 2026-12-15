@@ -40,9 +40,28 @@ internal static partial class LyricsConvert
                 tr = tdict.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
             var nextStart = i + 1 < src.Count ? src[i + 1].StartTime : null;
             var end = l.EndTime ?? nextStart ?? (songMs ?? t + 5000);
-            lines.Add(new LyricLine(t, end, l.Text.Trim(), words, tr));
+            var (side, bg) = DuetInfo(l);
+            lines.Add(new LyricLine(t, end, l.Text.Trim(), words, tr, null, side, bg));
         }
         return lines;
+    }
+
+    /// <summary>
+    /// Duet side and background vocals, where the source has them (TTML from AMLL). Read by name, so an older
+    /// lyrics library without them still works (no duet then).
+    /// </summary>
+    static (int Side, string? Bg) DuetInfo(object line)
+    {
+        try
+        {
+            var type = line.GetType();
+            var side = type.GetProperty("LyricsAlignment")?.GetValue(line)?.ToString() switch { "Left" => 1, "Right" => 2, _ => 0 };
+            var sub = type.GetProperty("SubLine")?.GetValue(line);
+            var bg = sub?.GetType().GetProperty("Text")?.GetValue(sub) as string;
+            bg = string.IsNullOrWhiteSpace(bg) ? null : bg.Trim().Trim('(', ')', '（', '）').Trim();
+            return (side, string.IsNullOrEmpty(bg) ? null : bg);
+        }
+        catch (Exception) { return (0, null); }
     }
 
     /// <summary>Adds a translation/romanization from a second LRC, matched by start time.</summary>

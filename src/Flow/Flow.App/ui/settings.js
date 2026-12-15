@@ -35,7 +35,7 @@
     S[fieldOf(t)] = on;
     send(t.dataset.key, on);
   }));
-  const PILL_FIELD = { appearance: 'appearance', mood: 'mood', coverSlot: 'coverSlot', lyricsAlign: 'lyricsAlign', lyricsTextSize: 'lyricsTextSize', toastPosition: 'toastPosition', widgetSize: 'widgetSize' };
+  const PILL_FIELD = { appearance: 'appearance', mood: 'mood', coverSlot: 'coverSlot', lyricsAlign: 'lyricsAlign', lyricsTextSize: 'lyricsTextSize', toastPosition: 'toastPosition', widgetSize: 'widgetSize', bLook: 'bLook' };
   $$('.pills[data-key]').forEach(box => {
     box.innerHTML = box.dataset.options.split(',').map(o => { const [v, n] = o.split(':'); return `<button class="pill" data-v="${v}">${n}</button>`; }).join('');
     box.addEventListener('click', e => {
@@ -375,7 +375,7 @@
     document.body.style.background = '#121722';
     window.__sent = [];
     flow.demoCommand = (type, d) => { window.__sent.push({ type, ...d }); if (type === 'mode') flow.emit({ type: 'modes', mode: d.mode }); };
-    flow.emit({ type: 'settings', s: { startWithWindows: true, pearHidden: true, hideWhenPaused: true, songToast: true, toastPosition: 'topRight', checkUpdates: true, mode: 'B', autoMode: true, autoGame: true, autoIdle: true, idleMinutes: 5, workMonitor: '', gameMonitor: '', widgetSize: 'normal', widgetStyle: 'cover', blurPercent: 60, opacityPercent: 15, cornerRadius: 26, mood: 'album', coverSlot: 'cover', lyricsAlign: 'auto', lyricsTextSize: 'normal', showTranslation: true, showRomanization: false, lyricsHideCredits: true, lyricsCache: true, pearPort: 26538, pearWithFlow: true, pearOnly: true, hints: true },
+    flow.emit({ type: 'settings', s: { startWithWindows: true, pearHidden: true, hideWhenPaused: true, songToast: true, toastPosition: 'topRight', mediaFlyout: true, upNext: true, stageReactive: true, bLook: 'widget', pearDiscord: false, pearCrossfade: false, checkUpdates: true, mode: 'B', autoMode: true, autoGame: true, autoIdle: true, idleMinutes: 5, workMonitor: '', gameMonitor: '', widgetSize: 'normal', widgetStyle: 'cover', blurPercent: 60, opacityPercent: 15, cornerRadius: 26, mood: 'album', coverSlot: 'cover', lyricsAlign: 'auto', lyricsTextSize: 'normal', showTranslation: true, showRomanization: false, lyricsHideCredits: true, lyricsCache: true, pearPort: 26538, pearWithFlow: true, pearOnly: true, hints: true },
       monitors: [{ device: '\\\\.\\DISPLAY2', name: 'Q27G4KD', primary: false, w: 2560, h: 1440, x: 0 }, { device: '\\\\.\\DISPLAY1', name: 'TFG27Q32PM', primary: true, w: 2560, h: 1440, x: 2560 }],
       work: '\\\\.\\DISPLAY2', game: '\\\\.\\DISPLAY1',
       sources: [['YouTubeMusic', 'YouTube Music', '지금 듣는 곡의 공식 가사 · 원어 그대로'], ['LrcLib', 'LRCLIB', '공개 가사 모음 · 대부분의 팝'], ['QQ', 'QQ뮤직', '중국 · 한국 가요 노래방 싱크'], ['Netease', '넷이즈', '아시아 곡 · 번역 포함'], ['Kugou', '쿠거우', '중국 곡'], ['Amll', 'AMLL TTML DB', '글자 단위 정밀 싱크'], ['AppleMusic', '애플 뮤직', '지원 준비 중'], ['Local', '내 PC의 가사 파일', '음악 폴더의 .lrc · .ttml']].map(([id, name, desc]) => ({ id, name, desc, on: id !== 'AppleMusic', available: id !== 'AppleMusic' })),

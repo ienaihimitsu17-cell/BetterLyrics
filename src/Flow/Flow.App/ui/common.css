@@ -104,6 +104,9 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
 /* wrap: rows break only between words (Korean eojeol stay whole), and the rows come out evenly long */
 .stack.wrap .ln { white-space: normal; max-width: var(--lw, 100%); word-break: keep-all; overflow-wrap: normal; }
 .stack.wrap .ln .main, .stack.wrap .ln .sub { text-wrap: balance; }
+.ln .bgv { font-size: calc(var(--size) * .6); font-weight: 700; color: var(--sub); opacity: .85; line-height: 1.35; margin-top: 1px; }
+.ln.duet-r { text-align: right; }
+.stack.hc .ln.duet-r { text-align: center; }
 .ln .sub { font-size: calc(var(--size) * .52); font-weight: 500; color: var(--sub); line-height: 1.4; margin-top: 2px; }
 .ln .w { position: relative; display: inline-block; white-space: pre; }
 .ln .w .b { color: var(--dim); }

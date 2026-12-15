@@ -50,6 +50,16 @@ internal sealed class FlowSettings
     /// <summary>The user set 일시정지하면 위젯 숨기기 themselves (earlier builds had it on without asking).</summary>
     public bool PauseHideChosen { get; set; }
     public bool SongToast { get; set; } = true;
+    /// <summary>B 작업형 모양: "widget" (the card) or "island" (a small pill at the top of the screen).</summary>
+    public string BLook { get; set; } = "widget";
+    /// <summary>미디어 키 · 소리 크기를 바꾸면 Flow의 작은 알림 (위쪽 가운데).</summary>
+    public bool MediaFlyout { get; set; } = true;
+    /// <summary>곡이 끝나기 10초 전에 다음 곡을 살짝 알려 줘요.</summary>
+    public bool UpNext { get; set; } = true;
+    /// <summary>A 감상형 배경이 지금 나오는 소리에 맞춰 움직여요.</summary>
+    public bool StageReactive { get; set; } = true;
+    /// <summary>Which player Flow follows ("" = 자동: Pear first, else what Windows calls current).</summary>
+    public string PreferredPlayer { get; set; } = "";
     public ToastCorner ToastPosition { get; set; } = ToastCorner.TopRight;
     public bool CheckUpdates { get; set; } = true;
 
@@ -155,6 +165,8 @@ internal sealed class FlowSettings
     void Repair()
     {
         LyricsOrder ??= [];
+        if (BLook is not ("widget" or "island")) BLook = "widget";
+        PreferredPlayer ??= "";
         RecentSongs ??= [];
         LyricsEnabled ??= [];
         Hotkeys ??= [];

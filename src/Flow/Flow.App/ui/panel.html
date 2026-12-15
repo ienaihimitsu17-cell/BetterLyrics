@@ -128,6 +128,26 @@
   .toast { position: absolute; left: 50%; bottom: 120px; transform: translate(-50%, 12px); opacity: 0; padding: 9px 14px; border-radius: 12px; background: rgba(20,14,26,.95); font-size: 12.5px; font-weight: 700; pointer-events: none; transition: opacity .25s ease, transform .4s var(--spring); z-index: 9; white-space: nowrap; }
   .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+  /* 지금 나오는 곡 찾기 */
+  #findBtn.busy { color: #7CE0A8; }
+  #findBtn.busy svg { animation: pulseI .9s ease-in-out infinite alternate; }
+  @keyframes pulseI { from { opacity: .35; } to { opacity: 1; } }
+  .found { display: flex; align-items: center; gap: 12px; margin: 8px 0 4px; padding: 10px; border-radius: 16px; background: rgba(124,224,168,.12); box-shadow: inset 0 0 0 1px rgba(124,224,168,.25); animation: smIn .35s var(--spring) both; }
+  .found[hidden] { display: none; }
+  .found .fcv { width: 46px; height: 46px; border-radius: 10px; flex: none; background: #2A2233 center / cover; }
+  .found .ft { flex: 1; min-width: 0; line-height: 1.35; }
+  .found .fk { font-size: 10.5px; font-weight: 800; color: #7CE0A8; letter-spacing: .04em; }
+  .found b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .found .ft span:last-child { display: block; font-size: 11.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .found .fplay { width: 34px; height: 34px; border-radius: 17px; background: #fff; color: #1A1020; flex: none; }
+  .found .fx { width: 26px; height: 26px; border-radius: 13px; color: var(--sub); flex: none; }
+  .found .fx:hover { background: rgba(255,255,255,.1); }
+  .found.err { background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+  .found.err .fk { color: var(--sub); } .found.err .fplay, .found.err .fcv { display: none; }
+  body.light .found { background: rgba(47,158,91,.1); box-shadow: inset 0 0 0 1px rgba(47,158,91,.22); }
+  body.light .found .fk { color: #1F7A45; }
+  body.light .found .fplay { background: #24161F; color: #fff; }
+
   /* 잠자기 타이머 */
   .moon { height: 30px; min-width: 30px; padding: 0 8px; border-radius: 9px; gap: 5px; color: var(--sub); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
   .moon:hover { background: rgba(255,255,255,.12); color: var(--text); }
@@ -192,6 +212,7 @@
   <div id="bg"></div>
   <header class="ph" id="ph">
     <span class="kicker"><span class="ic" id="kIc"></span><span id="kicker">지금 재생 중</span></span>
+    <button class="moon" id="findBtn" title="지금 나오는 곡 찾기 (10초 들어요)"><span id="findIc"></span></button>
     <button class="moon" id="sleepBtn" title="잠자기 타이머"><span id="sleepIc"></span><span id="sleepLeft"></span></button>
     <label class="sbox" id="sbox"><span id="sIc"></span><input id="q" placeholder="검색" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
     <button class="x" id="close" title="닫기 (Esc)"></button>
@@ -200,6 +221,12 @@
   <div class="mid">
     <!-- 지금 -->
     <section class="tab on" data-tab="now">
+      <div class="found" id="found" hidden>
+        <div class="fcv" id="fcv"></div>
+        <div class="ft"><span class="fk" id="fk">찾은 곡</span><b id="ftt"></b><span id="fta"></span></div>
+        <button class="fplay" id="fplay" title="YouTube Music에서 듣기"></button>
+        <button class="fx" id="fx" title="닫기"></button>
+      </div>
       <div class="np">
         <div class="cv" id="cv"></div>
         <div class="meta"><div class="t" id="t">재생 중인 곡 없음</div><div class="a" id="a"></div><div class="stack" id="lyr"></div></div>
@@ -283,6 +310,25 @@
   $('sIc').innerHTML = flow.icon('search', 14, 2.2);
   $('kIc').innerHTML = flow.icon('layers', 15, 2.2);
   $('sleepIc').innerHTML = flow.icon('moon', 15, 2.2, '잠자기 타이머');
+  $('findIc').innerHTML = flow.icon('wave', 15, 2.2, '곡 찾기');
+  $('fplay').innerHTML = flow.iconFilled('play', 13);
+  $('fx').innerHTML = flow.icon('close', 11, 2.6, '닫기');
+
+  // ---------- 지금 나오는 곡 찾기 ----------
+  $('findBtn').addEventListener('click', () => { if (!$('findBtn').classList.contains('busy')) flow.send('recognize'); });
+  flow.on('recognizing', m => { $('findBtn').classList.toggle('busy', !!m.value); if (m.value) toast('지금 나오는 소리를 10초 들어요'); });
+  flow.on('found', m => {
+    const f = $('found');
+    f.classList.toggle('err', !!m.error);
+    $('fk').textContent = m.error ? '못 찾았어요' : '찾은 곡';
+    $('ftt').textContent = m.error || m.title || '';
+    $('fta').textContent = m.error ? '음악이 나오는 동안 다시 해 보세요' : m.artist || '';
+    $('fcv').style.backgroundImage = m.image ? `url("${String(m.image).replace(/"/g, '%22')}")` : '';
+    f.hidden = false;
+    if (tab !== 'now') go('now');
+  });
+  $('fplay').addEventListener('click', () => flow.send('playFound'));
+  $('fx').addEventListener('click', () => { $('found').hidden = true; });
 
   // ---------- 잠자기 타이머 ----------
   let sleep = { on: false }, sleepTick = 0;
@@ -546,6 +592,7 @@
       if (type === 'queueMove') { const [m] = Q.splice(d.from, 1); Q.splice(Math.min(d.to, Q.length), 0, m); Q = Q.map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'queueRemove') { Q = Q.filter(x => x.index !== d.index).map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'home' || type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Ditto'].map((t, i) => ({ title: t, sub: 'Artist', kind: 'song', image: [A, B, C][i % 3], videoId: 's' + i })) }, { title: '다시 듣기', items: ['드라이브', '집중 모드', 'Afterglow'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [C, A, B][i], playlistId: 'PL' + i, browseId: 'VLPL' + i })) }] }), 300);
+      if (type === 'recognize') { flow.emit({ type: 'recognizing', value: true }); setTimeout(() => { flow.emit({ type: 'recognizing', value: false }); flow.emit({ type: 'found', title: '떠나', artist: 'THAMA', image: A }); }, 300); }
       if (type === 'sleep') flow.emit({ type: 'sleep', on: d.minutes !== 0, endsAt: d.minutes > 0 ? Date.now() + d.minutes * 60000 : null, endOfSong: d.minutes < 0 });
       if (type === 'library') setTimeout(() => flow.emit({ type: 'recent', items: ['밤양갱', 'Ditto', 'Supernova', 'Hype Boy', 'OMG', '떠나', '입장정리'].map((t, i) => ({ title: t, sub: 'Artist', image: [A, B, C][i % 3], videoId: 'h' + i })) }), 150);
       if (type === 'library') setTimeout(() => flow.emit({ type: 'library', playlists: ['드라이브', '새벽 감성', '운동'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [A, B, C][i], browseId: 'VLP' + i, playlistId: 'P' + i })), albums: ['Afterglow', 'Dream'].map((t, i) => ({ title: t, sub: '앨범', kind: 'album', image: [C, A][i], browseId: 'MPRE' + i })) }), 200);

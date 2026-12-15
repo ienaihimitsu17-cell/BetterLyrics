@@ -58,9 +58,12 @@ internal sealed class MediaService
     {
         if (_manager == null) return;
         var sessions = _manager.GetSessions();
-        // Pear first (it is our music app); unless "Pear만 읽기" is on, then whatever Windows calls current.
+        // The player the user picked (따라갈 플레이어) while it is there; else Pear first (it is our music app);
+        // unless "Pear만 읽기" is on, then whatever Windows calls current.
+        var preferred = FlowSettings.Current.PreferredPlayer;
+        var chosen = string.IsNullOrEmpty(preferred) ? null : sessions.FirstOrDefault(s => s.SourceAppUserModelId == preferred);
         var pear = sessions.FirstOrDefault(s => s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
-        var next = FlowSettings.Current.PearOnly ? pear : pear ?? _manager.GetCurrentSession() ?? sessions.FirstOrDefault();
+        var next = chosen ?? (FlowSettings.Current.PearOnly ? pear : pear ?? _manager.GetCurrentSession() ?? sessions.FirstOrDefault());
         if (ReferenceEquals(next, _session)) return;
 
         if (_session != null)
@@ -80,6 +83,48 @@ internal sealed class MediaService
     }
 
     void OnSessionEvent(GlobalSystemMediaTransportControlsSession sender, object args) => QueueRefresh(pickSession: false);
+
+    /// <summary>The player Flow follows right now (its Windows app id), or "".</summary>
+    public string SessionId => _session?.SourceAppUserModelId ?? "";
+
+    /// <summary>Every player Windows knows of right now, with a readable name.</summary>
+    public IReadOnlyList<(string Id, string Name, bool Playing)> Players()
+    {
+        if (_manager == null) return [];
+        var list = new List<(string, string, bool)>();
+        foreach (var s in _manager.GetSessions())
+        {
+            var id = s.SourceAppUserModelId;
+            bool playing;
+            try { playing = s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; }
+            catch (Exception) { playing = false; }
+            list.Add((id, PlayerName(id), playing));
+        }
+        return list;
+    }
+
+    /// <summary>"Spotify.exe" → "Spotify", Pear → "YouTube Music (Pear)", browsers by name.</summary>
+    public static string PlayerName(string id)
+    {
+        var low = id.ToLowerInvariant();
+        if (low.Contains(PearAppId)) return "YouTube Music (Pear)";
+        if (low.Contains("spotify")) return "Spotify";
+        if (low.Contains("chrome")) return "Chrome";
+        if (low.Contains("msedge")) return "Edge";
+        if (low.Contains("firefox")) return "Firefox";
+        if (low.Contains("whale")) return "Whale";
+        if (low.Contains("zunemusic") || low.Contains("media.player")) return "미디어 플레이어";
+        if (low.Contains("applemusic") || low.Contains("itunes")) return "Apple Music";
+        if (low.Contains("melon")) return "멜론";
+        var name = id.Split('!')[0].Split('\\').Last();
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        var dot = name.LastIndexOf('.');
+        if (dot > 0 && dot < name.Length - 1 && name.Contains('_')) name = name[..name.IndexOf('_')];
+        return name.Length > 0 ? name : id;
+    }
+
+    /// <summary>Choose the player again (after 따라갈 플레이어 changed).</summary>
+    public void Repick() => QueueRefresh(pickSession: true);
 
     void QueueRefresh(bool pickSession)
     {

@@ -30,6 +30,8 @@
       <div class="group"><h3>재생</h3>
         <div class="row"><span>일시정지하면 위젯 숨기기 <em>· 5초 뒤</em></span><i class="tog" data-key="hideWhenPaused"></i></div>
         <div class="row"><span>곡이 바뀌면 알림</span><i class="tog" data-key="songToast"></i></div>
+        <div class="row"><span>미디어 키 · 소리 크기를 바꾸면 알림 <em>· 화면 위 가운데</em></span><i class="tog" data-key="mediaFlyout"></i></div>
+        <div class="row"><span>곡이 끝나기 10초 전에 다음 곡 알림</span><i class="tog" data-key="upNext"></i></div>
         <div class="row"><span>알림 위치</span><div class="pills" data-key="toastPosition" data-options="topRight:오른쪽 위,bottomRight:오른쪽 아래,bottomLeft:왼쪽 아래"></div></div>
       </div>
       <div class="group"><h3>앱</h3>
@@ -47,6 +49,9 @@
         <div class="screens" id="screens"></div>
         <div class="row"><span>위젯을 둘 모니터 <em>· 작업용</em></span><div class="pills" id="workPick"></div></div>
         <div class="row"><span>게임하는 모니터 <em>· C에서 위젯은 다른 모니터로</em></span><div class="pills" id="gamePick"></div></div>
+      </div>
+      <div class="group"><h3>B 작업형 모양</h3>
+        <div class="row"><span>모양 <em>· 섬: 화면 위 가운데 작은 알약에 가사 한 줄, 마우스를 올리면 커져요</em></span><div class="pills" data-key="bLook" data-options="widget:위젯,island:섬"></div></div>
       </div>
       <div class="group"><h3>자동 전환</h3>
         <div class="row"><span>게임 · 전체화면이 켜지면 → C 게임형</span><i class="tog" data-key="autoGame"></i></div>
@@ -74,6 +79,7 @@
       </div>
       <div class="group"><h3>배경 무드 <em>· 모든 화면에 같이</em></h3>
         <div class="row"><span>무드</span><div class="pills" data-key="mood" data-options="album:앨범,gradient:그라데이션,time:시간대,calm:단색"></div></div>
+        <div class="row"><span>A 감상형 배경이 소리에 맞춰 움직이기</span><i class="tog" data-key="stageReactive"></i></div>
         <div class="row"><span>커버 자리 <em>· 감상형 화면</em></span><div class="pills" data-key="coverSlot" data-options="cover:커버,framed:액자 커버,clock:시계,hidden:숨기기"></div></div>
       </div>
       <div class="group"><h3>가사 화면</h3>
@@ -134,8 +140,13 @@
         <div class="row"><span>Pear 창 숨기기</span><i class="tog" data-key="pearHidden"></i></div>
         <div class="row"><span>주소 <em>· 이 PC 안에서만</em></span><span class="addr">127.0.0.1:<input id="port" inputmode="numeric" maxlength="5" spellcheck="false"></span></div>
       </div>
+      <div class="group"><h3>Pear 기능 <em>· 바꾸면 Pear가 잠깐 다시 켜져요 (음악이 멈춰요)</em></h3>
+        <div class="row"><span>Discord에 듣는 곡 표시 <em>· 이 PC에 Discord 앱이 켜져 있어야 해요</em></span><i class="tog" data-key="pearDiscord"></i></div>
+        <div class="row"><span>크로스페이드 <em>· 곡이 끝날 때 다음 곡과 부드럽게 이어요</em></span><i class="tog" data-key="pearCrossfade"></i></div>
+      </div>
       <div class="group"><h3>재생 정보</h3>
         <div class="row"><span>Pear만 읽기 <em>· 크롬 유튜브 등은 무시</em></span><i class="tog" data-key="pearOnly"></i></div>
+        <p class="note">여러 플레이어가 켜져 있으면 위젯 메뉴(⋯)나 트레이 메뉴의 "따라갈 플레이어"에서 고를 수 있어요.</p>
       </div>
     </section>
 
