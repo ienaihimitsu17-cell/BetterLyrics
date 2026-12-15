@@ -17,7 +17,7 @@ internal sealed partial class SessionVolume
         var verdict = "측정하지 못했어요";
         try
         {
-            if (!_owned || !_playing || inspect == null)
+            if (!Owned || !_playing || inspect == null)
                 return "Pear 음량 연결을 기다린 후 다시 시도해 주세요";
             var master = endpoint();
             var raw = await inspect();
@@ -51,7 +51,7 @@ internal sealed partial class SessionVolume
                     {
                         token.ThrowIfCancellationRequested();
                         written[s.Id] = Gain(level);
-                        s.SetGain(written[s.Id]);
+                        SetGain(s, written[s.Id]);
                     }
                     return $"{before} -> {Check(sessions)}";
                 }));
@@ -95,7 +95,7 @@ internal sealed partial class SessionVolume
                             try
                             {
                                 if (Math.Abs(s.Gain - value) > 1e-6f) continue;
-                                s.SetGain(original[s.Id]);
+                                SetGain(s, original[s.Id]);
                                 if (Math.Abs(s.Gain - original[s.Id]) <= 1e-6f) count++;
                             }
                             catch (Exception ex) { Log.Write($"volume test restore failed ({ex.GetType().Name})"); }

@@ -184,6 +184,9 @@
     }
   }
 
+  // An idle Pear mixer can be available before the first Windows song.
+  const systemVolume = song => (song?.pearVolume ?? song?.isPear) === false;
+
   // ---- messages ----
   // These covers stay small even at 200% DPI. Keep full artwork for large views.
   const compactArt = /\/(island|strip|toast|caption|menu)\.html$/i.test(location.pathname);
@@ -193,8 +196,8 @@
     const changed = !prev || prev.playback !== m.playback || prev.title !== m.title || prev.artist !== m.artist;
     if (changed || !m.duration) cancelPreview();
     P.song = m;
-    if (prev?.isPear !== m.isPear) {
-      document.body.classList.toggle('system-volume', m.isPear === false);
+    if (!prev || systemVolume(prev) !== systemVolume(m)) {
+      document.body.classList.toggle('system-volume', systemVolume(m));
       clearTimeout(volSendTimer);
       volDragging = false;
       showLevel(P.volume);
@@ -242,7 +245,7 @@
   document.body.classList.add('volunknown');
   const showLevel = v => document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${(v ?? 0) / 100})`);
   const showMute = () => {
-    const system = P.song?.isPear === false;
+    const system = systemVolume(P.song);
     const muted = !system && P.muted;
     const label = system ? '시스템 음소거 전환' : muted ? '음소거 풀기' : '음소거';
     document.body.classList.toggle('muted', muted);
@@ -253,7 +256,7 @@
   };
   const page = location.pathname.split('/').pop().split('.')[0];
   const toggleMute = (key = false) => {
-    if (P.song?.isPear !== false) { P.muted = !P.muted; showMute(); }
+    if (!systemVolume(P.song)) { P.muted = !P.muted; showMute(); }
     flow.send('mute', key ? { page, key } : { page });
   };
   flow.on('volume', m => {
@@ -386,7 +389,7 @@
   let volDragging = false, volSendTimer = 0, lastVolumeSent = 0;
   function bindVolume(bar) {
     dragBar(bar, (f, start) => {
-      if (P.song?.isPear === false || (!start && !volDragging)) return;
+      if (systemVolume(P.song) || (!start && !volDragging)) return;
       volDragging = true;
       const v = Math.round(f * 100);
       showLevel(v);
@@ -439,7 +442,7 @@
   P.volumeBy = d => {
     // Flow counts the step from its own value (a screen may have been asleep and missed a change); this only
     // moves the bar at once, Flow's answer follows.
-    if (P.song?.isPear !== false && P.volume != null) {
+    if (!systemVolume(P.song) && P.volume != null) {
       P.volume = Math.max(0, Math.min(100, Math.round(P.volume + d)));
       showLevel(P.volume);
     }

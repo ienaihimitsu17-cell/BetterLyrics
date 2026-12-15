@@ -1,15 +1,28 @@
 namespace Flow.Services;
 
+// A later mixer scan may start before the caller resumes after a read.
+internal readonly record struct VolumeRead((int? Level, bool Muted)? Value, bool MissingSession = false);
+
 internal interface IVolumeTransport
 {
-    Task<(int? Level, bool Muted)?> GetVolumeAsync(bool refresh = false);
+    Task<VolumeRead> ReadVolumeAsync(bool refresh = false);
     Task<bool> SetVolumeAsync(int volume);
     Task<bool> SetMutedAsync(bool muted);
     string Diagnostics => "";
+    (int? Level, bool Muted)? SessionLevel => null;
+    bool MissingSession => false;
     void Probe(long id, string phase) { }
     void Writing(long id) { }
     void Reset() { }
     void Playback(bool playing, bool changed) { }
+}
+
+// A failed mixer write can still have changed some streams. Its readback is
+// authoritative even when it equals the requested value on just one stream.
+internal sealed class MixerWriteException((int? Level, bool Muted)? actual, Exception cause)
+    : InvalidOperationException("Mixer write failed", cause)
+{
+    public (int? Level, bool Muted)? Actual => actual;
 }
 
 // Only restore if Pear is still at our exact temporary output.
@@ -33,7 +46,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         public readonly string Source = source;
         public readonly long Started = Environment.TickCount64;
         public int? Before, EarlyLevel;
-        public bool Retry, LevelSent, SawChange, RequirePause;
+        public int RetryLoop;
+        public bool Retry, LevelSent, SawChange, RequirePause, Waiting;
         public string Early = "-", Settled = "-";
     }
 
@@ -45,6 +59,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     public DateTime ObservedAt { get; private set; }
     public int Generation { get; private set; }
     public DateTime? PendingUntil { get; private set; }
+    public bool WaitingForSession => _pending?.Waiting == true;
+    internal TimeProvider SessionClock { get; init; } = TimeProvider.System;
     public bool Pending => _pending != null && _pending.Kind != Kind.Fade;
     // A successful POST without a usable readback is still only a request.
     public int? Output => Fading ? _fadeOutput : _unconfirmed && !Pending ? null : Level;
@@ -68,6 +84,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     int _pauseTicks, _pausedSamples;
     public FadeRecovery? Recovery { get; private set; } = recovery is { From: > 0 and <= 100, Output: >= 0 } && recovery.Output < recovery.From ? recovery : null;
     public bool Fading { get; private set; }
+    public Func<bool>? SameProcess { get; init; }
     public Func<bool>? StillPaused { get; init; }
     public bool AwaitingPause { get; private set; }
 
@@ -89,13 +106,15 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     // Responses from the previous player or Pear process must never confirm a new request.
     public void Reset(bool starting = false)
     {
+        // A reconnect to the same player can precede its very first audio stream.
+        var waiting = IsPear && WaitingForSession ? _pending : null;
         Generation++;
         pear.Reset();
         _read++;
         Finish("reset");
         Observed = null;
         ObservedAt = default;
-        _sentMute = _unconfirmed = false;
+        _unconfirmed = false;
         _fadeOutput = null;
         // Retain the temporary output across player switches and Pear restarts. A
         // matching, paused Pear can recover it later without raising a playing track.
@@ -103,7 +122,11 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         _pauseTicks = _pausedSamples = 0;
         _firstZero = default;
         if (starting) _startupUntil = DateTime.UtcNow.AddSeconds(6);
-        Display(null, false);
+        var mixer = IsPear ? pear.SessionLevel : null;
+        _sentMute = mixer?.Muted ?? false;
+        if (waiting != null)
+            _ = RequestAsync(waiting.Kind, waiting.Level, waiting.Muted, source: waiting.Source);
+        else Display(mixer?.Level, _sentMute);
     }
 
     void Display(int? level, bool muted, bool show = false)
@@ -119,10 +142,10 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         Changed?.Invoke(show);
     }
 
-    async Task<(int? Level, bool Muted)?> ReadAsync(bool refresh = false)
+    async Task<VolumeRead> ReadAsync(bool refresh = false)
     {
-        try { return await pear.GetVolumeAsync(refresh); }
-        catch (Exception ex) { Log.Write($"volume read failed: {ex.GetType().Name}"); return null; }
+        try { return await pear.ReadVolumeAsync(refresh); }
+        catch (Exception ex) { Log.Write($"volume read failed: {ex.GetType().Name}"); return default; }
     }
 
     bool Valid((int? Level, bool Muted)? reading)
@@ -131,7 +154,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         _everReported = true;
         // The placeholder can outlive the process startup delay. A second stable
         // sample distinguishes it from a single zero at the end of that delay.
-        if (r.Level == 0 && !r.Muted && _startupUntil != default)
+        if (r.Level == 0 && !r.Muted && pear.SessionLevel == null && _startupUntil != default)
         {
             var now = DateTime.UtcNow;
             if (now < _startupUntil) return false;
@@ -157,12 +180,20 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
 
     public async Task RefreshAsync(int retries = 0)
     {
+        if (IsPear && _pending is { Waiting: true } waiting)
+        {
+            // Playback can start just before the stream appears. Supersede even
+            // a two-second sleep and restart the fast probes from this notification.
+            _ = WaitForSessionAsync(waiting);
+            await WriteAsync();
+            return;
+        }
         if (!IsPear || _pending != null || Fading || _fadeReading || _stepRead == _read) return;
         var generation = Generation;
         for (var i = 0; ; i++)
         {
             var read = ++_read;
-            var r = await ReadAsync(refresh: Recovery == null && !AwaitingPause);
+            var r = (await ReadAsync(refresh: Recovery == null && !AwaitingPause)).Value;
             if (read != _read || generation != Generation) return;
             if (r is { } report && Valid(report))
             {
@@ -197,19 +228,24 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (Recovery != null) level = Math.Min(Recovery.Output, level ?? Recovery.Output);
         if (step < 0 && _pending?.EarlyLevel is int early) level = Math.Min(early, level ?? early);
         var pending = _pending != null;
-        if (step < 0 || (!pending && (Fading || level == null || DateTime.UtcNow - ObservedAt > TimeSpan.FromSeconds(3))))
+        var stale = Fading || level == null || DateTime.UtcNow - ObservedAt > TimeSpan.FromSeconds(3);
+        if (!WaitingForSession && (step < 0 || (!pending && stale)))
         {
             var read = _stepRead = ++_read;
             _steps = step;
-            var r = await ReadAsync();
+            var (r, missing) = await ReadAsync();
             if (_stepRead != read) return false;
             _stepRead = -1;
             step = _steps;
-            if (step == 0) return false;
-            if (generation != Generation || id != _id || read != _read || !Valid(r) || r is not { Level: int current } report) return false;
-            if (Fading || pending) level = Math.Min(current, level ?? current);
-            else { Observe(report); level = current; }
-            if (report.Muted && step < 0) return false;
+            if (step == 0 || generation != Generation || id != _id || read != _read) return false;
+            // With no stream, step the displayed mixer level without confirming it.
+            if (r != null || !missing)
+            {
+                if (!Valid(r) || r is not { Level: int current } report) return false;
+                if (Fading || pending) level = Math.Min(current, level ?? current);
+                else { Observe(report); level = current; }
+                if (report.Muted && step < 0) return false;
+            }
         }
         if (level is not int value || (Muted && step < 0)) return false;
         await SetAsync(Math.Clamp(value + step, 0, 100), true, show: true, source: source);
@@ -256,7 +292,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (!IsPear || _fadeCancelled || AwaitingPause || _pending != null || _fadeReading || _stepRead == _read) return;
         var read = ++_read;
         _fadeReading = true;
-        var r = await ReadAsync();
+        var r = (await ReadAsync()).Value;
         _fadeReading = false;
         if (read != _read || !Valid(r) || r is not { } report) return;
         if (Fading && Recovery != null && (report.Muted || report.Level < Recovery.Output))
@@ -326,7 +362,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     {
         _read++;
         // A following mute inherits the level for confirmation, even if its POST is still in flight.
-        var sent = kind == Kind.Mute && level != null && _pending?.LevelSent == true && _pending.Level == level;
+        var sent = kind == Kind.Mute && level != null && _pending is { LevelSent: true, Waiting: false } prior
+            && prior.Level == level;
         var before = _pending == null ? Observed?.Level : null;
         Finish("superseded");
         _pending = new Operation(++_id, Generation, kind, level, muted, source) {
@@ -358,6 +395,12 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         {
             while (_pending is { } op)
             {
+                if (SameProcess?.Invoke() == false)
+                {
+                    Log.Write($"volume #{op.Id} dropped: Pear exited");
+                    Player(false, false, false);
+                    break;
+                }
                 pear.Writing(op.Id);
                 bool ok = true;
                 try
@@ -365,7 +408,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
                     if (op.Kind == Kind.Restore || (op.Kind == Kind.Mute && !op.Muted && Recovery != null))
                     {
                         // A reset, seek or mute may be followed by an outside volume change.
-                        var r = await ReadAsync();
+                        var r = (await ReadAsync()).Value;
                         if (op != _pending) continue;
                         if (!Valid(r) || r is not { } actual || Recovery == null || actual.Level != Recovery.Output ||
                             actual.Muted != (op.Kind == Kind.Mute) ||
@@ -388,8 +431,32 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
                     if (op == _pending && (ok || op.Muted)) ok &= await ApplyMuteAsync(op);
                     if (op == _pending && ok && op.Kind == Kind.Restore) Display(op.Level, false);
                 }
+                catch (MixerWriteException ex)
+                {
+                    if (op != _pending) continue;
+                    if (op.Kind == Kind.Fade) CancelRestore();
+                    if (ex.Actual is { } actual) Observe(actual);
+                    else Display(null, _sentMute);
+                    Finish("mixer write failed");
+                    break;
+                }
                 catch (Exception ex) { Log.Write($"volume write failed: {ex.GetType().Name}"); ok = false; }
                 if (op != _pending) continue;
+                if (!ok && pear.MissingSession && op.Kind is Kind.Preview or Kind.Level or Kind.Mute)
+                {
+                    // Keep the latest user intent in this same queue. No confirmation,
+                    // timeout or saved setting until there is a mixer to write to.
+                    op.LevelSent = false;
+                    if (!op.Waiting)
+                    {
+                        op.Waiting = true;
+                        Trace(op, "waiting for session");
+                        _ = WaitForSessionAsync(op);
+                    }
+                    break;
+                }
+                if (op.Waiting) Trace(op, ok ? "session applied" : "session unavailable");
+                op.Waiting = false;
                 if (op.Kind == Kind.Fade)
                 {
                     _fadeOutput = ok ? op.Level : null;
@@ -406,6 +473,22 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         finally { _writing = false; }
     }
 
+    async Task WaitForSessionAsync(Operation op)
+    {
+        // Pear can stay idle for hours after a drag. Play and track notifications
+        // still call RefreshAsync immediately, even during the longest delay.
+        var loop = ++op.RetryLoop;
+        var start = SessionClock.GetTimestamp();
+        while (_pending == op && op.Waiting && op.RetryLoop == loop)
+        {
+            var elapsed = SessionClock.GetElapsedTime(start).TotalMilliseconds;
+            var interval = elapsed < 3000 ? 50 : elapsed < 30000 ? 500 : 2000;
+            await Task.Delay(TimeSpan.FromMilliseconds(interval), SessionClock);
+            if (_pending != op || !op.Waiting || op.RetryLoop != loop) return;
+            await WriteAsync();
+        }
+    }
+
     static string Format(int? level, bool muted) => (level?.ToString() ?? "?") + (muted ? " muted" : "");
 
     async Task<(int? Level, bool Muted)?> SampleAsync(Operation op, int delay)
@@ -413,7 +496,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         var retry = op.Retry;
         await Task.Delay(delay);
         if (op != _pending || retry != op.Retry) return null;
-        var r = await ReadAsync();
+        var r = (await ReadAsync()).Value;
         if (op != _pending || retry != op.Retry) return null;
         var text = r is { } value ? Format(value.Level, value.Muted) : "unavailable";
         if (delay == 300)
@@ -434,8 +517,9 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (op != _pending) return;
         if (!Valid(r) || r is not { } report)
         {
-            _unconfirmed = true;
-            if (ok && !_everReported && r != null) Save(op);
+            _unconfirmed = pear.SessionLevel == null;
+            if (pear.SessionLevel is { } mixer) Display(mixer.Level, mixer.Muted);
+            else if (ok && !_everReported && r != null) Save(op);
             else if (!ok) Display(Observed?.Level, Observed?.Muted ?? false);
             Finish(ok ? "unconfirmed" : "failed");
             return;

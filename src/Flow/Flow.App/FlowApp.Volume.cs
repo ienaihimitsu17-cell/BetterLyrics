@@ -86,9 +86,35 @@ internal sealed partial class FlowApp
 
     void FlashPearVolume()
     {
-        if (S.MediaFlyout && Media.Current.IsPear)
+        if (S.MediaFlyout && _volume.IsPear)
             Flash(new { type = "flash", kind = "volume", source = "pear", level = _volume.Output,
                 muted = _volume.Muted, pending = _volume.Pending, fading = _volume.Fading, ms = _volume.Fading ? 8000 : 2300 });
+    }
+
+    System.Diagnostics.Process? _volumeProcess;
+
+    bool SamePearProcess()
+    {
+        try { return _volumeProcess is { HasExited: false }; }
+        catch (Exception) { return false; }
+    }
+
+    void UpdateVolumePlayer(NowPlaying now, bool changed = false, bool publish = true)
+    {
+        var wasPear = _volume.IsPear;
+        var lost = _volumeProcess != null && !SamePearProcess();
+        if (lost)
+        {
+            // Even a quick restart must not inherit an unapplied slider request.
+            _volume.Player(false, false, false);
+            _volumeProcess!.Dispose();
+            _volumeProcess = null;
+        }
+        // With PearOnly, Source can be empty even while another app is playing.
+        var eligible = now.IsPear || (now.Source.Length == 0 && _sessions?.SessionLevel != null);
+        if (eligible) _volumeProcess ??= PearProcess.FindRunning();
+        _volume.Player(eligible && SamePearProcess(), now.Playing, changed);
+        if (publish && (lost || wasPear != _volume.IsPear || _lastSongMessage == null)) SendSong();
     }
 
     void StartVolumePolling()
@@ -98,7 +124,10 @@ internal sealed partial class FlowApp
         _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(1), () =>
         {
             if (_monitor?.Failed == true && ++tick % 3 == 0) WatchMix();
-            if (!_quitting && Media.Current.IsPear && (Media.Current.Playing || (++tick % 4 == 0 && Live.Any(x => x.IsShown))))
+            if (_quitting) return;
+            if (_volumeProcess != null && !SamePearProcess()) UpdateVolumePlayer(Media.Current);
+            if (_volume.WaitingForSession) return; // the pending write owns its retry schedule
+            if (_volume.IsPear && (Media.Current.Playing || (++tick % 4 == 0 && Live.Any(x => x.IsShown))))
                 _ = _volume.RefreshAsync();
         });
     }
@@ -122,14 +151,15 @@ internal sealed partial class FlowApp
     void VolumeInput(string source, string request)
     {
         _testCancel?.Cancel();
-        if (!Media.Current.IsPear) SystemInput(source, request);
+        UpdateVolumePlayer(Media.Current);
+        if (!_volume.IsPear) SystemInput(source, request);
         else Log.Write($"volume input source={source} request={request} route=pear displayed={_testLevel ?? _volume.Output}");
     }
 
     public Task ToggleMuteAsync(string source = "keys")
     {
         VolumeInput(source, "mute");
-        if (Media.Current.IsPear)
+        if (_volume.IsPear)
         {
             var write = _volume.ToggleAsync(source);
             FlashPearVolume();
@@ -143,14 +173,14 @@ internal sealed partial class FlowApp
     {
         var testLevel = _testLevel;
         VolumeInput(source, $"step {step}");
-        if (testLevel is int current && Media.Current.IsPear)
+        if (testLevel is int current && _volume.IsPear)
         {
             _testLevel = null;
             await _volume.SetAsync(Math.Clamp(current + step, 0, 100), true, show: true, source: source);
             if (flash) FlashPearVolume();
             return;
         }
-        if (!Media.Current.IsPear)
+        if (!_volume.IsPear)
         {
             SystemVolumeKey(step > 0 ? (byte)0xAF : (byte)0xAE);
             return;
@@ -162,7 +192,7 @@ internal sealed partial class FlowApp
     {
         VolumeInput(source, $"{value} final={final}");
         _testLevel = null;
-        if (!Media.Current.IsPear) return Task.CompletedTask;
+        if (!_volume.IsPear) return Task.CompletedTask;
         var write = _volume.SetAsync(value, final, source: source);
         if (final) FlashPearVolume();
         return write;

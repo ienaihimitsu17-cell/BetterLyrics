@@ -19,6 +19,30 @@ internal static class PearProcess
         return ps.Length > 0;
     }
 
+    // Keep the oldest live Pear process as a lifetime handle. Electron's renderers
+    // can be replaced while playback continues.
+    public static Process? FindRunning()
+    {
+        Process? oldest = null;
+        try
+        {
+            foreach (var p in Process.GetProcessesByName("YouTube Music"))
+            {
+                try
+                {
+                    if (p.HasExited || !string.Equals(p.MainModule?.FileName, ExecutablePath, StringComparison.OrdinalIgnoreCase)
+                        || (oldest != null && p.StartTime >= oldest.StartTime)) continue;
+                    oldest?.Dispose();
+                    oldest = p;
+                }
+                catch (Exception) { } // a helper may already have exited
+                finally { if (p != oldest) p.Dispose(); }
+            }
+        }
+        catch (Exception ex) { Log.Write($"Pear process lookup failed ({ex.GetType().Name})"); }
+        return oldest;
+    }
+
     /// <summary>Starts Pear in the background (our Pear build understands --hidden) if it isn't running.</summary>
     public static void EnsureRunning(bool hidden)
     {

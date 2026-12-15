@@ -195,7 +195,7 @@
 
   // ---------- song ----------
   P.on('song', (m, changed, prev) => {
-    if (!pending && view() === 'player' && m.isPear !== prev?.isPear) sendRegions();
+    if (!pending && view() === 'player' && (m.pearVolume ?? m.isPear) !== (prev?.pearVolume ?? prev?.isPear)) sendRegions();
     flow.applyPalette(document.body, m.palette);
     const bg = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('pcv').style.backgroundImage = $('cv').style.backgroundImage = bg;

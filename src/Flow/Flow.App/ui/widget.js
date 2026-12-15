@@ -78,7 +78,7 @@
     $('artist').textContent = m.artist || '';
     $('subSmall').textContent = [m.title, m.artist].filter(Boolean).join(' · ') || '재생 중인 곡 없음';
     if (changed) $('upnext').classList.remove('on');
-    if (changed || m.isPear !== prev?.isPear) requestAnimationFrame(reportRegions);
+    if (changed || (m.pearVolume ?? m.isPear) !== (prev?.pearVolume ?? prev?.isPear)) requestAnimationFrame(reportRegions);
   });
 
   // ---------- look ----------

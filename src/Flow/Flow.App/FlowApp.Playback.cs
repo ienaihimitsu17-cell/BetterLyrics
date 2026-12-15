@@ -52,10 +52,10 @@ internal sealed partial class FlowApp
             if (!refining) _songStarted = DateTime.UtcNow;
         }
         var track = _track;
-        var connected = now.IsPear && !_volume.IsPear;
+        var connected = now.IsPear && !previous.IsPear;
         if (!now.IsPear || !now.Playing || (changed && !refining)) _testCancel?.Cancel();
         WatchMix();
-        _volume.Player(now.IsPear, now.Playing, changed && !refining);
+        UpdateVolumePlayer(now, changed && !refining, publish: false);
         if (connected || (now.IsPear && ((changed && !refining) || (now.Playing && !previous.Playing)))) _ = _volume.RefreshAsync(connected ? 12 : 0);
         SendSong();
 
@@ -105,6 +105,7 @@ internal sealed partial class FlowApp
             at = now.PositionAt,
             playing = now.Playing,
             isPear = now.IsPear,
+            pearVolume = _volume.IsPear,
             palette = now.Art == null && sharp != null ? sharp.Palette : now.Palette,
         };
         Broadcast(_lastSongMessage);
@@ -260,8 +261,13 @@ internal sealed partial class FlowApp
 
     void EnsurePear()
     {
-        if (!PearProcess.IsRunning()) _volume.Reset(starting: true);
+        if (!PearProcess.IsRunning())
+        {
+            _volume.Player(false, false, false);
+            _volume.Reset(starting: true);
+        }
         PearProcess.EnsureRunning(S.PearHidden);
+        UpdateVolumePlayer(Media.Current);
     }
 
     /// <summary>Playback commands shared by every screen.</summary>

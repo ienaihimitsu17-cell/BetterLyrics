@@ -102,15 +102,28 @@ internal sealed partial class FlowApp
             Media.Current.DurationMs - Media.PositionNow() > 6000 + (_volume.Crossfade ? lead : 0),
             previous: S.PearSessionLimit, guardMs: fade, inspect: Pear.InspectVolumeAsync);
         output.LimitChanged += limit => { S.PearSessionLimit = limit; FlowSettings.Save(); };
+        output.WriteBlocked += () =>
+        {
+            if (!_quitting && Screens.Available)
+                Toast?.Pop(Screens.Roles().Work, S.ToastPosition, "Windows가 Pear 음량 변경을 막았어요");
+        };
         _volume = new VolumeController(output, S.LastVolume, PearPlugins.IsEnabled("crossfade"), S.InterruptedFade)
         {
             MixAt = MixAt,
+            SameProcess = SamePearProcess,
             StillPaused = () => Media.Current.IsPear && Media.IsPaused,
         };
-        Log.Write($"volume startup displayed=? LastVolume={S.LastVolume} savedCap={S.PearSessionLimit} crossfade={_volume.Crossfade} meter=default-system-mix");
+        output.PinCheckDue += () =>
+        {
+            if (!_quitting && !_volume.Pending) _ = _volume.RefreshAsync();
+        };
         S.InterruptedFade = null;
         _volume.Changed += ShowVolume;
         _volume.Confirmed += level => { S.LastVolume = level; FlowSettings.Save(); };
+
+        // Replay the Windows level to early pages, even before Windows publishes media metadata.
+        UpdateVolumePlayer(Media.Current);
+        Log.Write($"volume startup mode={output.Mode} displayed={_volume.Output?.ToString() ?? "?"} LastVolume={S.LastVolume} savedCap={S.PearSessionLimit} crossfade={_volume.Crossfade} meter=default-system-mix");
 
         _host.Message += OnHostMessage;
         _hotkeys = new Hotkeys(_host);
@@ -153,6 +166,7 @@ internal sealed partial class FlowApp
         Services.Lyrics.YouTubeMusicSource.BrowseThroughPear = id => OnUi(() => Pear.BrowseRawAsync(id));
 
         Log.Write(PearPlugins.VolumeReport());
+        if (_volume.IsPear && output.SessionLevel != null) output.Probe(0, "startup");
         await Media.StartAsync();
         if (_quitting) return;
         StartVolumePolling();
@@ -209,6 +223,7 @@ internal sealed partial class FlowApp
         _idleTimer?.Dispose();
         _volumeTimer?.Dispose();
         _volume.Player(false, false, false);
+        _volumeProcess?.Dispose();
         S.InterruptedFade = _volume.Recovery;
         _syncTimer?.Dispose();
         _hotkeys?.Release();

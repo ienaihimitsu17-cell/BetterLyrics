@@ -36,7 +36,20 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
     long Now => clock?.Invoke() ?? Environment.TickCount64;
     int _generation, _intent, _levelIntent;
     double _holdUntil;
-    bool _playing, _owned, _pearMuted, _fallbackLogged, _sessionWritten;
+    bool _playing, _pearMuted, _fallbackLogged;
+    // A saved mixer ceiling is also the durable record of a handoff. Windows keeps
+    // the gain even when there is no stream to enumerate (including after a restart).
+    bool _confirmed, _warned, _probeDue, _incompleteTransfer, _levelBlocked;
+    // Set on the audio worker at the first successful change, before the next
+    // stream can fail. Never switch back to the player bar after a partial write.
+    volatile bool _wroteMixer;
+    bool Owned => _limit != null || _confirmed || _wroteMixer;
+    public event Action? WriteBlocked;
+    public event Action? PinCheckDue;
+    int _guard;
+    public bool MissingSession { get; private set; }
+    public Reading? SessionLevel => _limit is { } limit ? (Slider(limit.Gain), limit.Muted) : null;
+    public string Mode => Owned ? "session" : "fallback";
     int? _pinSent;
     long _lastProbe;
     int? _planRaw;
@@ -51,7 +64,7 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
     string _streams = "?", _raw = "?";
     long _rawAt;
     public void Writing(long id) => _writer = id;
-    public string Diagnostics => $"path={(_owned ? "session" : "fallback")} streams={_streams} raw={_raw} rawAgeMs={(_rawAt == 0 ? -1 : Now - _rawAt)}";
+    public string Diagnostics => $"path={Mode} streams={_streams} raw={_raw} rawAgeMs={(_rawAt == 0 ? -1 : Now - _rawAt)}";
 
     // Don't log the Core Audio instance id (it contains paths). The hash is stable within this run.
     static string Mix(List<IPearSession> sessions)
@@ -93,6 +106,12 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
             if (generation != _generation) return;
             if (started >= _rawAt) { _rawAt = started; _raw = Raw(sample); }
             Log.Write($"volume #{id} {phase} GET raw={Raw(sample)} elapsedMs={Now - started}");
+            // An inspection can advance the next check, but can never authorize a pin.
+            if (Owned && started >= _lastProbe && sample is { Level: > 0 and < 100, Muted: false })
+            {
+                _probeDue = true;
+                if (CanPin) PinCheckDue?.Invoke();
+            }
         }
         catch (Exception ex) { Log.Write($"volume #{id} {phase} GET {ex.GetType().Name}"); }
     }
@@ -101,23 +120,37 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
     {
         Interlocked.Increment(ref _generation);
         _pearMuted = false;
+        MissingSession = false;
         _probe = null;
         _raw = _streams = "?";
         _rawAt = 0;
-        _candidate = _requested = null;
-        _holdUntil = Now + guardMs;
+        _pinSent = _requested = null;
+        GuardPin();
         // Windows keeps per-application gain across process restarts. Keep the cap
         // for replacement sessions too, including a new endpoint after a reconnect.
     }
 
     public void Playback(bool playing, bool changed)
     {
-        if (changed || playing != _playing)
-        {
-            _holdUntil = Now + guardMs;
-            _candidate = null;
-        }
+        var restart = changed || playing != _playing;
         _playing = playing;
+        if (restart) GuardPin();
+    }
+
+    void GuardPin()
+    {
+        _candidate = null;
+        _probeDue = true;
+        _holdUntil = Now + guardMs;
+        var guard = ++_guard;
+        if (_playing && Owned && PinCheckDue != null) _ = CheckAfterGuardAsync(guard);
+    }
+
+    async Task CheckAfterGuardAsync(int guard)
+    {
+        while (guard == _guard && _probeDue && Now < _holdUntil)
+            await Task.Delay((int)Math.Clamp(Math.Ceiling(_holdUntil - Now), 1, int.MaxValue));
+        if (guard == _guard && _probeDue && CanPin) PinCheckDue?.Invoke();
     }
 
     static int Slider(double gain) => (int)Math.Round(100 * Math.Sqrt(gain));
@@ -138,12 +171,54 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
 
     sealed record Batch(Dictionary<string, float> Gains, bool Active, float Gain, bool Muted, bool AnyMuted);
 
-    void Remember(Batch batch)
+    void Remember(Batch batch, bool written = false)
     {
         _known = batch.Gains.Keys.ToHashSet();
-        if (!_owned || (_limit?.Gain == batch.Gain && _limit.Muted == batch.Muted)) return;
+        // Reading a full-scale session alone does not prove a read-only driver
+        // accepts writes. Keep first-use fallback possible until we have taken control.
+        if (!Owned || (_limit?.Gain == batch.Gain && _limit.Muted == batch.Muted)) return;
+        if (!written && _limit == null && batch.Gain == 1 && !batch.AnyMuted) return;
         _limit = new(batch.Gain, batch.Muted);
         LimitChanged?.Invoke(_limit);
+    }
+
+    static Batch Snapshot(List<IPearSession> sessions)
+    {
+        var active = sessions.Where(s => s.Active).ToList();
+        var audible = active.Count > 0 ? active : sessions;
+        return new(sessions.ToDictionary(s => s.Id, s => s.Gain), active.Count > 0,
+            audible.Min(s => s.Gain), audible.All(s => s.Muted), sessions.Any(s => s.Muted));
+    }
+
+    T ChangeMixer<T>(T before, T target, Action<T> set, Func<T> read) where T : struct, IEquatable<T>
+    {
+        if (before.Equals(target)) return before;
+        T actual;
+        try { set(target); }
+        finally
+        {
+            // A driver can change the mixer and still report failure. If readback
+            // also fails, we cannot safely put a second volume control in series.
+            try { actual = read(); }
+            catch { _wroteMixer = true; throw; }
+            if (!before.Equals(actual)) _wroteMixer = true;
+        }
+        return actual;
+    }
+
+    void SetGain(IPearSession session, float gain, float? before = null)
+    {
+        var actual = ChangeMixer(before ?? session.Gain, gain, session.SetGain, () => session.Gain);
+        if (Math.Abs(actual - gain) > 0.000001f) throw new InvalidOperationException("gain readback");
+    }
+
+    void SetMute(IPearSession session, bool mute, ref bool changing)
+    {
+        var before = session.Muted;
+        if (before == mute) return;
+        changing = true;
+        if (ChangeMixer(before, mute, session.SetMuted, () => session.Muted) != mute)
+            throw new InvalidOperationException("mute readback");
     }
 
     // A partial enumeration/write or a failed readback must never authorize a pin.
@@ -153,61 +228,107 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
         var limit = _limit;
         var writer = _writer;
         var write = level != null || mute != null || transfer;
+        if (write) MissingSession = false;
         string before = "?", after = "?";
+        bool empty = false;
+        Exception? failure = null;
         var batch = await Task.Run<Batch?>(() =>
         {
-            var sessions = open();
+            List<IPearSession> sessions = [];
+            bool changing = false;
             try
             {
+                sessions = open();
                 before = Mix(sessions);
-                if (sessions.Count == 0 || generation != Volatile.Read(ref _generation)) return null;
-                var active = sessions.Where(s => s.Active).ToList();
-                if (transfer && (active.Count == 0 || sessions.Any(s => s.Muted || !_limits.ContainsKey(s.Id)))) return null;
+                empty = sessions.Count == 0;
+                if (empty || generation != Volatile.Read(ref _generation)) return null;
+                if (transfer && (!sessions.Any(s => s.Active) || sessions.Any(s => s.Muted || !_limits.ContainsKey(s.Id)))) return null;
                 foreach (var s in sessions)
                 {
                     if (generation != Volatile.Read(ref _generation)) return null;
                     var fresh = limit != null && !known.Contains(s.Id);
-                    if (mute == true || (fresh && limit!.Muted && mute == null)) s.SetMuted(true);
+                    if (mute == true || (fresh && limit!.Muted && mute == null))
+                        SetMute(s, true, ref changing);
                     var gain = s.Gain;
                     var target = level is int n ? Gain(n) : fresh ? Math.Min(gain, limit!.Gain) : gain;
                     if (transfer) target = Math.Min(target, _limits[s.Id]);
-                    if (target != gain) s.SetGain(target);
-                    if (Math.Abs(s.Gain - target) > 0.000001f) throw new InvalidOperationException("gain readback");
+                    if (target != gain)
+                    {
+                        changing = true;
+                        SetGain(s, target, gain);
+                    }
                 }
                 // Complete every gain change before allowing any stream to unmute.
                 if (mute == false)
                     foreach (var s in sessions)
                     {
                         if (generation != Volatile.Read(ref _generation)) return null;
-                        s.SetMuted(false);
+                        SetMute(s, false, ref changing);
                     }
-                if (mute.HasValue && sessions.Any(s => s.Muted != mute.Value)) throw new InvalidOperationException("mute readback");
                 after = Mix(sessions);
-                var audible = active.Count > 0 ? active : sessions;
-                return new(sessions.ToDictionary(s => s.Id, s => s.Gain), active.Count > 0,
-                    audible.Min(s => s.Gain), audible.All(s => s.Muted), sessions.Any(s => s.Muted));
+                return Snapshot(sessions);
+            }
+            catch (Exception ex) when (!changing)
+            {
+                // Endpoint changes can invalidate enumeration before we even reach a setter.
+                empty = true;
+                before = $"unavailable ({ex.GetType().Name})";
+                return null;
+            }
+            catch (Exception ex)
+            {
+                // Read the same interfaces without reapplying caps or retrying a failed write.
+                failure = ex;
+                after = Mix(sessions);
+                try { return sessions.Count == 0 ? null : Snapshot(sessions); }
+                catch (Exception) { return null; }
             }
             finally
             {
-                if (write && after == "?") after = Mix(sessions);
+                if (!empty && write && after == "?") after = Mix(sessions);
                 foreach (var s in sessions) s.Dispose();
-                if (write || (before != after && after != "?"))
+                if (!empty && (write || (before != after && after != "?")))
                     Log.Write($"volume {(transfer ? "pin" : write ? $"#{writer}" : "startup cap")} path=session mixer {before} -> {after}");
             }
         });
         if (generation != _generation) return null;
-        if (!write && _streams != before) Log.Write($"volume: mixer observed {before}");
+        if (write) MissingSession = Owned && empty;
+        if (_streams != before)
+            Log.Write($"volume: mode={Mode} mixer observed {before}");
         _streams = batch == null ? before : after;
+        if (failure != null)
+        {
+            if (_limit == null && !_wroteMixer) throw failure;
+            if (transfer) _incompleteTransfer = true;
+            // Re-pinning could amplify a stream that refused the requested reduction.
+            if (level != null) _levelBlocked = true;
+            // Never persist a failed startup cap as a higher user preference.
+            if (batch != null && write && _wroteMixer) Remember(batch, written: true);
+            Log.Write($"volume #{writer} mixer blocked ({failure.GetType().Name}) {before} -> {after}");
+            if (!_warned)
+            {
+                _warned = true;
+                WriteBlocked?.Invoke();
+            }
+            throw new MixerWriteException(batch == null ? null : (Slider(batch.Gain), batch.Muted), failure);
+        }
         if (batch == null) return null;
-        if (level != null || mute != null) _sessionWritten = true;
-        Remember(batch);
+        if (level != null && _levelBlocked)
+        {
+            _levelBlocked = false;
+            _probeDue = true;
+        }
+        Remember(batch, written: write);
         return batch;
     }
 
-    bool CanPin => _playing && Now >= _holdUntil && awayFromEnd();
+    bool CanPin => !_levelBlocked && _playing && Now >= _holdUntil && awayFromEnd();
 
     async Task<Batch?> TransferAsync(Batch batch, int raw, int generation, int intent)
     {
+        // Keep the combined gain when raising Pear to 100, including after a restart.
+        // Only the first migration rounds down to a whole slider step.
+        var first = !Owned || _incompleteTransfer;
         // Store absolute targets before touching the first stream. If a later stream
         // fails verification, retrying cannot multiply the first one's gain again.
         if (_planRaw != raw)
@@ -216,12 +337,13 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
             _planRaw = raw;
         }
         foreach (var (id, gain) in batch.Gains)
-            _limits.TryAdd(id, Gain(Transfer(gain, raw)));
+            _limits.TryAdd(id, first ? Gain(Transfer(gain, raw)) : gain * (raw / 100f));
 
         var adjusted = await SessionsAsync(generation, transfer: true);
         if (adjusted == null || generation != _generation) return null;
-        _owned = _sessionWritten = true;
-        Remember(adjusted);
+        _incompleteTransfer = false;
+        _confirmed = true;
+        Remember(adjusted, written: true);
         if (intent != _intent || !CanPin || await ReadPearAsync() != (raw, false)
             || generation != _generation || intent != _intent || !CanPin) return adjusted;
 
@@ -238,40 +360,55 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
         return verified;
     }
 
-    public async Task<Reading?> GetVolumeAsync(bool refresh = false)
+    async Task CheckStableAsync(int guard, int intent, long sampledAt)
+    {
+        await Task.Delay(500);
+        if (guard == _guard && intent == _intent && _candidate != null && sampledAt == _sampledAt && CanPin)
+            PinCheckDue?.Invoke();
+    }
+
+    public async Task<Reading?> GetVolumeAsync(bool refresh = false) => (await ReadVolumeAsync(refresh)).Value;
+
+    public async Task<VolumeRead> ReadVolumeAsync(bool refresh = false)
     {
         var generation = _generation;
         var intent = _intent;
-        if (refresh && _gate.CurrentCount == 0) return null;
+        if (refresh && _gate.CurrentCount == 0) return default;
         await _gate.WaitAsync();
         Reading? raw = null;
         try
         {
-            if (generation != _generation || intent != _intent) return null;
+            if (generation != _generation || intent != _intent) return default;
             // Apply a saved cap to replacement outputs before waiting for HTTP.
             var sessions = await SessionsAsync(generation);
-            if (generation != _generation || intent != _intent) return null;
-            if (!_owned || (refresh && CanPin && (_candidate != null || _pinSent != null || Now - _lastProbe >= 4000)))
+            if (generation != _generation || intent != _intent) return default;
+            if (sessions == null && Owned)
+            {
+                _candidate = null;
+                return new(null, true); // no live mixer reading, even if the player reports 100
+            }
+            if (!Owned || (refresh && CanPin && (_probeDue || _candidate != null || _pinSent != null || Now - _lastProbe >= 4000)))
             {
                 raw = await ReadPearAsync();
-                if (generation != _generation || intent != _intent) return null;
+                if (generation != _generation || intent != _intent) return default;
+                _probeDue = Owned && raw is { Level: > 0 and < 100, Muted: false };
                 _lastProbe = Now;
                 if (raw is { } report) _pearMuted = report.Muted;
             }
             if (sessions == null)
             {
                 _candidate = null;
-                // A missing endpoint after a pin is not evidence that the user selected 100.
-                if (_owned) return null;
                 if (!_fallbackLogged) Log.Write("volume: no Pear session yet, using player bar");
                 _fallbackLogged = true;
-                return Fallback(raw);
+                return new(Fallback(raw));
             }
-            if (raw is { Level: 100 })
+            // A readback for a player-bar write must settle on the same scale.
+            if (raw is { Level: 100 } && (Owned || refresh || _requested == null))
             {
-                if (!_owned || _pinSent != null) Log.Write($"volume: session confirmed ({sessions.Gains.Count} streams)");
-                _owned = true;
+                if (!Owned || _pinSent != null) Log.Write($"volume: session confirmed ({sessions.Gains.Count} streams)");
+                _confirmed = true;
                 Remember(sessions);
+                _incompleteTransfer = false;
                 _pinSent = _candidate = _planRaw = null;
                 _limits.Clear();
             }
@@ -282,25 +419,27 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
                 {
                     _candidate = n;
                     _sampledAt = Now;
+                    if (Owned && PinCheckDue != null) _ = CheckStableAsync(_guard, intent, _sampledAt);
                 }
                 else if (Now - _sampledAt >= 500)
                 {
                     _candidate = null;
                     sessions = await TransferAsync(sessions, n, generation, intent);
-                    if (sessions == null || generation != _generation || intent != _intent) return null;
+                    if (sessions == null || generation != _generation || intent != _intent) return default;
                 }
             }
             else if (refresh) _candidate = null;
-            return _owned ? (Slider(sessions.Gain), sessions.Muted || _pearMuted) : Fallback(raw);
+            return new(Owned ? (Slider(sessions.Gain), sessions.Muted || _pearMuted) : Fallback(raw));
         }
+        catch (MixerWriteException ex) { return new(ex.Actual); }
         catch (Exception ex)
         {
             _candidate = null;
             if (!_fallbackLogged) Log.Write($"volume: session read failed ({ex.GetType().Name})");
             _fallbackLogged = true;
-            if (_owned || generation != _generation) return null;
+            if (Owned || generation != _generation) return default;
             raw ??= await ReadPearAsync();
-            return generation == _generation && intent == _intent ? Fallback(raw) : null;
+            return new(generation == _generation && intent == _intent ? Fallback(raw) : null);
         }
         finally { _gate.Release(); }
     }
@@ -327,18 +466,18 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
         try
         {
             if (generation != _generation) return false;
-            if (!_owned) return await WriteBarAsync(generation, level);
-            if (level != null && _pinSent == null) _planRaw = null;
+            if (!Owned) return await WriteBarAsync(generation, level);
+            if (level != null && _pinSent == null) { _planRaw = null; _incompleteTransfer = false; }
             try
             {
                 if (await SessionsAsync(generation, level, mute) == null) return false;
             }
-            catch (Exception ex) when (!_sessionWritten && generation == _generation)
+            catch (Exception ex) when (_limit == null && !_wroteMixer && generation == _generation)
             {
                 // Some sessions can be read but not controlled. Only fall back if
                 // we have never established an independent downstream volume.
                 Log.Write($"volume #{_writer} session write failed ({ex.GetType().Name}), switching to fallback");
-                _owned = false;
+                _confirmed = false;
                 return await WriteBarAsync(generation, level);
             }
             // Pear can also have been muted directly in its own UI.
