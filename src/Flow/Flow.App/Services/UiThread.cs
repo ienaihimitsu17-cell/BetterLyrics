@@ -14,7 +14,7 @@ internal sealed class UiThread : SynchronizationContext
     readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _queue = new();
     readonly int _threadId = Environment.CurrentManagedThreadId;
 
-    public static UiThread Current { get; private set; } = null!;
+    public static new UiThread Current { get; private set; } = null!;
 
     public UiThread(MessageWindow host)
     {
