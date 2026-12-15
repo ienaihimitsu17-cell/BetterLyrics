@@ -16,10 +16,14 @@ internal sealed record NowPlaying(
     string? Art,          // https://flow.art/... or null
     string[] Palette,     // three colours from the cover (top, middle, darkened bottom)
     string Source,
-    bool IsPear)
+    bool IsPear,
+    string? VideoId = null)
 {
     public static readonly string[] DefaultPalette = ["#E2553F", "#A83273", "#4A2384"];
     public static readonly NowPlaying Empty = new("", "", "", 0, 0, 0, false, null, DefaultPalette, "", false);
+    // Existing hand picks and timing corrections are stored by title and artist.
+    public string MetadataKey => $"{Source}\u0001{Key}\u0001{Album}";
+    public string RecordingKey => $"{MetadataKey}\u0001{VideoId}";
     public string Key => $"{Title}\u0001{Artist}";
 }
 
@@ -37,10 +41,35 @@ internal sealed class MediaService
     string? _artUrl;
     string[] _palette = NowPlaying.DefaultPalette;
     readonly SemaphoreSlim _refreshGate = new(1, 1);
-    int _refreshQueued;
+    int _refreshQueued, _metadataQueued;
 
     public NowPlaying Current { get; private set; } = NowPlaying.Empty;
     public event Action<NowPlaying>? Changed;
+    public event Action? MetadataChanged;
+
+    // Only the UI thread publishes snapshots, including an id resolved after the Windows sample.
+    public NowPlaying Identify(string videoId) => Current = Current with { VideoId = videoId };
+
+    void Publish(NowPlaying now, bool metadata)
+    {
+        // The worker may still be saving the next cover. Advance the clock and
+        // publish the corresponding tags together, on the same thread as Correct.
+        if (now == NowPlaying.Empty) { _tlKey = ""; _modelPlaying = false; _modelPos = 0; }
+        else
+        {
+            var (pos, at) = Track(now.MetadataKey, now.Playing, now.PositionMs, now.PositionAt);
+            now = now with { PositionMs = pos, PositionAt = at };
+        }
+        var same = now.MetadataKey == Current.MetadataKey;
+        if (same) now = now with { VideoId = Current.VideoId };
+        if (now != Current)
+        {
+            Current = now;
+            Changed?.Invoke(now);
+        }
+        // Two recordings may have identical displayed metadata.
+        if (metadata && same && now.IsPear) MetadataChanged?.Invoke();
+    }
 
     public static string ArtFolder { get; } = Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "art")).FullName;
 
@@ -68,18 +97,24 @@ internal sealed class MediaService
 
         if (_session != null)
         {
-            _session.MediaPropertiesChanged -= OnSessionEvent;
+            _session.MediaPropertiesChanged -= OnMetadata;
             _session.PlaybackInfoChanged -= OnSessionEvent;
             _session.TimelinePropertiesChanged -= OnSessionEvent;
         }
         _session = next;
         if (_session != null)
         {
-            _session.MediaPropertiesChanged += OnSessionEvent;
+            _session.MediaPropertiesChanged += OnMetadata;
             _session.PlaybackInfoChanged += OnSessionEvent;
             _session.TimelinePropertiesChanged += OnSessionEvent;
             Log.Write($"media session: {_session.SourceAppUserModelId}");
         }
+    }
+
+    void OnMetadata(GlobalSystemMediaTransportControlsSession sender, object args)
+    {
+        Interlocked.Exchange(ref _metadataQueued, 1);
+        QueueRefresh(pickSession: false);
     }
 
     void OnSessionEvent(GlobalSystemMediaTransportControlsSession sender, object args) => QueueRefresh(pickSession: false);
@@ -138,12 +173,9 @@ internal sealed class MediaService
             {
                 Interlocked.Exchange(ref _refreshQueued, 0);
                 if (Interlocked.Exchange(ref _pickQueued, 0) == 1) PickSession();
+                var metadata = Interlocked.Exchange(ref _metadataQueued, 0) != 0;
                 var now = await ReadAsync();
-                if (now != Current)
-                {
-                    Current = now;
-                    UiThread.Run(() => Changed?.Invoke(now));
-                }
+                UiThread.Run(() => Publish(now, metadata));
             }
             catch (Exception ex) { Log.Write($"media read failed: {ex.Message}"); }
             finally { _refreshGate.Release(); }
@@ -164,15 +196,15 @@ internal sealed class MediaService
         var playing = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
         var duration = (timeline.EndTime - timeline.StartTime).TotalMilliseconds;
         var artist = string.IsNullOrWhiteSpace(props.Artist) ? props.AlbumArtist : props.Artist;
-        var key = $"{props.Title}\u0001{artist}\u0001{props.AlbumTitle}";
-        var (position, at) = Track(key, playing, (timeline.Position - timeline.StartTime).TotalMilliseconds, timeline.LastUpdatedTime.ToUnixTimeMilliseconds());
+        var key = $"{s.SourceAppUserModelId}\u0001{props.Title}\u0001{artist}\u0001{props.AlbumTitle}";
         if (key != _artKey)
         {
             _artKey = key;
             (_artUrl, _palette) = await SaveArtAsync(props.Thumbnail);
         }
 
-        return new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration), Math.Max(0, position), at,
+        return new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration),
+            (timeline.Position - timeline.StartTime).TotalMilliseconds, timeline.LastUpdatedTime.ToUnixTimeMilliseconds(),
             playing, _artUrl, _palette, s.SourceAppUserModelId, s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
     }
 

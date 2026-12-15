@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,7 +13,7 @@ namespace Flow.Services.Lyrics;
 internal sealed partial class LyricsService
 {
     readonly Dictionary<LyricsSource, ILyricsSource> _sources;
-    readonly ConcurrentDictionary<string, List<LyricsResult>> _candidates = new();
+    readonly Dictionary<string, List<LyricsResult>> _candidates = [];
     readonly Dictionary<string, int> _cacheEpoch = [];
     Prefs _prefs;
     Timer? _offsetSave;
@@ -74,7 +73,7 @@ internal sealed partial class LyricsService
     public static SongQuery Query(NowPlaying s)
     {
         var clean = LyricsConvert.CleanTitle(s.Title);
-        return new SongQuery(s.Key, s.Title, clean, s.Artist, LyricsConvert.MainArtist(s.Artist), s.Album, s.DurationMs);
+        return new SongQuery(s.Key, s.Title, clean, s.Artist, LyricsConvert.MainArtist(s.Artist), s.Album, s.DurationMs, s.VideoId);
     }
 
     // ---------------------------------------------------------------- automatic search
@@ -88,10 +87,10 @@ internal sealed partial class LyricsService
         var order = EnabledSources().ToArray();
         int epoch;
         lock (_cacheEpoch) epoch = _cacheEpoch.GetValueOrDefault(song.Key);
-        return Task.Run(() => FindAsync(Query(song), pick != null, order, epoch, ct), ct);
+        return Task.Run(() => FindAsync(Query(song), song.RecordingKey, pick != null, order, epoch, ct), ct);
     }
 
-    async Task<LyricsState> FindAsync(SongQuery q, bool hasPick, LyricsSource[] order, int epoch, CancellationToken ct)
+    async Task<LyricsState> FindAsync(SongQuery q, string recording, bool hasPick, LyricsSource[] order, int epoch, CancellationToken ct)
     {
         if (hasPick)
         {
@@ -100,7 +99,7 @@ internal sealed partial class LyricsService
         }
 
         var settings = FlowSettings.Current;
-        if (settings.LyricsCache && ReadCache(q.Key) is { } cached && !IsRomanized(cached, q)) return new LyricsState(q.Key, cached, "ok");
+        if (settings.LyricsCache && ReadCache(recording) is { } cached && !IsRomanized(cached, q)) return new LyricsState(q.Key, cached, "ok");
 
         // Ask every enabled source at once, then take the version that fits THIS recording best:
         // timed lyrics whose length matches the song beat a better-known source with a different cut (MV, live …).
@@ -130,7 +129,7 @@ internal sealed partial class LyricsService
         if (best.r == null) return LyricsState.None(q.Key);
         Log.Write($"lyrics: {best.r.Source} ({best.r.SyncLabel}, match {best.r.Score:0.00}, length {Fit(best.r, q)}) for {q.Title}");
         ct.ThrowIfCancellationRequested();
-        if (settings.LyricsCache) WriteCache(best.r, epoch, ct);
+        if (settings.LyricsCache) WriteCache(best.r, recording, epoch, ct);
         return new LyricsState(q.Key, best.r, "ok");
     }
 
@@ -170,10 +169,13 @@ internal sealed partial class LyricsService
     // ---------------------------------------------------------------- "가사 고치기": all candidates, pick one
 
     /// <summary>Asks every enabled source at once for this song, best matches first.</summary>
-    public Task<List<LyricsResult>> CandidatesAsync(NowPlaying song, CancellationToken ct)
+    public async Task<List<LyricsResult>> CandidatesAsync(NowPlaying song, CancellationToken ct)
     {
         var order = EnabledSources().ToArray();
-        return Task.Run(() => CandidatesAsync(Query(song), order, ct), ct);
+        var all = await Task.Run(() => CandidatesAsync(Query(song), order, ct), ct);
+        ct.ThrowIfCancellationRequested();
+        _candidates[song.RecordingKey] = all;
+        return all;
     }
 
     async Task<List<LyricsResult>> CandidatesAsync(SongQuery q, LyricsSource[] order, CancellationToken ct)
@@ -189,13 +191,10 @@ internal sealed partial class LyricsService
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { Log.Write($"lyrics candidates: {src} failed: {ex.Message}"); return []; }
         });
-        var all = (await Task.WhenAll(tasks)).SelectMany(x => x)
+        return (await Task.WhenAll(tasks)).SelectMany(x => x)
             .Where(r => r.Score >= .45)
             .OrderByDescending(r => r.Score >= .62).ThenByDescending(r => r.Synced).ThenByDescending(r => r.WordSynced).ThenByDescending(r => r.Score)
             .ToList();
-        ct.ThrowIfCancellationRequested();
-        _candidates[q.Key] = all;
-        return all;
     }
 
     public LyricsState Pick(NowPlaying song, string source, string candidateId)
@@ -207,7 +206,7 @@ internal sealed partial class LyricsService
             SavePrefs();
             return LyricsState.Hidden(key);
         }
-        var chosen = _candidates.TryGetValue(key, out var list) ? list.FirstOrDefault(r => r.Source.ToString() == source && r.CandidateId == candidateId) : null;
+        var chosen = _candidates.TryGetValue(song.RecordingKey, out var list) ? list.FirstOrDefault(r => r.Source.ToString() == source && r.CandidateId == candidateId) : null;
         if (chosen == null) return LyricsState.None(key);
         _prefs.Picks[key] = $"{source}|{candidateId}";
         SavePrefs();
@@ -216,13 +215,14 @@ internal sealed partial class LyricsService
     }
 
     /// <summary>Forget a hand pick or "no lyrics" for this song and search again.</summary>
-    public void ClearPick(string key)
+    public void ClearPick(NowPlaying song)
     {
+        var key = song.Key;
         if (_prefs.Picks.Remove(key)) SavePrefs();
         lock (_cacheEpoch)
         {
             _cacheEpoch[key] = _cacheEpoch.GetValueOrDefault(key) + 1;
-            try { File.Delete(CacheFile(key)); } catch (Exception) { }
+            try { File.Delete(CacheFile(song.RecordingKey)); } catch (Exception) { }
         }
     }
 
@@ -365,14 +365,14 @@ internal sealed partial class LyricsService
         catch (Exception) { return null; }
     }
 
-    void WriteCache(LyricsResult r, int epoch, CancellationToken ct)
+    void WriteCache(LyricsResult r, string recording, int epoch, CancellationToken ct)
     {
         // Keep serialization and file writes off the UI lock. Only publication
         // races "다시 찾기", which must invalidate older searches for this key.
         string? tmp = null;
         try
         {
-            var path = CacheFile(r.Key);
+            var path = CacheFile(recording);
             tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(r, Json));
             lock (_cacheEpoch)

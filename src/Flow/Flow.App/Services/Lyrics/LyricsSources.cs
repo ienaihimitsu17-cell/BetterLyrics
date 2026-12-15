@@ -10,7 +10,7 @@ using Lyricify.Lyrics.Searchers;
 namespace Flow.Services.Lyrics;
 
 /// <summary>What we know about the song we look lyrics up for.</summary>
-internal sealed record SongQuery(string Key, string Title, string CleanTitle, string Artist, string MainArtist, string Album, double DurationMs);
+internal sealed record SongQuery(string Key, string Title, string CleanTitle, string Artist, string MainArtist, string Album, double DurationMs, string? VideoId = null);
 
 internal interface ILyricsSource
 {

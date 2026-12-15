@@ -116,7 +116,8 @@ internal sealed class FlowApp
         if (S.PearWithFlow) EnsurePear();
         Startup.Apply(S.StartWithWindows);
 
-        Media.Changed += OnSongChanged;
+        Media.Changed += now => OnSongChanged(now);
+        Media.MetadataChanged += () => _ = IdentifyAsync(_track, recheck: true);
         WebSurface.LostSurface += OnSurfaceLost;
         WebSurface.Reshown += Replay;
 
@@ -151,16 +152,6 @@ internal sealed class FlowApp
         var ui = TaskScheduler.FromCurrentSynchronizationContext();
         Task<T> OnUi<T>(Func<Task<T>> work) =>
             Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.None, ui).Unwrap();
-        Services.Lyrics.YouTubeMusicSource.CurrentVideoId = (q, ct) => OnUi<string?>(async () =>
-        {
-            if (!Media.Current.IsPear) return null;
-            for (var i = 0; i < 8; i++) // Pear may still be on the previous song for a moment
-            {
-                if (await Pear.CurrentSongAsync() is { } got && SameTitle(got.Title, q.Title)) return got.VideoId;
-                await Task.Delay(400, ct);
-            }
-            return null;
-        });
         Services.Lyrics.YouTubeMusicSource.LyricsPageId = id => OnUi(() => Pear.LyricsPageIdAsync(id));
         Services.Lyrics.YouTubeMusicSource.BrowseThroughPear = id => OnUi(() => Pear.BrowseRawAsync(id));
 
@@ -249,20 +240,61 @@ internal sealed class FlowApp
 
     // ================================================================ song, lyrics, volume
 
-    void OnSongChanged(NowPlaying now)
+    // Object identity rejects delayed A → B → A replies, even with identical tags.
+    // Resolving an initially unknown video id replaces the context, but the user
+    // is still listening to the same playback (sleep timer, toast, progress).
+    sealed class TrackContext(string key, long playback)
+    {
+        public readonly string Key = key;
+        public readonly long Playback = playback;
+        public readonly CancellationTokenSource Lifetime = new();
+        public int Probe, LikeRequest, QueueRequest, RelatedRequest;
+        public bool UpNextBusy, UpNextShown;
+        public PearClient.SongRef? Info;
+    }
+
+    TrackContext _track = new(NowPlaying.Empty.RecordingKey, 0);
+    NowPlaying _previous = NowPlaying.Empty;
+    bool Current(TrackContext track) => !_quitting && track == _track && track.Key == Media.Current.RecordingKey;
+
+    void OnSongChanged(NowPlaying now, PearClient.SongRef? identified = null)
     {
         if (_quitting) return;
-        var changed = _lastSongMessage == null || now.Key != _lyricsKey;
+        var previous = _previous;
+        _previous = now;
+        var refining = identified != null && previous.VideoId == null && previous.MetadataKey == now.MetadataKey;
+        var previousPosition = previous.PositionMs + (previous.Playing ? Math.Max(0, now.PositionAt - previous.PositionAt) : 0);
+        var replay = now.RecordingKey == _track.Key && now.PositionMs < 2000 && previous.DurationMs >= 30000
+            && previousPosition >= previous.DurationMs - 11000;
+        var changed = now.RecordingKey != _track.Key || replay;
+        if (changed)
+        {
+            var old = _track;
+            old.Lifetime.Cancel();
+            _track = new TrackContext(now.RecordingKey, old.Playback + (refining ? 0 : 1))
+            {
+                Info = identified,
+                UpNextShown = refining && old.UpNextShown,
+            };
+            // Seeking to the start also re-arms up-next, but shouldn't fire the sleep timer.
+            if (replay && _sleepEndOfSong && _sleepPlayback == old.Playback) _sleepPlayback = _track.Playback;
+            _lyricsCts?.Cancel();
+            _nextSong = null;
+            _lastLikedMessage = null;
+            if (!refining) _songStarted = DateTime.UtcNow;
+        }
+        var track = _track;
         var connected = now.IsPear && !_volume.IsPear;
-        _volume.Player(now.IsPear, now.Playing, changed);
-        if (connected || (changed && now.IsPear)) _ = _volume.RefreshAsync(connected ? 12 : 0);
+        _volume.Player(now.IsPear, now.Playing, changed && !refining);
+        if (connected || (changed && !refining && now.IsPear)) _ = _volume.RefreshAsync(connected ? 12 : 0);
         _lastSongMessage = new
         {
             type = "song",
+            playback = track.Playback,
             title = now.Title,
             artist = now.Artist,
             album = now.Album,
-            art = _hiArt.TryGetValue(now.Key, out var hi) ? hi : now.Art,
+            art = _hiArt.TryGetValue(track.Key, out var hi) ? hi : now.Art,
             duration = now.DurationMs,
             position = now.PositionMs,
             at = now.PositionAt,
@@ -272,24 +304,26 @@ internal sealed class FlowApp
         };
         Broadcast(_lastSongMessage);
 
-        if (now.Key != _lyricsKey)
+        if (changed)
         {
             _lyricsKey = now.Key;
-            _nextSong = null;
-            _lastLikedMessage = null;
-            _ = LoadLyricsAsync(now);
+            _ = LoadLyricsAsync(now, track);
+            if (_fix is { IsShown: true }) _ = LoadCandidatesAsync(_fix);
             if (now.IsPear)
             {
-                _ = RefreshLikedAsync();
-                _ = RememberSongAsync();
-                _ = LoadSharpArtAsync(now.Key);
-                if (_panel is { IsShown: true }) { _ = SendQueueAsync(_panel); _ = SendRelatedAsync(_panel); }
+                if (identified == null) _ = IdentifyAsync(track);
+                else
+                {
+                    _ = RememberSongAsync(track, identified);
+                    _ = LoadSharpArtAsync(track, identified);
+                    _ = RefreshLikedAsync(track);
+                }
             }
-            if (changed && !string.IsNullOrEmpty(now.Title)) PopToast();
+            if (_panel is { IsShown: true }) { _ = SendQueueAsync(_panel); _ = SendRelatedAsync(_panel); }
+            if (!refining && !replay && !string.IsNullOrEmpty(now.Title)) PopToast();
         }
         // Check the lyrics clock against Pear right after the moments drift can start: new song, resume, seek.
         var resumed = now.Playing && !_wasPlaying;
-        if (now.Key != _driftKey) { _driftKey = now.Key; _songStarted = DateTime.UtcNow; }
         if (now.IsPear && now.Playing && resumed)
             UiThread.After(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
         _wasPlaying = now.Playing;
@@ -300,7 +334,6 @@ internal sealed class FlowApp
     // ---- safety net for the lyrics clock: compare with Pear's own clock every few seconds ----
     IDisposable? _syncTimer;
     bool _driftBusy, _wasPlaying;
-    string _driftKey = "";
 
     DateTime _songStarted = DateTime.UtcNow;
 
@@ -311,6 +344,7 @@ internal sealed class FlowApp
     /// </summary>
     async Task CheckDriftAsync()
     {
+        var track = _track;
         var now = Media.Current;
         if (_driftBusy || !now.IsPear || !now.Playing || string.IsNullOrEmpty(now.Title)) return;
         if (DateTime.UtcNow - _songStarted < TimeSpan.FromSeconds(8)) return;
@@ -318,12 +352,18 @@ internal sealed class FlowApp
         try
         {
             var a = await Pear.ProgressAsync();
+            if (!Current(track)) return;
             var oursA = Media.PositionNow();
             await Task.Delay(1500);
             var b = await Pear.ProgressAsync();
             var oursB = Media.PositionNow();
             if (a is not { Paused: false } pa || b is not { Paused: false } pb) return;
-            if (Media.Current.Key != now.Key || !Media.Current.Playing) return;
+            if (!Current(track) || !Media.Current.Playing) return;
+            if (pb.VideoId != null && pb.VideoId != Media.Current.VideoId)
+            {
+                _ = IdentifyAsync(track);
+                return;
+            }
             if (pb.Title == null || !string.Equals(pb.Title, now.Title, StringComparison.OrdinalIgnoreCase)) return;
             var step = pb.ElapsedSeconds - pa.ElapsedSeconds;
             if (step < 0 || step > 3) return; // Pear's clock itself jumped (song change, seek): not now
@@ -344,60 +384,85 @@ internal sealed class FlowApp
     readonly Dictionary<string, string> _hiArt = [];
     static readonly HttpClient ArtHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
-    static bool SameTitle(string a, string b)
+    static bool Matches(NowPlaying now, PearClient.SongRef song)
     {
-        static string N(string x) => new string(x.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-        var x = N(a); var y = N(b);
-        return x.Length > 0 && y.Length > 0 && (x == y || x.Contains(y) || y.Contains(x));
+        var title = LyricsConvert.NormalizeTitle(now.Title);
+        var artist = LyricsConvert.NormalizeArtists(now.Artist).FirstOrDefault();
+        return title.Length > 0 && title == LyricsConvert.NormalizeTitle(song.Title)
+            && artist != null && artist == LyricsConvert.NormalizeArtists(song.Artist).FirstOrDefault();
     }
 
-    async Task LoadSharpArtAsync(string key)
+    async Task IdentifyAsync(TrackContext track, bool recheck = false)
+    {
+        // Pear can lag Windows at a skip. Share the validated id with lyrics,
+        // history and cover art, including when only the recording changed.
+        var probe = ++track.Probe;
+        for (var i = 0; i < 8; i++)
+        {
+            await Task.Delay(i == 0 ? (recheck ? 450 : 80) : 400);
+            if (!Current(track) || probe != track.Probe) return;
+            var info = await Pear.CurrentSongAsync();
+            if (!Current(track) || probe != track.Probe) return;
+            var now = Media.Current;
+            if (info == null || !Matches(now, info)) continue;
+            if (now.VideoId != info.VideoId) OnSongChanged(Media.Identify(info.VideoId), info);
+            else if (track.Info == null)
+            {
+                track.Info = info;
+                _ = RememberSongAsync(track, info);
+                _ = LoadSharpArtAsync(track, info);
+                _ = RefreshLikedAsync(track);
+                if (_panel is { IsShown: true }) _ = SendRelatedAsync(_panel);
+            }
+            else if (recheck && i == 0) continue; // Pear may still be on the previous id
+            return;
+        }
+    }
+
+    async Task LoadSharpArtAsync(TrackContext track, PearClient.SongRef info)
     {
         try
         {
+            var key = track.Key;
             if (_hiArt.ContainsKey(key)) return;
-            // Pear updates song-info a moment after the track changes; wait until it shows this song
-            PearClient.SongRef? info = null;
-            for (var i = 0; i < 6; i++)
-            {
-                await Task.Delay(700);
-                if (Media.Current.Key != key) return;
-                var got = await Pear.CurrentSongAsync();
-                if (got != null && SameTitle(got.Title, Media.Current.Title)) { info = got; break; }
-            }
-            var src = info?.Image;
-            if (string.IsNullOrEmpty(src) || Media.Current.Key != key) return;
+            var src = info.Image;
+            if (string.IsNullOrEmpty(src)) return;
             // YouTube Music cover URLs carry their size ("=w544-h544-..."); ask for a big one.
             var m = System.Text.RegularExpressions.Regex.Match(src, @"=w\d+-h\d+");
             if (!m.Success) return; // video thumbnails (i.ytimg.com) are 16:9 with bars: keep Windows' square one
             var url = src[..m.Index] + "=w1200-h1200-l90-rj";
-            var bytes = await ArtHttp.GetByteArrayAsync(url);
-            if (bytes.Length < 2000 || Media.Current.Key != key) return;
-            var name = $"hi-{(uint)key.GetHashCode():x8}.jpg";
-            await File.WriteAllBytesAsync(Path.Combine(MediaService.ArtFolder, name), bytes);
+            var bytes = await ArtHttp.GetByteArrayAsync(url, track.Lifetime.Token);
+            if (bytes.Length < 2000 || !Current(track)) return;
+            var name = $"hi-{Guid.NewGuid():N}.jpg";
+            await File.WriteAllBytesAsync(Path.Combine(MediaService.ArtFolder, name), bytes, track.Lifetime.Token);
+            if (!Current(track)) return;
             _hiArt[key] = $"https://flow.art/{name}?v={DateTime.UtcNow.Ticks % 100000}";
             if (_hiArt.Count > 40) _hiArt.Remove(_hiArt.Keys.First());
             OnSongChanged(Media.Current);
         }
+        catch (OperationCanceledException) when (!Current(track)) { }
         catch (Exception ex) { Log.Write($"sharp cover: {ex.Message}"); }
     }
 
-    async Task LoadLyricsAsync(NowPlaying song)
+    async Task LoadLyricsAsync(NowPlaying song, TrackContext track)
     {
         _lyricsCts?.Cancel();
         var cts = _lyricsCts = new CancellationTokenSource();
         SendLyrics(LyricsState.Loading(song.Key));
         try
         {
+            // Normally identification wins within one local round trip. Never
+            // hold the other sources up for a slow Pear authorization dialog.
+            if (song.IsPear && song.VideoId == null) await Task.Delay(450, cts.Token);
             var found = await Lyrics.GetAsync(song, cts.Token);
-            if (cts.IsCancellationRequested) return;
+            if (!Current(track) || cts.IsCancellationRequested) return;
             SendLyrics(found);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Log.Write($"lyrics failed: {ex}");
-            if (!cts.IsCancellationRequested) SendLyrics(LyricsState.None(song.Key));
+            if (Current(track) && !cts.IsCancellationRequested) SendLyrics(LyricsState.None(song.Key));
         }
     }
 
@@ -467,6 +532,7 @@ internal sealed class FlowApp
 
     public async Task LoadCandidatesAsync(FixSurface fix)
     {
+        var track = _track;
         var song = Media.Current;
         fix.Post(new
         {
@@ -479,9 +545,10 @@ internal sealed class FlowApp
         if (string.IsNullOrEmpty(song.Title)) { fix.Post(new { type = "candidates", items = Array.Empty<object>() }); return; }
         List<LyricsResult> list;
         var q = LyricsService.Query(song);
-        try { list = await Lyrics.CandidatesAsync(song, CancellationToken.None); }
+        try { list = await Lyrics.CandidatesAsync(song, track.Lifetime.Token); }
+        catch (OperationCanceledException) { return; }
         catch (Exception ex) { Log.Write($"candidates failed: {ex}"); list = []; }
-        if (!fix.IsShown || Media.Current.Key != song.Key) return;
+        if (!fix.IsShown || !Current(track)) return;
         fix.Post(new
         {
             type = "candidates",
@@ -515,10 +582,8 @@ internal sealed class FlowApp
     {
         var song = Media.Current;
         if (string.IsNullOrEmpty(song.Title)) return;
-        Lyrics.ClearPick(song.Key);
-        _lyricsKey = "";
-        _ = LoadLyricsAsync(song);
-        _lyricsKey = song.Key;
+        Lyrics.ClearPick(song);
+        _ = LoadLyricsAsync(song, _track);
     }
 
     /// <summary>Saves Pear's current song (with its id) for "이어서 듣기", and sends what plays next.</summary>
@@ -533,7 +598,7 @@ internal sealed class FlowApp
     // the volume is then put back, so the next play starts as loud as before.
     DateTime? _sleepAt;
     bool _sleepEndOfSong;
-    string? _sleepSongKey;
+    long _sleepPlayback;
     string? _pauseSource;
     const double SleepFadeSeconds = 8;
 
@@ -602,7 +667,7 @@ internal sealed class FlowApp
         _volume.EndFade(cancelWait: true);
         _sleepEndOfSong = minutes < 0;
         _sleepAt = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
-        _sleepSongKey = minutes < 0 ? Media.Current.Key : null;
+        _sleepPlayback = _track.Playback;
         Log.Write(minutes == 0 ? "sleep timer off" : minutes < 0 ? "sleep timer: end of this song" : $"sleep timer: {minutes} min");
         PushSleep();
         if (minutes != 0) Broadcast(new { type = "toast", text = minutes < 0 ? "이 곡이 끝나면 멈춰요" : $"{minutes}분 뒤에 멈춰요" });
@@ -631,7 +696,7 @@ internal sealed class FlowApp
         double left;
         if (_sleepEndOfSong)
         {
-            if (now.Key != _sleepSongKey) left = 0; // the next song already began: stop right away
+            if (_track.Playback != _sleepPlayback) left = 0; // the next song already began: stop right away
             else left = now.DurationMs > 0 ? (now.DurationMs - Media.PositionNow()) / 1000 : double.MaxValue;
         }
         else left = (_sleepAt!.Value - DateTime.UtcNow).TotalSeconds;
@@ -655,30 +720,31 @@ internal sealed class FlowApp
         PushSleep();
     }
 
-    async Task RememberSongAsync()
+    async Task RememberSongAsync(TrackContext track, PearClient.SongRef song)
     {
-        await Task.Delay(1500); // Pear updates its song info a moment after the media session
-        var song = await Pear.CurrentSongAsync();
-        if (song != null)
-        {
-            S.LastSong = new RecentSong(song.VideoId, song.Title, song.Artist, song.Image);
-            S.RecentSongs.RemoveAll(r => r.VideoId == song.VideoId);
-            S.RecentSongs.Insert(0, S.LastSong);
-            if (S.RecentSongs.Count > MaxRecent) S.RecentSongs.RemoveRange(MaxRecent, S.RecentSongs.Count - MaxRecent);
-            FlowSettings.Save();
-            if (_panel is { IsShown: true }) SendRecent(_panel);
-        }
-        var next = await Pear.NextSongAsync() ?? await NextFromQueueAsync();
+        await Task.Delay(1500);
+        if (!Current(track)) return;
+        S.LastSong = new RecentSong(song.VideoId, song.Title, song.Artist, song.Image);
+        S.RecentSongs.RemoveAll(r => r.VideoId == song.VideoId);
+        S.RecentSongs.Insert(0, S.LastSong);
+        if (S.RecentSongs.Count > MaxRecent) S.RecentSongs.RemoveRange(MaxRecent, S.RecentSongs.Count - MaxRecent);
+        FlowSettings.Save();
+        if (_panel is { IsShown: true }) SendRecent(_panel);
+        var next = await Pear.NextSongAsync();
+        if (!Current(track)) return;
+        next ??= await NextFromQueueAsync();
+        if (!Current(track)) return;
         _nextSong = next;
         if (_home is { IsShown: true }) _home.Post(NextMessage());
     }
 
     object NextMessage() => new { type = "next", title = _nextSong?.Title, artist = _nextSong?.Artist, image = _nextSong?.Image };
 
-    async Task RefreshLikedAsync()
+    async Task RefreshLikedAsync(TrackContext track)
     {
+        var request = ++track.LikeRequest;
         var liked = await Pear.GetLikedAsync();
-        if (liked == null) return;
+        if (liked == null || !Current(track) || request != track.LikeRequest) return;
         _lastLikedMessage = new { type = "liked", value = liked.Value };
         Broadcast(_lastLikedMessage);
     }
@@ -686,7 +752,9 @@ internal sealed class FlowApp
     public async Task LikeAsync()
     {
         if (!Media.Current.IsPear) return;
-        if (await Pear.LikeAsync()) await RefreshLikedAsync();
+        var track = _track;
+        ++track.LikeRequest;
+        if (await Pear.LikeAsync() && Current(track)) await RefreshLikedAsync(track);
     }
 
     // ---------------------------------------------------------------- volume
@@ -951,8 +1019,10 @@ internal sealed class FlowApp
 
     public async Task SendQueueAsync(WebSurface to)
     {
+        var track = _track;
+        var request = ++track.QueueRequest;
         var q = await Pear.QueueAsync();
-        if (!to.IsShown) return;
+        if (!to.IsShown || !Current(track) || request != track.QueueRequest) return;
         to.Post(new
         {
             type = "queue",
@@ -977,9 +1047,11 @@ internal sealed class FlowApp
     /// <summary>"이 곡에서 이어지는": a radio from this song, the artist's songs, related music.</summary>
     public async Task SendRelatedAsync(WebSurface to)
     {
+        var track = _track;
+        var request = ++track.RelatedRequest;
         var now = Media.Current;
-        var song = now.IsPear ? await Pear.CurrentSongAsync() : null;
-        if (!to.IsShown) return;
+        var song = track.Info;
+        if (!to.IsShown || !Current(track)) return;
         if (song == null) { to.Post(new { type = "related", chips = Array.Empty<object>() }); return; }
         var chips = new List<object>
         {
@@ -994,7 +1066,7 @@ internal sealed class FlowApp
             }
         }
         catch (Exception) { }
-        if (to.IsShown) to.Post(new { type = "related", chips });
+        if (to.IsShown && Current(track) && request == track.RelatedRequest) to.Post(new { type = "related", chips });
     }
 
     /// <summary>내 음악: liked songs, saved playlists and albums.</summary>
@@ -1377,33 +1449,57 @@ internal sealed class FlowApp
         var n = cur >= 0 && cur + 1 < q.Count ? q[cur + 1] : null;
         return n?.VideoId is { } id ? new PearClient.SongRef(id, n.Title, n.Artist ?? "", n.ThumbnailUrl, null) : null;
     }
-    string? _upNextShownFor;
 
-    /// <summary>Once a second: about 10 s before the end, a quiet "다음 곡" on the island.</summary>
-    void UpNextTick()
+    bool CanShowNext(TrackContext track)
     {
-        if (!S.UpNext || _applied == "D" || S.HiddenAll || _sleepEndOfSong) return;
         var now = Media.Current;
-        if (!now.Playing || now.DurationMs < 30_000 || _upNextShownFor == now.Key) return;
-        var left = (now.DurationMs - Media.PositionNow()) / 1000;
-        if (left is > 11 or < 7) return;
-        _upNextShownFor = now.Key;
-        _ = ShowUpNextAsync(now);
+        if (!Current(track) || !S.UpNext || _applied == "D" || S.HiddenAll || _sleepEndOfSong ||
+            !now.IsPear || !now.Playing || now.DurationMs < 30000) return false;
+        return now.DurationMs - Media.PositionNow() is > 0 and <= 11000;
     }
 
-    async Task ShowUpNextAsync(NowPlaying now)
+    void UpNextTick()
     {
-        var n = now.IsPear ? await Pear.NextSongAsync() ?? await NextFromQueueAsync() ?? _nextSong : null;
-        if (n is { Image: null or "" } && await NextFromQueueAsync() is { Image: { Length: > 0 } img } q && q.VideoId == n.VideoId) n = n with { Image = img };
-        if (n?.Image is { } small) n = n with { Image = BiggerThumb(small) };
-        if (n == null || SameTitle(n.Title, now.Title) || Media.Current.Key != now.Key) { Log.Write("up next: no next song known"); return; }
-        Log.Write($"up next: {n.Title}");
-        var msg = new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 };
-        // on the island (when it's on), and always on the widget / taskbar lyrics too
-        if (_island is { Persistent: true, IsShown: true } || _widget is not { IsShown: true } && _strip is not { IsShown: true }) Flash(msg);
-        var up = new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image };
-        if (_widget is { IsShown: true }) _widget.Post(up);
-        if (_strip is { IsShown: true }) _strip.Post(up);
+        var track = _track;
+        if (track.UpNextShown || track.UpNextBusy || !CanShowNext(track)) return;
+        if (Media.Current.DurationMs - Media.PositionNow() >= 7000) _ = ShowUpNextAsync(track);
+    }
+
+    async Task ShowUpNextAsync(TrackContext track)
+    {
+        track.UpNextBusy = true;
+        try
+        {
+            var n = await Pear.NextSongAsync();
+            if (!CanShowNext(track)) return;
+            if (n == null || string.IsNullOrEmpty(n.Image))
+            {
+                var queued = await NextFromQueueAsync();
+                if (!CanShowNext(track)) return;
+                n ??= queued ?? _nextSong;
+                if (queued?.Image is { Length: > 0 } image && n != null && queued.VideoId == n.VideoId) n = n with { Image = image };
+            }
+            if (n == null || n.VideoId == Media.Current.VideoId || (Media.Current.VideoId == null && Matches(Media.Current, n))) return;
+            if (n.Image is { Length: > 0 } small) n = n with { Image = BiggerThumb(small) };
+            var up = new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image };
+            foreach (var screen in new WebSurface?[] { _widget, _strip })
+            {
+                if (screen is not { IsShown: true, IsReady: true }) continue;
+                screen.Post(up);
+                track.UpNextShown |= screen.IsShown;
+            }
+            if (_island is { Persistent: true, IsShown: true } || !track.UpNextShown)
+            {
+                var island = await ReadyAsync(Island);
+                if (island == null || !CanShowNext(track)) return;
+                var screen = FlyoutScreen();
+                if (_fullscreen?.Device == screen.Device) return;
+                island.Flash(new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 }, screen);
+                track.UpNextShown |= island.IsShown;
+            }
+            if (track.UpNextShown) Log.Write($"up next: {n.Title}");
+        }
+        finally { track.UpNextBusy = false; }
     }
 
     // ---------------------------------------------------------------- 따라갈 플레이어
@@ -2106,6 +2202,8 @@ internal sealed class FlowApp
     {
         if (_quitting) return;
         _quitting = true;
+        _track.Lifetime.Cancel();
+        _lyricsCts?.Cancel();
         WebSurface.Reshown -= Replay;
         WebSurface.LostSurface -= OnSurfaceLost;
         try { MediaKeys.Stop(); _beat?.Dispose(); } catch (Exception) { }

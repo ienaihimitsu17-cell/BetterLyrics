@@ -111,7 +111,7 @@
   // ---- messages ----
   flow.on('song', m => {
     const prev = P.song;
-    const changed = !prev || prev.title !== m.title || prev.artist !== m.artist;
+    const changed = !prev || prev.playback !== m.playback || prev.title !== m.title || prev.artist !== m.artist;
     if (changed || !m.duration) preview = null;
     P.song = m;
     if (prev?.isPear !== m.isPear) {

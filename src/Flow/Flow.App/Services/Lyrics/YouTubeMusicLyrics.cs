@@ -14,8 +14,6 @@ internal sealed class YouTubeMusicSource : ILyricsSource
 {
     public LyricsSource Id => LyricsSource.YouTubeMusic;
 
-    /// <summary>Set by Flow: the playing video's id if it is the song asked about (from Pear), else null.</summary>
-    public static Func<SongQuery, CancellationToken, Task<string?>>? CurrentVideoId;
     /// <summary>Set by Flow: the lyrics page id ("MPLYt…") of a video, through Pear's signed-in YouTube Music.</summary>
     public static Func<string, Task<string?>>? LyricsPageId;
     /// <summary>Set by Flow: a YouTube Music page through Pear (the plain lyrics text, if timed ones can't be had).</summary>
@@ -26,8 +24,8 @@ internal sealed class YouTubeMusicSource : ILyricsSource
 
     public async Task<List<LyricsResult>> SearchAsync(SongQuery q, int max, CancellationToken ct)
     {
-        if (CurrentVideoId == null) return [];
-        var videoId = await CurrentVideoId(q, ct);
+        // Bound to the recording before dispatch. A worker must never look up a later track.
+        var videoId = q.VideoId;
         if (string.IsNullOrEmpty(videoId)) { Log.Write($"lyrics: YouTube Music: no matching video from Pear for {q.Title}"); return []; }
 
         var pageId = LyricsPageId != null ? await LyricsPageId(videoId) : null;
