@@ -1316,7 +1316,7 @@ internal sealed class FlowApp
             // 일반
             case "startWithWindows": S.StartWithWindows = B(); S.StartupChosen = true; Startup.Apply(S.StartWithWindows); break;
             case "pearHidden": S.PearHidden = B(); break;
-            case "hideWhenPaused": S.HideWhenPaused = B(); break;
+            case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
             case "songToast": S.SongToast = B(); break;
             case "toastPosition": S.ToastPosition = E<ToastCorner>(); _toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
             case "checkUpdates": S.CheckUpdates = B(); break;

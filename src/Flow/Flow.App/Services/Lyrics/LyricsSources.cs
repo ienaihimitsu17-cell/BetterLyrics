@@ -150,7 +150,7 @@ internal sealed class LrcLibSource : ILyricsSource
         public int Id { get; set; }
         public string? TrackName { get; set; }
         public string? ArtistName { get; set; }
-        public double Duration { get; set; }
+        public double? Duration { get; set; } // some entries have none (null): that used to throw away every result
         public string? PlainLyrics { get; set; }
         public string? SyncedLyrics { get; set; }
     }
@@ -163,7 +163,7 @@ internal sealed class LrcLibSource : ILyricsSource
         var items = await Get(url, ct);
         if (items is not { Count: > 0 }) items = await Get($"https://lrclib.net/api/search?q={Uri.EscapeDataString(q.CleanTitle + " " + q.MainArtist)}", ct);
         var list = new List<LyricsResult>();
-        foreach (var it in (items ?? []).OrderByDescending(i => !string.IsNullOrEmpty(i.SyncedLyrics)).ThenBy(i => Math.Abs(i.Duration * 1000 - q.DurationMs)).Take(max * 2))
+        foreach (var it in (items ?? []).OrderByDescending(i => !string.IsNullOrEmpty(i.SyncedLyrics)).ThenBy(i => i.Duration is double d ? Math.Abs(d * 1000 - q.DurationMs) : double.MaxValue).Take(max * 2))
         {
             var raw = it.SyncedLyrics ?? it.PlainLyrics;
             if (string.IsNullOrWhiteSpace(raw)) continue;

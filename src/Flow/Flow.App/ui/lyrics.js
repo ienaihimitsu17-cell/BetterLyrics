@@ -23,7 +23,8 @@
      * @param {HTMLElement} stack  positioned container (overflow hidden)
      * @param {object} cfg  { size: px of the current line, before/after: lines shown above/below, dim: scale of the
      *   other lines, above/below: their opacity, blur: [px…] below, align: 'top'|'center' (vertical), centerAt,
-     *   hAlign: 'left'|'center', gap, minFit, extra: show translation/romanization under the lines }
+     *   hAlign: 'left'|'center', gap, minFit, extra: show translation/romanization under the lines,
+     *   wrap: a line too long for the width continues on a second row (between words, never inside one) }
      */
     constructor(stack, cfg) {
       this.stack = stack;
@@ -88,6 +89,7 @@
       s.classList.toggle('plain', this.plain && !this.status);
       s.classList.toggle('seekable', !!this.cfg.seek && !this.plain);
       s.classList.toggle('hc', this.cfg.hAlign === 'center');
+      s.classList.toggle('wrap', !!this.cfg.wrap); // long lines go on to a second row, between words
       this.els = items.map(item => {
         const el = document.createElement('div');
         el.className = 'ln' + (item.note ? ' note' : '');
@@ -127,6 +129,7 @@
     measure() {
       const width = this.stack.clientWidth || 1;
       this.stack.style.setProperty('--size', this.cfg.size + 'px');
+      this.stack.style.setProperty('--lw', width + 'px');
       this.heights = this.els.map(el => el.offsetHeight);
       this.widths = this.els.map(el => el.offsetWidth);
       this.fits = this.widths.map(w => Math.max(this.cfg.minFit ?? .72, Math.min(1, width / Math.max(1, w))));

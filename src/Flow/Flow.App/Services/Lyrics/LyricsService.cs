@@ -80,7 +80,7 @@ internal sealed partial class LyricsService
         }
 
         var settings = FlowSettings.Current;
-        if (settings.LyricsCache && ReadCache(q.Key) is { } cached) return new LyricsState(q.Key, Clean(cached), "ok");
+        if (settings.LyricsCache && ReadCache(q.Key) is { } cached && !IsRomanized(cached, q)) return new LyricsState(q.Key, Clean(cached), "ok");
 
         // Ask every enabled source at once, then take the version that fits THIS recording best:
         // timed lyrics whose length matches the song beat a better-known source with a different cut (MV, live …).
@@ -101,6 +101,7 @@ internal sealed partial class LyricsService
         ct.ThrowIfCancellationRequested();
         var best = lists.SelectMany(x => x)
             .Where(x => x.r.Score >= .62)
+            .Where(x => !IsRomanized(x.r, q)) // a Korean/Japanese song written out in Latin letters is not its lyrics
             .Select(x => (x.r, rank: Rank(x.r, q, x.i)))
             .OrderByDescending(x => x.rank)
             .FirstOrDefault();
@@ -118,6 +119,7 @@ internal sealed partial class LyricsService
         if (r.WordSynced) rank += 10;
         if (r.Source == LyricsSource.Local) rank += 60; // the user's own lyric files come first
         rank += Fit(r, q) switch { "맞음" => 40, "모름" => 14, "조금 다름" => 6, _ => -35 };
+        rank += ScriptBonus(r, q);
         return rank;
     }
 
@@ -222,6 +224,10 @@ internal sealed partial class LyricsService
         }
         if (!IsChinese(lines.Select(l => l.Text)))
             lines = lines.Select(l => l.Tr != null && IsChinese([l.Tr]) ? l with { Tr = null } : l).ToList();
+        // a "translation" that is only the lyrics in Latin letters (romanized Korean/Japanese) is not wanted either
+        var korean = lines.Any(l => HasHangul(l.Text));
+        if ((korean || lines.Any(l => HasKana(l.Text))) && lines.Any(l => l.Tr != null) && LooksRomanized(lines.Select(l => l.Tr ?? ""), korean))
+            lines = lines.Select(l => l with { Tr = null }).ToList();
         return ReferenceEquals(lines, r.Lines) ? r : r with { Lines = lines };
     }
 
@@ -232,6 +238,69 @@ internal sealed partial class LyricsService
         if (t.Length == 0) return false;
         var parts = text.Split([" - ", " – ", " — ", "-"], 2, StringSplitOptions.TrimEntries);
         return parts.Length == 2 && N(LyricsConvert.CleanTitle(parts[0])) == t || N(text) == t;
+    }
+
+    // One romanized Korean word: syllables of (consonant) + vowel + (final), as sites write them
+    // ("tteona", "shipeunde", "kkabwah", "marhaejwo").
+    static readonly Regex KoreanRoman = new(
+        "^(?:(?:kk|tt|pp|ss|jj|ch|sh|[gkndtrlmbpsjhc])?(?:yeo|yae|ye|ya|yo|yu|wae|wa|we|wi|wo|ui|oe|eo|ae|eu|a|e|i|o|u)(?:ng|[kgnlmpbtsh])?)+$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    static readonly Regex JapaneseRoman = new(
+        "^(?:(?:kk|tt|pp|ss|tch|ky|gy|sh|ch|ts|ny|hy|my|ry|by|py|[kstnhmyrwgzdbpfj])?[aiueo]|n)+$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    // "ni-ga", "tteona-gal-kkabwah", "ha-go": syllables joined by hyphens, typical of romanized lyrics
+    static readonly Regex Hyphenated = new(@"\b[a-z]{1,7}(?:-[a-z]{1,7})+\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    static bool HasHangul(string s) => s.Any(ch => ch is >= '\uAC00' and <= '\uD7A3');
+    static bool HasKana(string s) => s.Any(ch => ch is >= '\u3040' and <= '\u30FF');
+
+    /// <summary>
+    /// Lyrics of a Korean (or Japanese) song written only in Latin letters (the romanization some sites keep
+    /// instead of the real lyrics): "ama keobi nanabwah ni-ga …" for a song titled in Hangul. English parts
+    /// (a rap verse, a chorus) don't hide it: only words of 4+ letters count, and English rarely reads as Korean.
+    /// </summary>
+    internal static bool IsRomanized(LyricsResult r, SongQuery q)
+    {
+        var who = q.Title + " " + q.Artist;
+        var korean = HasHangul(who);
+        var japanese = !korean && HasKana(who);
+        if (!korean && !japanese) return false;
+        return LooksRomanized(r.Lines.Select(l => l.Text), korean);
+    }
+
+    static bool LooksRomanized(IEnumerable<string> texts, bool korean)
+    {
+        int native = 0, latin = 0, words = 0, roman = 0, hyphens = 0;
+        var pattern = korean ? KoreanRoman : JapaneseRoman;
+        foreach (var text in texts)
+        {
+            if (string.IsNullOrEmpty(text)) continue;
+            foreach (var ch in text)
+            {
+                if (korean ? ch is >= '\uAC00' and <= '\uD7A3' : ch is >= '\u3040' and <= '\u30FF' or >= '\u4E00' and <= '\u9FFF') native++;
+                else if (ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z') latin++;
+            }
+            var lower = text.ToLowerInvariant();
+            hyphens += Hyphenated.Matches(lower).Count;
+            foreach (var w in Regex.Split(lower, "[^a-z]+"))
+            {
+                if (w.Length < 4) continue;
+                words++;
+                if (pattern.IsMatch(w)) roman++;
+            }
+        }
+        if (latin < 40 || native > (native + latin) * .1) return false; // has real Hangul/kana lyrics
+        if (korean && hyphens >= 4 && roman >= words * .25) return true;
+        return words >= 8 && roman >= words * .4;
+    }
+
+    /// <summary>For a Korean or Japanese song: lyrics in its own script come before anything in Latin letters.</summary>
+    static double ScriptBonus(LyricsResult r, SongQuery q)
+    {
+        var who = q.Title + " " + q.Artist;
+        if (HasHangul(who)) return r.Lines.Any(l => HasHangul(l.Text)) ? 25 : -40;
+        if (HasKana(who)) return r.Lines.Any(l => HasKana(l.Text) || l.Text.Any(ch => ch is >= '\u4E00' and <= '\u9FFF')) ? 25 : -40;
+        return 0;
     }
 
     /// <summary>Mostly Chinese characters, with no Korean or Japanese kana.</summary>

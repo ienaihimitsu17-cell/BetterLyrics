@@ -62,7 +62,7 @@
     const vh = innerHeight / 1080;
     const size = Math.round((SIZES[t.textSize] || 44) * Math.max(.7, Math.min(1.4, vh)));
     const center = t.align !== 'left'; // 자동: 배경화면은 가운데
-    return { size, before: 3, after: 4, dim: .62, above: [.42, .26, .14], below: [.5, .34, .22, .12], blur: [0, 1, 2, 3], align: 'center', centerAt: .42, hAlign: center ? 'center' : 'left', gap: Math.round(size * .42), minFit: .55, extra: true };
+    return { size, before: 3, after: 4, dim: .62, above: [.42, .26, .14], below: [.5, .34, .22, .12], blur: [0, 1, 2, 3], align: 'center', centerAt: .42, hAlign: center ? 'center' : 'left', gap: Math.round(size * .42), minFit: .55, extra: true, wrap: true };
   };
   const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
   P.on('theme', t => { document.body.dataset.cover = (t.cover || 'cover').toLowerCase(); lyr.configure(cfg()); P.sync(); });

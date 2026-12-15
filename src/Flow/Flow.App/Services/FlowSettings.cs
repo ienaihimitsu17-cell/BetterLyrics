@@ -46,7 +46,9 @@ internal sealed class FlowSettings
     public int? LastVolume { get; set; }
     /// <summary>The music panel sits against the lyrics window (true) or where it was dragged.</summary>
     public bool PanelDocked { get; set; } = true;
-    public bool HideWhenPaused { get; set; } = true;
+    public bool HideWhenPaused { get; set; }
+    /// <summary>The user set 일시정지하면 위젯 숨기기 themselves (earlier builds had it on without asking).</summary>
+    public bool PauseHideChosen { get; set; }
     public bool SongToast { get; set; } = true;
     public ToastCorner ToastPosition { get; set; } = ToastCorner.TopRight;
     public bool CheckUpdates { get; set; } = true;
@@ -160,6 +162,7 @@ internal sealed class FlowSettings
         foreach (var (k, v) in Services.Hotkeys.Defaults())
             Hotkeys.TryAdd(k, v);
         if (!StartupChosen) StartWithWindows = false; // earlier builds switched it on without asking
+        if (!PauseHideChosen) HideWhenPaused = false;  // same: the widget vanished 5 s after pausing
         if (Mode is not ("A" or "B" or "C" or "D")) Mode = "B";
         IdleMinutes = Math.Clamp(IdleMinutes, 1, 120);
         BlurPercent = Math.Clamp(BlurPercent, 0, 100);
