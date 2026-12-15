@@ -40,7 +40,11 @@ internal abstract partial class WebSurface
     // ---------------------------------------------------------------- shared browser engine
     static Task<CoreWebView2Environment>? _environment;
 
-    public static Task<CoreWebView2Environment> Environment => _environment ??= CoreWebView2Environment.CreateAsync(
+    public static Task<CoreWebView2Environment> Environment =>
+        _environment is { IsFaulted: false, IsCanceled: false } ? _environment :
+        _environment = CreateEnvironment();
+
+    static Task<CoreWebView2Environment> CreateEnvironment() => CoreWebView2Environment.CreateAsync(
         null, FlowPaths.WebData, new CoreWebView2EnvironmentOptions
         {
             // Lyrics are timed to the millisecond: the engine must never slow a window's timers down because it
@@ -64,7 +68,9 @@ internal abstract partial class WebSurface
 
     readonly string _page;
     readonly SurfaceOptions _opt;
-    readonly TaskCompletionSource _pageReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    TaskCompletionSource _ready = Signal(), _pageReady = Signal();
+    bool _started, _initialized;
     CoreWebView2CompositionController? _cc;
     Composition.IDCompositionTarget? _target;
     Composition.IDCompositionVisual? _visual;
@@ -77,8 +83,10 @@ internal abstract partial class WebSurface
     public nint Hwnd { get; }
     public bool IsShown { get; private set; }
     public bool IsClosed { get; private set; }
-    public bool IsReady => _pageReady.Task.IsCompletedSuccessfully;
-    public Task Ready => _pageReady.Task;
+    public bool WasShown { get; private set; }
+    public int LyricsVersion { get; set; }
+    public bool IsReady => !IsClosed && Ready.IsCompletedSuccessfully;
+    public Task Ready => _ready.Task;
     public double Scale => Native.GetDpiForWindow(Hwnd) / 96.0;
     /// <summary>Extra zoom of the whole page (the widget can be resized freely, keeping its proportions).</summary>
     protected virtual double Zoom => 1;
@@ -123,10 +131,73 @@ internal abstract partial class WebSurface
     }
 
     // ---------------------------------------------------------------- page
-    public async Task InitAsync()
+    // Prewarm and an open can overlap on the UI thread. Publish the task before starting
+    // any COM work; ready means the native setup finished too, not just the JS handshake.
+    public Task InitAsync()
+    {
+        if (!_started && !IsClosed)
+        {
+            _started = true;
+            _ = LoadAsync(reload: false);
+        }
+        return Ready;
+    }
+
+    async Task LoadAsync(bool reload)
+    {
+        try
+        {
+            var restore = reload && IsShown;
+            var version = _visibilityVersion;
+            if (reload)
+            {
+                // A dead renderer must not leave a transparent window intercepting clicks.
+                ReleaseInput();
+                ShowWindow(Hwnd, Native.SW_HIDE);
+                Wake();
+                Core!.Reload();
+            }
+            else await CreatePageAsync();
+
+            await _pageReady.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            if (IsClosed) return;
+            OnPageReady();
+            if (IsClosed) return;
+            _initialized = true;
+            if (!IsShown)
+            {
+                if (reload) SetVisible(false); // a reload can interrupt the delayed end of Hide
+                SetMemoryLow(true);
+                HiddenSince ??= DateTime.UtcNow;
+            }
+            _ready.TrySetResult();
+            if (restore && IsShown && version == _visibilityVersion)
+            {
+                Present(reloading: true);
+                Post(new { type = "visible", value = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            if (IsClosed) return;
+            if (ex is OperationCanceledException) _ready.TrySetCanceled();
+            else _ready.TrySetException(ex);
+            if (reload)
+            {
+                _ = Ready.Exception; // a background reload may have no waiters
+                Lost($"reload failed: {ex.Message}");
+            }
+            else Close(); // the next open can retry; never loop on a broken page
+        }
+    }
+
+    async Task CreatePageAsync()
     {
         var env = await Environment;
-        _cc = await env.CreateCoreWebView2CompositionControllerAsync(Hwnd);
+        if (IsClosed) return;
+        var controller = await env.CreateCoreWebView2CompositionControllerAsync(Hwnd);
+        if (IsClosed) { controller.Close(); return; }
+        _cc = controller;
         (_target, _visual) = Composition.AttachTo(Hwnd);
         _cc.RootVisualTarget = _visual;
         _cc.DefaultBackgroundColor = Color.Transparent;
@@ -159,16 +230,14 @@ internal abstract partial class WebSurface
         {
             try
             {
+                if (IsClosed) return;
                 using var doc = JsonDocument.Parse(e.WebMessageAsJson);
                 var root = doc.RootElement;
                 var type = root.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
                 switch (type)
                 {
-                    case "ready":
-                        // A reloaded page starts hidden and the existing window won't get another Show.
-                        if (!_pageReady.TrySetResult() && IsShown) Post(new { type = "visible", value = true });
-                        break;
-                    case "regions": ReadRegions(root); break;
+                    case "ready": _pageReady.TrySetResult(); break;
+                    case "regions": if (IsShown) ReadRegions(root); break;
                     case "openUrl": if (root.TryGetProperty("url", out var u) && u.GetString() is { } url && url.StartsWith("https://")) Shell.Open(url); break;
                     default: OnMessage(type, root); break;
                 }
@@ -177,21 +246,41 @@ internal abstract partial class WebSurface
         };
         core.ProcessFailed += (_, e) =>
         {
-            Log.Write($"{_page}: web process failed ({e.ProcessFailedKind}), reloading");
-            if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
-                core.Reload();
+            if (IsClosed) return;
+            var kind = e.ProcessFailedKind;
+            Log.Write($"{_page}: web process failed ({kind})");
+            if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                if (_environment?.IsCompletedSuccessfully == true && _environment.Result == env) _environment = null;
+                Lost("browser exited");
+            }
+            else if (kind is CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+            {
+                if (!IsReady)
+                {
+                    if (!_pageReady.TrySetException(new InvalidOperationException($"{_page}: {kind}")))
+                        Lost("renderer stopped during initialization");
+                    return;
+                }
+                _ready = Signal();
+                LyricsVersion = 0;
+                _pageReady = Signal();
+                ++_visibilityVersion;
+                _ = LoadAsync(reload: true);
+            }
         };
-        core.NavigationCompleted += (_, e) => { if (_pageReady.Task.IsCompleted && e.IsSuccess) UiThread.After(TimeSpan.FromMilliseconds(200), OnReloaded); };
+        core.NavigationCompleted += (_, e) =>
+        {
+            if (!e.IsSuccess) _pageReady.TrySetException(new InvalidOperationException($"{_page}: navigation failed"));
+        };
         core.Navigate($"https://flow.ui/{_page}");
-        await _pageReady.Task.WaitAsync(TimeSpan.FromSeconds(20));
-        OnPageReady();
-        if (!IsShown) { SetMemoryLow(true); HiddenSince ??= DateTime.UtcNow; } // made ready ahead: counts as hidden from now
     }
 
     protected abstract void OnMessage(string type, JsonElement msg);
     protected virtual void OnPageReady() { }
-    /// <summary>After a crash-reload the page starts empty; surfaces send their state again.</summary>
-    protected virtual void OnReloaded() => OnPageReady();
+    /// <summary>Before the page becomes visible, including after a renderer restart.</summary>
+    protected virtual void OnShowing() { }
+    protected virtual void OnInputReset() { }
     protected virtual void OnMoveStarted() { }
     // WM_LBUTTON* follows the logical primary button, including swapped mice. The browser
     // can post its drag start after we forwarded mouseup. Cancelling then can swallow a click.
@@ -201,7 +290,7 @@ internal abstract partial class WebSurface
     protected virtual void OnMoved() { }
     /// <summary>The window moved or changed size (also while being dragged).</summary>
     protected virtual void OnBoundsChanged() { }
-    /// <summary>The window went off screen (Hide or HideNow).</summary>
+    /// <summary>The window stopped being shown, including close and loss.</summary>
     protected virtual void OnHidden() { }
     protected virtual void OnCaptionRightClick() { }
     protected virtual void OnCloseRequested() => Hide();
@@ -209,9 +298,9 @@ internal abstract partial class WebSurface
 
     public void Post(object message)
     {
-        if (IsClosed) return;
+        if (IsClosed || !_pageReady.Task.IsCompletedSuccessfully) return;
         try { Core?.PostWebMessageAsJson(JsonSerializer.Serialize(message, Json)); }
-        catch (InvalidOperationException) { Lost("its page was closed"); }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException) { Lost("its page was closed"); }
         catch (Exception ex) { Log.Write($"{_page}: post failed {ex.Message}"); }
     }
 
@@ -232,7 +321,8 @@ internal abstract partial class WebSurface
         catch (Exception ex)
         {
             Log.Write($"{_page}: show failed {ex}");
-            Post(new { type = "visible", value = true }); // at least make the page visible
+            if (_shownOnce) Lost("show failed");
+            else Close(); // a replacement that cannot show must not trigger another replacement
         }
     }
 
@@ -250,24 +340,21 @@ internal abstract partial class WebSurface
         var version = wasShown ? _visibilityVersion : ++_visibilityVersion;
         IsShown = true;
         HiddenSince = null;
-        if (Core is { IsSuspended: true } core) core.Resume();
-        if (!wasShown && IsReady) Reshown?.Invoke(this);
-        SetMemoryLow(false);
-        SetVisible(true);
-        Composition.Commit();
-        ShowWindow(Hwnd, NoActivate ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
-        if (!NoActivate) { ForceForeground(); FocusPage(); }
-        if (_opt.Popup) WatchOutsideClicks();
-        if (wasShown) return; // already on screen: just brought forward
-
-        if (_opt.TopmostCheckMs > 0 && IsShown)
-            _keepOnTop ??= UiThread.Every(TimeSpan.FromMilliseconds(_opt.TopmostCheckMs), CheckTopmost);
+        if (!IsReady)
+        {
+            await InitAsync();
+            if (IsClosed || version != _visibilityVersion) return;
+        }
+        if (wasShown)
+        {
+            if (!NoActivate) BringToFront();
+            if (_opt.Popup) WatchOutsideClicks();
+            return;
+        }
+        Present(reloading: false);
         if (!_shownOnce)
         {
             _shownOnce = true;
-            // Pages start "not visible" (their timers and animations wait), so the message must not be posted
-            // before the page can hear it.
-            if (!IsReady) { try { await Ready; } catch (Exception) { return; } }
             // Give the compositor a few frames to put the window on screen before any intro starts,
             // otherwise it would play while nothing is visible yet.
             await Task.Delay(140);
@@ -278,13 +365,48 @@ internal abstract partial class WebSurface
         else Post(new { type = "visible", value = true, animate = true });
     }
 
+    void Present(bool reloading)
+    {
+        Wake();
+        SetMemoryLow(false);
+        OnShowing();
+        if (IsClosed) return;
+        Reshown?.Invoke(this);
+        SetVisible(true);
+        if (IsClosed) return;
+        Composition.Commit();
+        ShowWindow(Hwnd, NoActivate || reloading ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
+        if (!NoActivate && !reloading) { ForceForeground(); FocusPage(); }
+        if (_opt.Popup && IsShown) WatchOutsideClicks();
+        if (_opt.TopmostCheckMs > 0 && IsShown)
+            _keepOnTop ??= UiThread.Every(TimeSpan.FromMilliseconds(_opt.TopmostCheckMs), CheckTopmost);
+    }
+
     IDisposable? _keepOnTop;
+
+    void ReleaseInput()
+    {
+        _keepOnTop?.Dispose();
+        _keepOnTop = null;
+        _outsideWatch?.Dispose();
+        _outsideWatch = null;
+        _tracking = false;
+        _drag = _noDrag = [];
+        if (GetCapture() == Hwnd) ReleaseCapture();
+        try { OnInputReset(); }
+        catch (Exception ex) { Log.Write($"{_page}: input cleanup failed: {ex.Message}"); }
+    }
 
     void StopShowing()
     {
+        ++_visibilityVersion;
+        var was = IsShown;
         IsShown = false;
-        _keepOnTop?.Dispose();
-        _keepOnTop = null;
+        HiddenSince ??= DateTime.UtcNow;
+        ReleaseInput();
+        if (!was) return;
+        try { OnHidden(); }
+        catch (Exception ex) { Log.Write($"{_page}: hide cleanup failed: {ex.Message}"); }
     }
 
     // A shaped window can have a much larger transparent reserve than its visible surface.
@@ -292,7 +414,7 @@ internal abstract partial class WebSurface
 
     void CheckTopmost()
     {
-        if (!IsShown) return;
+        if (!IsShown || !IsReady) return;
         var above = Hwnd;
         var own = ContentRect();
         // Bound the walk in case the z-order changes while reading it. Never fight our own popups.
@@ -320,10 +442,11 @@ internal abstract partial class WebSurface
     void WatchOutsideClicks()
     {
         _outsideWatch?.Dispose();
+        var version = _visibilityVersion;
         var armed = DateTime.UtcNow.AddMilliseconds(300);
         _outsideWatch = UiThread.Every(TimeSpan.FromMilliseconds(80), () =>
         {
-            if (!IsShown || IsClosed) { _outsideWatch?.Dispose(); _outsideWatch = null; return; }
+            if (!IsShown || version != _visibilityVersion) return;
             if (DateTime.UtcNow < armed) return;
             var down = (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0;
             if (!down) return;
@@ -337,19 +460,21 @@ internal abstract partial class WebSurface
     public async void Hide()
     {
         if (!IsShown || IsClosed) return;
-        var version = ++_visibilityVersion;
         StopShowing();
-        HiddenSince ??= DateTime.UtcNow;
-        OnHidden();
+        var version = _visibilityVersion;
         Post(new { type = "visible", value = false, animate = true });
         await Task.Delay(230);
         if (version != _visibilityVersion || IsClosed) return; // shown again meanwhile
         ShowWindow(Hwnd, Native.SW_HIDE);
         SetVisible(false); // the engine stops drawing while hidden
         SetMemoryLow(true);
-        if (_opt.AppWindow && Core != null)
+        if (_opt.AppWindow && IsReady)
         {
-            try { await Core.TrySuspendAsync(); } catch (Exception) { }
+            try
+            {
+                if (Core != null && await Core.TrySuspendAsync() && IsShown) Wake(); // shown during suspend
+            }
+            catch (Exception) { }
         }
     }
 
@@ -357,11 +482,8 @@ internal abstract partial class WebSurface
     public void HideNow()
     {
         if (IsClosed) return;
-        ++_visibilityVersion;
         var was = IsShown;
         StopShowing();
-        HiddenSince ??= DateTime.UtcNow;
-        if (was) OnHidden();
         ShowWindow(Hwnd, Native.SW_HIDE);
         if (was) Post(new { type = "visible", value = false, animate = false }); // the page stops its timers too
         SetVisible(false);
@@ -376,7 +498,7 @@ internal abstract partial class WebSurface
     }
 
     /// <summary>Resumes a hidden (suspended) page so messages sent before showing it are handled at once.</summary>
-    public void Wake()
+    void Wake()
     {
         try { if (Core is { IsSuspended: true } core) core.Resume(); } catch (Exception) { }
     }
@@ -386,6 +508,7 @@ internal abstract partial class WebSurface
     public void BringToFront()
     {
         if (!IsShown) { Show(); return; }
+        if (!IsReady) return;
         ShowWindow(Hwnd, 9 /* SW_RESTORE */);
         ForceForeground();
         FocusPage();
@@ -405,16 +528,8 @@ internal abstract partial class WebSurface
     {
         if (IsClosed) return;
         Log.Write($"{_page}: lost ({why}); a new one is made when needed");
-        IsClosed = true;
-        StopShowing();
-        HiddenSince ??= DateTime.UtcNow;
-        try { _cc?.Close(); } catch (Exception) { }
-        _cc = null;
-        ReleaseComposition();
-        Windows.Remove(Hwnd);
-        if (!destroying && IsWindow(Hwnd)) DestroyWindow(Hwnd);
-        var self = this;
-        UiThread.Run(() => LostSurface?.Invoke(self)); // after the current message, never inside it
+        DisposeWindow(destroying, new InvalidOperationException($"{_page}: {why}"));
+        if (_initialized) UiThread.Run(() => LostSurface?.Invoke(this));
     }
 
     /// <summary>Raised when a screen was lost (see <see cref="Lost"/>).</summary>
@@ -436,22 +551,28 @@ internal abstract partial class WebSurface
     }
 
     /// <summary>Destroys the window and its page (screens used now and then, to give the memory back).</summary>
-    public void Close()
+    public void Close() => DisposeWindow(false, null);
+
+    void DisposeWindow(bool destroying, Exception? error)
     {
         if (IsClosed) return;
+        WasShown = IsShown;
         IsClosed = true;
+        if (error != null) _ready.TrySetException(error);
+        else _ready.TrySetCanceled();
+        _pageReady.TrySetCanceled();
         StopShowing();
-        HiddenSince ??= DateTime.UtcNow;
         try { _cc?.Close(); } catch (Exception) { }
         _cc = null;
         ReleaseComposition();
         Windows.Remove(Hwnd);
-        DestroyWindow(Hwnd);
+        if (!destroying && IsWindow(Hwnd)) DestroyWindow(Hwnd);
     }
 
     /// <summary>Moves/resizes in physical pixels (screen coordinates, or the parent's when embedded).</summary>
     protected void SetBounds(int x, int y, int w, int h)
     {
+        if (IsClosed) return;
         if (_parent != 0)
         {
             var (ox, oy) = Screens.VirtualOrigin();
@@ -524,6 +645,7 @@ internal abstract partial class WebSurface
     /// </summary>
     protected void SetShape(IReadOnlyList<(float X, float Y, float W, float H, float R)>? shapes)
     {
+        if (IsClosed) return;
         if (shapes == null || shapes.Count == 0) { SetWindowRgn(Hwnd, 0, true); return; }
         var sc = CssScale;
         nint all = 0;
@@ -598,7 +720,11 @@ internal abstract partial class WebSurface
                 return false;
             case 0x0006: // WM_ACTIVATE
                 if ((wParam & 0xFFFF) != 0) FocusPage();
-                else if (IsShown) UiThread.After(TimeSpan.FromMilliseconds(60), () => { if (IsShown && GetForegroundWindow() != Hwnd) OnDeactivated(); });
+                else if (IsShown && IsReady)
+                {
+                    var version = _visibilityVersion;
+                    UiThread.After(TimeSpan.FromMilliseconds(60), () => { if (version == _visibilityVersion && IsShown && GetForegroundWindow() != Hwnd) OnDeactivated(); });
+                }
                 return false;
             case 0x0084: // WM_NCHITTEST
                 result = HitTest(lParam);
@@ -705,7 +831,14 @@ internal abstract partial class WebSurface
     void FocusPage()
     {
         try { _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); }
-        catch (Exception) { UiThread.After(TimeSpan.FromMilliseconds(300), () => { try { _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); } catch (Exception) { } }); }
+        catch (Exception)
+        {
+            UiThread.After(TimeSpan.FromMilliseconds(300), () =>
+            {
+                if (!IsShown || !IsReady || GetForegroundWindow() != Hwnd) return;
+                try { _cc?.MoveFocus(CoreWebView2MoveFocusReason.Programmatic); } catch (Exception) { }
+            });
+        }
     }
 
     void SendMouse(CoreWebView2MouseEventKind kind, CoreWebView2MouseEventVirtualKeys keys, uint data, Point pt)

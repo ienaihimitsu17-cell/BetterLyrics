@@ -47,11 +47,10 @@ internal sealed class WidgetSurface : WebSurface
     /// <summary>The size shown right now (C always shows the large card).</summary>
     public WidgetSize EffectiveSize => _cScreen != null ? WidgetSize.Large : S.WidgetSize;
 
-    protected override void OnPageReady()
+    protected override void OnShowing()
     {
-        _sizing = _expanded = false;
-        Place();
-        _app.Replay(this);
+        BoundCard(); // a previous renderer may have left the whole reserve open during a drag
+        SendLayout();
     }
 
     // ---------------------------------------------------------------- placement
@@ -111,10 +110,15 @@ internal sealed class WidgetSurface : WebSurface
                 SetBounds(r + pad - w, b + pad - h, w, h);
             // Keep input bounded even before the first page layout or after a DPI change.
             if (resized && !_sizing) BoundCard();
-            Post(new { type = "sizeArea", maxW = _area.W, maxH = _area.H, dragW = _dragLimit.W, dragH = _dragLimit.H });
-            PushLook();
+            if (IsShown && IsReady) SendLayout();
         }
         finally { _placing = false; }
+    }
+
+    void SendLayout()
+    {
+        Post(new { type = "sizeArea", maxW = _area.W, maxH = _area.H, dragW = _dragLimit.W, dragH = _dragLimit.H });
+        PushLook();
     }
 
     void BoundCard()
@@ -150,6 +154,7 @@ internal sealed class WidgetSurface : WebSurface
 
     public void PushLook()
     {
+        if (!IsShown || !IsReady) return;
         var card = Card();
         var w = Math.Min(card.W, _area.W);
         var h = Math.Min(card.H, _area.H);
@@ -294,10 +299,13 @@ internal sealed class WidgetSurface : WebSurface
         Post(new { type = "sizeCancel" });
     }
 
-    protected override void OnHidden()
+    protected override void OnInputReset()
     {
+        _grab = null;
         OnCaptureLost();
         _expanded = false;
+        _fps?.TrySetCanceled();
+        _fps = null;
     }
 
     protected override bool CursorInside() => Native.GetCursorPos(out var p) && WindowFromPoint(p) == Hwnd;
@@ -312,9 +320,9 @@ internal sealed class WidgetSurface : WebSurface
     public async Task<int?> MeasureFpsAsync()
     {
         if (!IsShown) return null;
-        _fps = new TaskCompletionSource<int>();
+        var fps = _fps = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         Post(new { type = "measure" });
-        try { return await _fps.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
-        catch (TimeoutException) { return null; }
+        try { return await fps.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { return null; }
     }
 }

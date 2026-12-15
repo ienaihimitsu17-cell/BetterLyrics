@@ -20,10 +20,6 @@ internal sealed class HomeSurface : WebSurface
     protected override void OnPageReady()
     {
         if (!_placed) { PlaceCentered(Width + Pad * 2, Height + Pad * 2); _placed = true; }
-        _app.PushLook();
-        _app.PushModes();
-        _app.Replay(this);
-        _ = _app.LoadFeedAsync();
     }
 
     protected override void OnDpiChanged() => PlaceCentered(Width + Pad * 2, Height + Pad * 2, Screens.Of(Hwnd));

@@ -66,6 +66,27 @@ internal sealed class FlowApp
     readonly List<PickerSurface> _pickers = [];
     string? _picking; // mode waiting for a monitor pick
 
+    // Prewarm and user commands use the same factories. Keep the instance we
+    // awaited: a loss or shutdown can retire it while the controller is starting.
+    SettingsSurface Settings() => _settings is { IsClosed: false } ? _settings : _settings = new SettingsSurface(this);
+    FixSurface Fix() => _fix is { IsClosed: false } ? _fix : _fix = new FixSurface(this);
+    LyricsWindowSurface LyricsWindow() => _lyricsWindow is { IsClosed: false } ? _lyricsWindow : _lyricsWindow = new LyricsWindowSurface(this);
+    PanelSurface Panel() => _panel is { IsClosed: false } ? _panel : _panel = new PanelSurface(this);
+    IslandSurface Island() => _island is { IsClosed: false } ? _island : _island = new IslandSurface(this);
+    ContextMenuSurface ContextMenu() => _ctx is { IsClosed: false } ? _ctx : _ctx = new ContextMenuSurface(this);
+
+    async Task<T?> ReadyAsync<T>(Func<T> get) where T : WebSurface
+    {
+        if (_quitting) return null;
+        try
+        {
+            var screen = get();
+            await screen.InitAsync();
+            return !_quitting && screen.IsReady ? screen : null;
+        }
+        catch (Exception ex) { Log.Write($"{typeof(T).Name} failed: {ex.Message}"); return null; }
+    }
+
     // ================================================================ start
 
     public async void Start()
@@ -92,6 +113,8 @@ internal sealed class FlowApp
         Startup.Apply(S.StartWithWindows);
 
         Media.Changed += OnSongChanged;
+        WebSurface.LostSurface += OnSurfaceLost;
+        WebSurface.Reshown += Replay;
 
         try
         {
@@ -110,12 +133,13 @@ internal sealed class FlowApp
             MessageBox("Flow 화면을 열지 못했어요. 로그를 확인해 주세요:\n" + FlowPaths.Logs, "Flow");
         }
 
+        if (_quitting) return;
         ApplyMode(S.Mode, auto: false, first: true);
 
         if (!_autostart)
         {
             if (!S.FirstRunDone) OpenFirstRun();
-            else _home?.Show(new { type = "intro" });
+            else OpenHome(true);
         }
 
         // YouTube Music's own lyrics: found by the playing video (from Pear), so they are always this recording
@@ -141,13 +165,6 @@ internal sealed class FlowApp
         if (S.MediaFlyout) MediaKeys.Start();
         Audio.SpeakerVolumeChanged += OnSpeakerVolume;
         if (S.MediaFlyout) UiThread.After(TimeSpan.FromSeconds(3), Audio.WatchSpeakerVolume); // after start-up noise
-        WebSurface.LostSurface += s => _ = ReplaceLostAsync(s);
-        WebSurface.Reshown += s =>
-        {
-            if (_lastVolumeMessage != null) s.Post(_lastVolumeMessage);
-            if (_lastLikedMessage != null) s.Post(_lastLikedMessage);
-        };
-
         _ = PrewarmAsync();
         _syncTimer = UiThread.Every(TimeSpan.FromSeconds(20), () => _ = CheckDriftAsync());
         _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample()));
@@ -159,19 +176,38 @@ internal sealed class FlowApp
 
     void Broadcast(object message)
     {
-        foreach (var s in Live) s.Post(message);
+        foreach (var s in Live) if (s.IsShown && s.IsReady) s.Post(message);
     }
 
-    /// <summary>A screen finished loading: give it everything it shows.</summary>
-    public void Replay(WebSurface surface)
+    // Only the pages with a lyrics engine need the (potentially large) word timings.
+    static bool UsesLyrics(WebSurface s) => s is WidgetSurface or StripSurface or IslandSurface or CaptionSurface
+        or PanelSurface or HomeSurface or StageSurface or LyricsWindowSurface;
+
+    int _lyricsVersion;
+    void Replay(WebSurface surface)
     {
         surface.Post(ThemeMessage());
         surface.Post(ModesMessage());
         if (_lastSongMessage != null) surface.Post(_lastSongMessage);
-        if (_lyrics != null) surface.Post(_lastLyricsMessage ??= LyricsMessage(_lyrics));
+        if (_lyrics != null && UsesLyrics(surface) && surface.LyricsVersion != _lyricsVersion)
+        {
+            surface.Post(_lastLyricsMessage ??= LyricsMessage(_lyrics));
+            surface.LyricsVersion = _lyricsVersion;
+        }
         if (_lastVolumeMessage != null) surface.Post(_lastVolumeMessage);
         if (_lastLikedMessage != null) surface.Post(_lastLikedMessage);
-        surface.Post(SleepMessage());
+        if (surface is StageSurface) UpdateStageReactive();
+        if (surface is HomeSurface home)
+        {
+            home.Post(NextMessage());
+            ShowFeed(home);
+        }
+        if (surface is PanelSurface)
+        {
+            surface.Post(SleepMessage());
+            surface.Post(new { type = "recognizing", value = _recognizing });
+            SendRecent(surface);
+        }
     }
 
     object ThemeMessage() => new
@@ -232,6 +268,8 @@ internal sealed class FlowApp
         if (now.Key != _lyricsKey)
         {
             _lyricsKey = now.Key;
+            _nextSong = null;
+            _lastLikedMessage = null;
             _ = LoadLyricsAsync(now);
             if (now.IsPear)
             {
@@ -359,8 +397,21 @@ internal sealed class FlowApp
     void SendLyrics(LyricsState state)
     {
         _lyrics = state;
-        _lastLyricsMessage = LyricsMessage(state);
-        Broadcast(_lastLyricsMessage);
+        _lastLyricsMessage = null;
+        BroadcastLyrics();
+    }
+
+    void BroadcastLyrics(object? offset = null)
+    {
+        ++_lyricsVersion;
+        foreach (var s in Live)
+        {
+            if (!s.IsShown || !s.IsReady || !UsesLyrics(s)) continue;
+            // A delta only makes sense if this renderer received the preceding version.
+            if (offset != null && s.LyricsVersion == _lyricsVersion - 1) s.Post(offset);
+            else s.Post(_lastLyricsMessage ??= LyricsMessage(_lyrics!));
+            s.LyricsVersion = _lyricsVersion;
+        }
     }
 
     double LyricsOffset(string key) => Lyrics.OffsetFor(key) + S.LyricsGlobalOffset;
@@ -396,7 +447,7 @@ internal sealed class FlowApp
     {
         if (_lyrics == null) return;
         _lastLyricsMessage = null; // rebuild with the new offset only if another screen asks for a replay
-        Broadcast(new { type = "lyricsOffset", offset = LyricsOffset(_lyrics.Key) });
+        BroadcastLyrics(new { type = "lyricsOffset", offset = LyricsOffset(_lyrics.Key) });
     }
 
     public void NudgeOffset(double deltaMs)
@@ -404,7 +455,7 @@ internal sealed class FlowApp
         if (string.IsNullOrEmpty(_lyricsKey)) return;
         var v = Lyrics.ChangeOffset(_lyricsKey, deltaMs);
         SendLyricsOffset();
-        _fix?.Post(new { type = "offset", value = v });
+        if (_fix is { IsShown: true }) _fix.Post(new { type = "offset", value = v });
     }
 
     public async Task LoadCandidatesAsync(FixSurface fix)
@@ -423,7 +474,7 @@ internal sealed class FlowApp
         var q = LyricsService.Query(song);
         try { list = await Lyrics.CandidatesAsync(song, CancellationToken.None); }
         catch (Exception ex) { Log.Write($"candidates failed: {ex}"); list = []; }
-        if (Media.Current.Key != song.Key) return;
+        if (!fix.IsShown || Media.Current.Key != song.Key) return;
         fix.Post(new
         {
             type = "candidates",
@@ -496,12 +547,12 @@ internal sealed class FlowApp
             if (m != null)
             {
                 Flash(new { type = "flash", kind = "found", label = "찾았어요", title = m.Title, artist = m.Artist, image = m.Image, ms = 6500 });
-                Broadcast(new { type = "found", title = m.Title, artist = m.Artist, image = m.Image });
+                _panel?.Post(new { type = "found", title = m.Title, artist = m.Artist, image = m.Image });
             }
             else
             {
                 Flash(new { type = "flash", kind = "next", label = "못 찾았어요", title = err ?? "어떤 곡인지 찾지 못했어요", artist = "음악이 나오는 동안 다시 해 보세요", ms = 4000 });
-                Broadcast(new { type = "found", error = err ?? "어떤 곡인지 찾지 못했어요" });
+                _panel?.Post(new { type = "found", error = err ?? "어떤 곡인지 찾지 못했어요" });
             }
         }
         catch (Exception ex) { Log.Write($"recognize failed: {ex}"); }
@@ -609,12 +660,14 @@ internal sealed class FlowApp
             S.RecentSongs.Insert(0, S.LastSong);
             if (S.RecentSongs.Count > MaxRecent) S.RecentSongs.RemoveRange(MaxRecent, S.RecentSongs.Count - MaxRecent);
             FlowSettings.Save();
-            if (_panel is { IsClosed: false }) SendRecent(_panel);
+            if (_panel is { IsShown: true }) SendRecent(_panel);
         }
         var next = await Pear.NextSongAsync() ?? await NextFromQueueAsync();
         _nextSong = next;
-        Broadcast(new { type = "next", title = next?.Title, artist = next?.Artist, image = next?.Image });
+        if (_home is { IsShown: true }) _home.Post(NextMessage());
     }
+
+    object NextMessage() => new { type = "next", title = _nextSong?.Title, artist = _nextSong?.Artist, image = _nextSong?.Image };
 
     async Task RefreshLikedAsync()
     {
@@ -693,7 +746,7 @@ internal sealed class FlowApp
 
     void ShowVolumeWarning()
     {
-        if (!_warningPending || _quitting || S.HiddenAll || _touring || _toast is not { IsReady: true, IsClosed: false }) return;
+        if (!_warningPending || _quitting || S.HiddenAll || _touring) return;
         var screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
         if (_fullscreen?.Device == screen.Device)
         {
@@ -704,7 +757,7 @@ internal sealed class FlowApp
         _warningPending = false;
         if (!_volume.Crossfade) return;
         _warnedCrossfade = true;
-        _toast.Pop(screen, S.ToastPosition, warning: true);
+        Toast.Pop(screen, S.ToastPosition, warning: true);
     }
 
     /// <summary>Playback commands shared by every screen.</summary>
@@ -767,8 +820,25 @@ internal sealed class FlowApp
 
     /// <summary>Cards under "바로 듣기": where you left off, liked songs, a mix, and a mood for this time of day.</summary>
     int _feedTries;
+    object? _feed;
+    bool _loadingFeed;
+
+    void ShowFeed(HomeSurface home)
+    {
+        if (_feed != null) home.Post(_feed);
+        if (_homePage != null) SendShelves(home);
+        else if (!_loadingFeed) _ = LoadFeedAsync();
+    }
 
     public async Task LoadFeedAsync()
+    {
+        if (_loadingFeed || (_home is not { IsShown: true } && _panel is not { IsShown: true })) return;
+        _loadingFeed = true;
+        try { await FetchFeedAsync(); }
+        finally { _loadingFeed = false; }
+    }
+
+    async Task FetchFeedAsync()
     {
         var cards = new List<object>();
         var cont = _continueFrom ?? S.LastSong;
@@ -786,7 +856,8 @@ internal sealed class FlowApp
         };
         cards.Add(new { id = "mix", title = "오늘의 믹스", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix" });
         cards.Add(new { id = "mood", title = $"{moodWord} 감성", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord });
-        _home?.Post(new { type = "feed", cards });
+        _feed = new { type = "feed", cards };
+        if (_home is { IsShown: true }) _home.Post(_feed);
 
         MusicItem? mix = null, mood = null;
         MusicPage? homePage = null;
@@ -811,15 +882,16 @@ internal sealed class FlowApp
         cards[3] = mood != null
             ? new { id = "mood", title = $"{moodWord} 감성", sub = mood.Title, image = (string?)null, videoId = (string?)null, playlistId = mood.PlaylistId, art = "mood-" + moodWord, browseId = (string?)(mood.BrowseId ?? "VL" + mood.PlaylistId) }
             : new { id = "mood", title = $"{moodWord} 감성", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord, browseId = (string?)null };
-        _home?.Post(new { type = "feed", cards });
+        _feed = new { type = "feed", cards };
+        if (_home is { IsShown: true }) _home.Post(_feed);
     }
 
     /// <summary>YouTube Music's own home rows (빠른 선곡, 다시 듣기, 자주 듣는 음악 …) under 바로 듣기.</summary>
     void PostShelves(MusicPage? page)
     {
         _homePage = page ?? _homePage;
-        if (_home != null) SendShelves(_home, page);
-        if (_panel is { IsClosed: false }) SendShelves(_panel, page);
+        if (_home is { IsShown: true }) SendShelves(_home, page);
+        if (_panel is { IsShown: true }) SendShelves(_panel, page);
     }
 
     public void SendShelves(WebSurface to) => SendShelves(to, _homePage);
@@ -845,16 +917,11 @@ internal sealed class FlowApp
     {
         try
         {
-            if (_panel is not { IsClosed: false })
-            {
-                _panel = new PanelSurface(this);
-                await _panel.InitAsync();
-            }
-            else if (!_panel.IsReady) await _panel.Ready;
-            if (_panel.IsShown && tab == null && !(fromLyrics && !_panel.IsDocked)) { _panel.Hide(); return; }
+            if (await ReadyAsync(Panel) is not { } panel) return;
+            if (panel.IsShown && tab == null && !(fromLyrics && !panel.IsDocked)) { panel.Hide(); return; }
             if (fromLyrics && !S.PanelDocked) { S.PanelDocked = true; FlowSettings.Save(); } // its button puts it back against it
-            _panel.Open(tab, LyricsWindowShown);
-            LyricsWindowShown?.PanelShown(true);
+            panel.Open(tab, LyricsWindowShown);
+            LyricsWindowShown?.PanelShown(panel.IsShown);
         }
         catch (Exception ex) { Log.Write($"panel failed: {ex.Message}"); }
     }
@@ -879,6 +946,7 @@ internal sealed class FlowApp
     public async Task SendQueueAsync(WebSurface to)
     {
         var q = await Pear.QueueAsync();
+        if (!to.IsShown) return;
         to.Post(new
         {
             type = "queue",
@@ -905,6 +973,7 @@ internal sealed class FlowApp
     {
         var now = Media.Current;
         var song = now.IsPear ? await Pear.CurrentSongAsync() : null;
+        if (!to.IsShown) return;
         if (song == null) { to.Post(new { type = "related", chips = Array.Empty<object>() }); return; }
         var chips = new List<object>
         {
@@ -919,7 +988,7 @@ internal sealed class FlowApp
             }
         }
         catch (Exception) { }
-        to.Post(new { type = "related", chips });
+        if (to.IsShown) to.Post(new { type = "related", chips });
     }
 
     /// <summary>내 음악: liked songs, saved playlists and albums.</summary>
@@ -983,7 +1052,10 @@ internal sealed class FlowApp
                 duration = i.Duration,
             })
             .ToArray() ?? [];
-        Broadcast(new { type = "results", query, items, error = page == null && !string.IsNullOrWhiteSpace(query) });
+        // A search already in flight must finish even if its view was hidden in the meantime.
+        var reply = new { type = "results", query, items, error = page == null && !string.IsNullOrWhiteSpace(query) };
+        _home?.Post(reply);
+        _panel?.Post(reply);
     }
 
     // ================================================================ modes
@@ -1034,13 +1106,10 @@ internal sealed class FlowApp
         _picking = mode;
         try
         {
-            while (_pickers.Count < screens.Count)
-            {
-                var p = new PickerSurface(this);
-                _pickers.Add(p);
-                await p.InitAsync();
-            }
-            if (_picking != mode) return;
+            _pickers.RemoveAll(p => p.IsClosed);
+            while (_pickers.Count < screens.Count) _pickers.Add(new PickerSurface(this));
+            await Task.WhenAll(_pickers.Select(p => p.InitAsync()));
+            if (_quitting || _picking != mode) return;
             var (work, game) = Screens.Roles();
             var current = mode == "B" ? WidgetScreen.Device : S.ModeMonitors.GetValueOrDefault(mode) ?? (mode == "C" ? game.Device : work.Device);
             var (name, what) = mode switch
@@ -1065,7 +1134,8 @@ internal sealed class FlowApp
         catch (Exception ex)
         {
             Log.Write($"monitor picker failed: {ex.Message}");
-            _picking = null;
+            if (_quitting || _picking != mode) return;
+            MonitorPicked(null, false);
             ApplyMode(mode, auto: false);
         }
     }
@@ -1100,9 +1170,18 @@ internal sealed class FlowApp
         PushModes();
     }
 
+    int _arrangement;
+
     /// <summary>Shows and places every screen for the current mode, fullscreen apps and pause state.</summary>
     void Arrange()
     {
+        if (_quitting) return;
+        ++_arrangement; // slow island/caption opens must not undo a later fullscreen or mode change
+        // An initial load (including a replacement) may fail. Show starts the new
+        // controller when its mode is requested again.
+        if (_widget is { IsClosed: true }) _widget = new WidgetSurface(this);
+        if (_strip is { IsClosed: true }) _strip = new StripSurface(this);
+        if (_stage is { IsClosed: true }) _stage = new StageSurface(this);
         var mode = _applied;
         var hidden = S.HiddenAll || (_pauseHidden && !_touring);
         var (work, game) = Screens.Roles();
@@ -1160,7 +1239,7 @@ internal sealed class FlowApp
 
     void UpdateStageReactive()
     {
-        var want = S.StageReactive && _applied == "A" && _stage is { IsShown: true } && !S.HiddenAll;
+        var want = S.StageReactive && _applied == "A" && _stage is { IsShown: true, IsReady: true } && !S.HiddenAll;
         if (want && _beat == null) _beat = Audio.StartLoopback(OnBeatSamples);
         else if (!want && _beat != null) { _beat.Dispose(); _beat = null; }
     }
@@ -1180,53 +1259,67 @@ internal sealed class FlowApp
             var b = Math.Round(Math.Sqrt(_beatBass / _beatCount), 4);
             _beatSq = _beatBass = 0;
             _beatCount = 0;
-            UiThread.Run(() => _stage?.Post(new { type = "beat", l, b }));
+            UiThread.Run(() => { if (_stage is { IsShown: true, IsReady: true }) _stage.Post(new { type = "beat", l, b }); });
         }
     }
 
-    /// <summary>A screen that went away by itself (see WebSurface.Lost) is made again and put back.</summary>
+    void OnSurfaceLost(WebSurface lost) => _ = ReplaceLostAsync(lost);
+
+    // Re-evaluate mode and fullscreen placement after a loss. Popups and transient
+    // notifications are recreated on demand so stale actions cannot reopen.
     async Task ReplaceLostAsync(WebSurface lost)
     {
         if (_quitting) return;
         try
         {
-            WebSurface? fresh = null;
-            if (lost == _stage) fresh = _stage = new StageSurface(this);
-            else if (lost == _widget) fresh = _widget = new WidgetSurface(this);
-            else if (lost == _strip) fresh = _strip = new StripSurface(this);
-            else if (lost == _toast) fresh = _toast = new ToastSurface(this);
-            else if (lost == _home) fresh = _home = new HomeSurface(this);
-            else if (lost == _menu) fresh = _menu = new ModeMenuSurface(this);
-            if (fresh == null) return; // the others are made again on their own when next opened
-            await fresh.InitAsync();
-            Log.Write("a lost screen was made again");
-            if (lost is StageSurface) _beat?.Dispose();
-            _beat = lost is StageSurface ? null : _beat;
-            Arrange();
+            if (lost == _stage || lost == _widget || lost == _strip || lost == _island || lost == _caption)
+            {
+                if (lost == _stage) { _beat?.Dispose(); _beat = null; }
+                if (lost == _island) _island = null;
+                if (lost == _caption) _caption = null;
+                Arrange();
+            }
+            else if (lost == _toast) _toast = null;
+            else if (lost == _menu) _menu = null;
+            else if (lost == _ctx) _ctx = null;
+            else if (lost == _fix) _fix = null;
+            else if (lost == _tour) { _tour = null; TourEnded(); }
+            else if (lost == _firstRun) { _firstRun = null; if (lost.WasShown) OpenFirstRun(); }
+            else if (lost == _home)
+            {
+                _home = null;
+                if (lost.WasShown) ShowHome();
+            }
+            else if (lost == _settings)
+            {
+                var page = _settings.Page;
+                _settings = null;
+                if (lost.WasShown) OpenSettings(page);
+            }
+            else if (lost == _lyricsWindow)
+            {
+                _lyricsWindow = null;
+                if (lost.WasShown && !S.HiddenAll) OpenLyricsWindow();
+            }
+            else if (lost == _panel)
+            {
+                var tab = _panel.Tab;
+                _panel = null;
+                if (lost.WasShown) TogglePanel(tab);
+            }
+            else if (lost is PickerSurface picker && _pickers.Remove(picker) && _picking != null)
+                MonitorPicked(null, false);
+            if (Live.Any(s => s.IsShown)) Meter.Attach(await WebSurface.Environment);
         }
-        catch (Exception ex) { Log.Write($"could not make the screen again: {ex.Message}"); }
+        catch (Exception ex) { Log.Write($"could not restore {_applied}: {ex.Message}"); }
     }
 
     // ---------------------------------------------------------------- 섬 · media flyout · 다음 곡
-    async Task<IslandSurface?> EnsureIslandAsync()
-    {
-        try
-        {
-            if (_island is not { IsClosed: false })
-            {
-                _island = new IslandSurface(this);
-                await _island.InitAsync();
-            }
-            else if (!_island.IsReady) await _island.Ready;
-            return _island;
-        }
-        catch (Exception ex) { Log.Write($"island failed: {ex.Message}"); return null; }
-    }
-
     async Task ShowIslandAsync(Screen screen)
     {
-        if (await EnsureIslandAsync() is not { } isl) return;
-        if (S.IslandOn && !S.HiddenAll && !_touring) isl.SetPersistent(true, screen);
+        var version = _arrangement;
+        if (await ReadyAsync(Island) is { } isl && version == _arrangement)
+            isl.SetPersistent(true, screen);
     }
 
     Screen WidgetScreen => _widget?.AnchorScreen ?? Screens.Roles().Work;
@@ -1243,8 +1336,9 @@ internal sealed class FlowApp
     {
         var screen = FlyoutScreen();
         if (_fullscreen != null && _fullscreen.Device == screen.Device) return; // never over a game
-        if (S.HiddenAll && _island is not { Persistent: true }) return;
-        if (await EnsureIslandAsync() is { } isl) isl.Flash(message, screen);
+        if (S.HiddenAll) return;
+        if (await ReadyAsync(Island) is { } isl && _fullscreen?.Device != screen.Device && !S.HiddenAll)
+            isl.Flash(message, screen);
     }
 
     void OnMediaKey(MediaKeys.Key key)
@@ -1302,8 +1396,8 @@ internal sealed class FlowApp
         // on the island (when it's on), and always on the widget / taskbar lyrics too
         if (_island is { Persistent: true, IsShown: true } || _widget is not { IsShown: true } && _strip is not { IsShown: true }) Flash(msg);
         var up = new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image };
-        _widget?.Post(up);
-        _strip?.Post(up);
+        if (_widget is { IsShown: true }) _widget.Post(up);
+        if (_strip is { IsShown: true }) _strip.Post(up);
     }
 
     // ---------------------------------------------------------------- 따라갈 플레이어
@@ -1332,17 +1426,9 @@ internal sealed class FlowApp
 
     async void ShowCaption(Screen screen)
     {
-        try
-        {
-            if (_caption is not { IsClosed: false })
-            {
-                _caption = new CaptionSurface(this);
-                await _caption.InitAsync();
-            }
-            else if (!_caption.IsReady) await _caption.Ready;
-            if (_applied == "C" && !S.HiddenAll) _caption.ShowOn(screen);
-        }
-        catch (Exception ex) { Log.Write($"subtitles failed: {ex.Message}"); }
+        var version = _arrangement;
+        var caption = await ReadyAsync(() => _caption is { IsClosed: false } ? _caption : _caption = new CaptionSurface(this));
+        if (version == _arrangement) caption?.ShowOn(screen);
     }
 
     /// <summary>Once a second: full-screen apps, being away, and "일시정지하면 위젯 숨기기".</summary>
@@ -1373,10 +1459,14 @@ internal sealed class FlowApp
 
     // ================================================================ screens
 
-    public void ShowHome()
+    public void ShowHome() => OpenHome(false);
+
+    void OpenHome(bool intro)
     {
-        if (_home == null) return;
-        _home.BringToFront();
+        if (_quitting) return;
+        if (_home is not { IsClosed: false }) _home = new HomeSurface(this);
+        if (intro) _home.Show(new { type = "intro" });
+        else _home.BringToFront();
     }
 
     void ShowWidget()
@@ -1405,10 +1495,12 @@ internal sealed class FlowApp
         PushModes();
     }
 
+    ToastSurface Toast => _toast is { IsClosed: false } ? _toast : _toast = new ToastSurface(this);
+
     void PopToast()
     {
         if (_island is { Persistent: true, IsShown: true }) { if (S.SongToast) Flash(new { type = "flash", kind = "media", ms = 3200 }); return; }
-        if (!S.SongToast || S.HiddenAll || _applied == "D" || _toast == null) return;
+        if (!S.SongToast || S.HiddenAll || _applied == "D") return;
         if (_fullscreen != null && _applied != "C") return; // never over a game
         Screen screen;
         var corner = S.ToastPosition;
@@ -1418,48 +1510,30 @@ internal sealed class FlowApp
             corner = ToastCorner.BottomLeft; // mockup C: bottom-left of the free monitor
         }
         else screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
-        _toast.Pop(screen, corner);
+        Toast.Pop(screen, corner);
     }
 
     public async void ShowModeMenu(Native.RECT? anchor)
     {
-        _menu ??= new ModeMenuSurface(this);
-        if (!_menu.IsReady) { try { await _menu.InitAsync(); } catch (Exception ex) { Log.Write($"menu failed: {ex}"); return; } }
-        _menu.Open(anchor);
+        var menu = await ReadyAsync(() => _menu is { IsClosed: false } ? _menu : _menu = new ModeMenuSurface(this));
+        menu?.Open(anchor);
     }
 
     public async void ShowLyricsFix(Native.RECT? anchor)
     {
-        if (_fix == null || _fix.IsClosed)
-        {
-            _fix = new FixSurface(this);
-            try { await _fix.InitAsync(); } catch (Exception ex) { Log.Write($"fix failed: {ex}"); return; }
-        }
-        else if (!_fix.IsReady) { try { await _fix.Ready; } catch (Exception) { return; } }
-        _fix.Open(anchor);
+        var fix = await ReadyAsync(Fix);
+        fix?.Open(anchor);
     }
 
     public async void OpenSettings(string page)
     {
-        if (_settings is not { IsClosed: false })
-        {
-            _settings = new SettingsSurface(this, page);
-            try { await _settings.InitAsync(); }
-            catch (Exception ex) { Log.Write($"settings failed: {ex}"); return; }
-        }
-        else if (!_settings.IsReady) { try { await _settings.Ready; } catch (Exception) { return; } }
-        _settings.Wake();
-        _settings.Go(page);
-        if (_settings.IsShown) { _settings.BringToFront(); return; }
-        PushSettings(_settings);
-        _settings.Center();
-        _settings.Show();
+        if (await ReadyAsync(Settings) is not { } settings) return;
+        settings.Go(page);
+        if (settings.IsShown) { settings.BringToFront(); return; }
+        settings.Center();
+        settings.Show();
     }
 
-    /// <summary>
-    /// A few seconds after start, the settings, lyrics window and lyrics-fix screens are loaded in the background,
-    /// so opening them later is instant (with their animation) instead of waiting for a page to load.
-    /// </summary>
     // ---------------------------------------------------------------- memory
     // Every screen is its own little browser page (10–60 MB each). The ones used now and then are made ready a
     // few seconds after start (so they open at once), and after sitting hidden for a while they are closed to give
@@ -1484,38 +1558,20 @@ internal sealed class FlowApp
 
     async Task PrewarmAsync()
     {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(4));
-            if (_quitting) return;
-            _settings ??= new SettingsSurface(this, "general");
-            if (!_settings.IsReady) await _settings.InitAsync();
-            _fix ??= new FixSurface(this);
-            if (!_fix.IsReady) await _fix.InitAsync();
-            _lyricsWindow ??= new LyricsWindowSurface(this);
-            if (!_lyricsWindow.IsReady) await _lyricsWindow.InitAsync();
-            _panel ??= new PanelSurface(this);
-            if (!_panel.IsReady) await _panel.InitAsync();
-            if (S.MediaFlyout || S.UpNext) await EnsureIslandAsync();
-            _ctx ??= new ContextMenuSurface(this);
-            if (!_ctx.IsReady) await _ctx.InitAsync();
-        }
-        catch (Exception ex) { Log.Write($"prewarm: {ex.Message}"); }
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        await ReadyAsync(Settings);
+        await ReadyAsync(Fix);
+        await ReadyAsync(LyricsWindow);
+        await ReadyAsync(Panel);
+        if (S.MediaFlyout || S.UpNext) await ReadyAsync(Island);
+        await ReadyAsync(ContextMenu);
     }
 
     async void OpenFirstRun()
     {
-        _firstRun = new FirstRunSurface(this);
-        try
-        {
-            await _firstRun.InitAsync();
-            _firstRun.Show(new { type = "intro" });
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"first run failed: {ex}");
-            _home?.Show(new { type = "intro" });
-        }
+        if (await ReadyAsync(() => _firstRun = new FirstRunSurface(this)) is { } first)
+            first.Show(new { type = "intro" });
+        else OpenHome(true);
     }
 
     public void FirstRunEnded(bool tour)
@@ -1523,7 +1579,7 @@ internal sealed class FlowApp
         Startup.Apply(S.StartWithWindows);
         Arrange();
         if (tour) UiThread.After(TimeSpan.FromMilliseconds(500), StartTour);
-        else _home?.Show(new { type = "intro" });
+        else OpenHome(true);
     }
 
     bool _touring;
@@ -1533,13 +1589,14 @@ internal sealed class FlowApp
     {
         try
         {
-            if (_tour is { IsClosed: false } old)
+            if (_quitting) return;
+            if (_touring)
             {
-                if (old.IsShown) { old.BringToFront(); return; } // already running: just bring it forward
-                old.Close();                                       // left over from a tour that never showed
+                if (_tour is { IsShown: true } running) running.BringToFront();
+                return; // a second click can also arrive while waiting for the widget
             }
+            _tour?.Close();
             _tour = null;
-            _touring = false;
             Log.Write("tour: starting");
             // The tour points at the real widget and taskbar lyrics, so show B first (put back afterwards).
             _touring = true;
@@ -1549,6 +1606,7 @@ internal sealed class FlowApp
             await Task.Delay(700);
             _widget?.Post(new { type = "reportRects" });
             await Task.Delay(250);
+            if (_quitting) return;
             if (_widget is not { IsShown: true }) { Log.Write("tour: the widget is not on screen"); TourEnded(); return; }
             var screen = _widget.AnchorScreen;
             var win = _widget.WindowRect(); // origin only: reportRects is relative to the reserve
@@ -1563,6 +1621,7 @@ internal sealed class FlowApp
             };
             var tour = _tour = new TourSurface(this);
             await tour.InitAsync();
+            if (_quitting || tour != _tour || !tour.IsReady) return;
             tour.Start(screen, targets);
             Log.Write($"tour: shown on {screen.Name}");
             // only now that the tour is really up: the windows it would cover step aside
@@ -1594,17 +1653,11 @@ internal sealed class FlowApp
 
     async void OpenLyricsWindow()
     {
-        if (_lyricsWindow is not { IsClosed: false })
-        {
-            _lyricsWindow = new LyricsWindowSurface(this);
-            try { await _lyricsWindow.InitAsync(); }
-            catch (Exception ex) { Log.Write($"lyrics window failed: {ex}"); return; }
-        }
-        else if (!_lyricsWindow.IsReady) { try { await _lyricsWindow.Ready; } catch (Exception) { return; } }
-        _lyricsWindow.BringToFront();
+        if (await ReadyAsync(LyricsWindow) is not { } lyrics) return;
+        lyrics.BringToFront();
         // an open music panel joins it
-        if (_panel is { IsShown: true, IsDocked: false } p && S.PanelDocked) p.DockTo(_lyricsWindow);
-        _lyricsWindow.PanelShown(_panel is { IsShown: true });
+        if (_panel is { IsShown: true, IsDocked: false } p && S.PanelDocked) p.DockTo(lyrics);
+        lyrics.PanelShown(_panel is { IsShown: true });
     }
 
     // ================================================================ settings window
@@ -1627,7 +1680,7 @@ internal sealed class FlowApp
 
     void PushSettingsIfOpen()
     {
-        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsClosed: false }) PushSettings(s, withPearStatus: false);
+        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: false);
     }
 
     public void PushSettings(WebSurface to, bool withPearStatus = true)
@@ -1660,6 +1713,7 @@ internal sealed class FlowApp
     /// <summary>While the settings page records a new shortcut, the old ones must not fire.</summary>
     public void SuspendHotkeys(bool on)
     {
+        if (_quitting) return;
         if (on) _hotkeys?.Release();
         else _hotkeys?.Apply();
     }
@@ -1701,7 +1755,7 @@ internal sealed class FlowApp
             case "stageReactive": S.StageReactive = B(); UpdateStageReactive(); break;
             case "pearDiscord": _ = SetPearPluginAsync("discord", B(), from); break;
             case "pearCrossfade": _ = SetPearPluginAsync("crossfade", B(), from); break;
-            case "toastPosition": S.ToastPosition = E<ToastCorner>(); _toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
+            case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast.Pop(Screens.Roles().Work, S.ToastPosition); break;
             case "checkUpdates": S.CheckUpdates = B(); break;
             // 모드 · 배치
             case "autoMode": S.AutoMode = B(); _stableTicks = 0; break;
@@ -1790,7 +1844,7 @@ internal sealed class FlowApp
             PushLook();
         if (key is "autoMode" or "mode") PushModes();
         // Every open settings-like screen shows the new values.
-        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsClosed: false }) PushSettings(s, withPearStatus: key is "pearPort" or "pearReconnect" or "pearWithFlow");
+        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: key is "pearPort" or "pearReconnect" or "pearWithFlow");
     }
 
     /// <summary>First run, step 1: is Pear there, signed in, and lyrics ready?</summary>
@@ -1934,15 +1988,14 @@ internal sealed class FlowApp
     {
         try
         {
-            if (_ctx is not { IsClosed: false }) { _ctx = new ContextMenuSurface(this); await _ctx.InitAsync(); }
-            else if (!_ctx.IsReady) await _ctx.Ready;
-            _ctx.Open(items, id => Run((Cmd)id));
+            if (await ReadyAsync(ContextMenu) is { } menu)
+            {
+                menu.Open(items, id => Run((Cmd)id));
+                if (!menu.IsClosed) return;
+            }
         }
-        catch (Exception ex)
-        {
-            Log.Write($"menu failed, using the Windows one: {ex.Message}");
-            Run((Cmd)PopupMenu.Show(_host.Handle, items));
-        }
+        catch (Exception ex) { Log.Write($"menu failed: {ex.Message}"); }
+        if (!_quitting) Run((Cmd)PopupMenu.Show(_host.Handle, items));
     }
 
     void ShowTrayMenu()
@@ -2045,6 +2098,8 @@ internal sealed class FlowApp
     {
         if (_quitting) return;
         _quitting = true;
+        WebSurface.Reshown -= Replay;
+        WebSurface.LostSurface -= OnSurfaceLost;
         try { MediaKeys.Stop(); _beat?.Dispose(); } catch (Exception) { }
         Log.Write("quit");
         // Whatever happens below, the process ends within a few seconds.

@@ -296,7 +296,7 @@
   const SET_ACTIONS = ['resetLayout', 'saveLayoutB', 'clearCache', 'hotkeysDefault', 'pearReconnect', 'zipLogs', 'checkUpdate', 'openLogs'];
   document.addEventListener('click', e => {
     const nav = e.target.closest('[data-go]');
-    if (nav) { go(nav.dataset.go); return; }
+    if (nav) { go(nav.dataset.go); flow.send('settingsPage', { value: page }); return; }
     const a = e.target.closest('[data-act]');
     if (a) {
       const act = a.dataset.act;
@@ -358,7 +358,7 @@
   });
   const anim = cls => { win.classList.remove('showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
   win.addEventListener('animationend', e => { if (e.target === win) { win.classList.remove('showing'); regions(); } });
-  P.on('visible', m => { anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(regions, 60); });
+  P.on('visible', m => { if (!m.value) stopRecording(); anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(regions, 60); });
   function regions() {
     const side = $('#side').getBoundingClientRect(), main = $('#main').getBoundingClientRect();
     const drag = [[side.left, side.top, side.width, 56], [main.left, main.top, main.width, 64]];

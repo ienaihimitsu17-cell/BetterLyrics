@@ -370,6 +370,7 @@
   const KICK = { now: '지금 재생 중', browse: '둘러보기', mine: '내 음악' };
   const placePill = () => { const b = document.querySelector('.tabs button.on'); if (b) { $('tpill').style.left = b.offsetLeft + 'px'; $('tpill').style.width = b.offsetWidth + 'px'; } };
   const go = t => {
+    if (t !== tab) flow.send('panelTab', { value: t });
     tab = t; closeView(true);
     pan.dataset.tab = t;
     document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.dataset.tab === t));

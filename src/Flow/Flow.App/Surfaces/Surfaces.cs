@@ -22,11 +22,9 @@ internal sealed class StripSurface : WebSurface
 
     static FlowSettings S => FlowSettings.Current;
 
-    protected override void OnPageReady()
+    protected override void OnShowing()
     {
-        _edge = null;
         if (_scale > 0) { Shape(); SendGeometry(); }
-        _app.Replay(this);
     }
 
     /// <summary>B's monitor when one was picked, otherwise the work monitor's taskbar.</summary>
@@ -72,7 +70,7 @@ internal sealed class StripSurface : WebSurface
             if (r.Left != _bar.Left || r.Top != _top || r.Width != _bar.Width || r.Height != _height)
                 SetBounds(_bar.Left, _top, _bar.Width, _height);
             Shape();
-            SendGeometry();
+            if (IsShown && IsReady) SendGeometry();
         }
         finally { _placing = false; }
     }
@@ -130,7 +128,11 @@ internal sealed class StripSurface : WebSurface
     }
 
     protected override void OnCaptureLost() => CancelDrag();
-    protected override void OnHidden() => CancelDrag();
+    protected override void OnInputReset()
+    {
+        _moving = false;
+        if (_edge != null) CancelDrag();
+    }
     protected override void OnCaptionRightClick() => _app.ShowWidgetMenu();
 
     void CancelDrag(bool notifyPage = true)
@@ -193,7 +195,11 @@ internal sealed class ToastSurface : WebSurface
 
     public ToastSurface(FlowApp app) : base("toast.html", new SurfaceOptions { Topmost = true }) => _app = app;
 
-    protected override void OnPageReady() => _app.Replay(this);
+    ToastCorner _corner;
+
+    protected override void OnShowing() => SendCorner();
+    void SendCorner() => Post(new { type = "corner", value = _corner, warning = _warning });
+    protected override void OnHidden() => ++_version;
 
     public async void Pop(Screen screen, ToastCorner corner, bool warning = false)
     {
@@ -211,9 +217,9 @@ internal sealed class ToastSurface : WebSurface
             _ => (wa.Right - w - m, wa.Top + m),
         };
         SetBounds(x, y, w, h);
-        Post(new { type = "corner", value = corner, warning });
+        _corner = corner;
         var v = ++_version;
-        if (IsShown) Post(new { type = "pulse" }); else Show();
+        if (IsShown) { SendCorner(); Post(new { type = "pulse" }); } else Show();
         await Task.Delay(warning ? 12000 : 4200);
         if (v == _version) Hide();
     }
@@ -253,19 +259,35 @@ internal sealed class PanelSurface : WebSurface
 
     public bool IsDocked => _dockedTo != null;
 
-    protected override void OnPageReady() => _app.Replay(this);
+    public string? Tab { get; private set; }
+
+    bool _restoreTab;
+    protected override void OnPageReady() => _restoreTab = Tab != null;
+
+    protected override void OnShowing()
+    {
+        Post(new { type = "docked", value = IsDocked });
+        if (_restoreTab) Post(new { type = "tab", value = Tab });
+        _restoreTab = false;
+        _app.RefreshPanel(this);
+    }
 
     protected override void OnCloseRequested() => Hide();
 
-    protected override void OnHidden() => _app.PanelHidden();
+    protected override void OnHidden()
+    {
+        _snapping = false;
+        Undock(); // destroying a hidden owner would destroy the panel too
+        _app.PanelHidden();
+    }
 
     public void Open(string? tab, LyricsWindowSurface? lyrics)
     {
         if (lyrics is { IsShown: true } && S.PanelDocked) DockTo(lyrics);
         else if (!IsShown) PlaceFree();
-        if (tab != null) Post(new { type = "tab", value = tab });
+        if (tab != null) { _restoreTab = false; Tab = tab; Post(new { type = "tab", value = tab }); }
+        if (IsShown) _app.RefreshPanel(this);
         Show();
-        _app.RefreshPanel(this);
     }
 
     void PlaceFree()
@@ -309,15 +331,16 @@ internal sealed class PanelSurface : WebSurface
         if (_dockedTo == lyrics) return;
         SetOwner(lyrics.Hwnd); // stays just above the lyrics window, like one window
         _dockedTo = lyrics;
-        Post(new { type = "docked", value = true });
+        if (IsShown) Post(new { type = "docked", value = true });
     }
 
     void Undock()
     {
         if (_dockedTo == null) return;
         _dockedTo = null;
+        if (IsClosed) return;
         SetOwner(0);
-        Post(new { type = "docked", value = false });
+        if (IsShown) Post(new { type = "docked", value = false });
     }
 
     void Move(int x, int y, int w, int h) { _placing = true; try { SetBounds(x, y, w, h); } finally { _placing = false; } }
@@ -331,7 +354,9 @@ internal sealed class PanelSurface : WebSurface
     /// <summary>The lyrics window closed: a docked panel closes with it.</summary>
     public void LyricsClosed(LyricsWindowSurface lyrics)
     {
-        if (_dockedTo == lyrics && IsShown) Hide();
+        if (_dockedTo != lyrics || !IsShown) return;
+        if (lyrics.IsClosed) Undock(); // keep the panel alive while its owner is replaced
+        else Hide();
     }
 
     protected override bool OnMoving(ref Native.RECT rect)
@@ -384,6 +409,7 @@ internal sealed class PanelSurface : WebSurface
         int Int(string k) => msg.TryGetProperty(k, out var v) && v.TryGetInt32(out var i) ? i : -1;
         switch (type)
         {
+            case "panelTab": Tab = Str("value"); return;
             case "close": Hide(); return;
             case "openList" when Str("browseId") is { Length: > 0 } bid: _ = _app.OpenListAsync(this, bid, Str("title"), Str("playlistId")); return;
             case "queue": _ = _app.SendQueueAsync(this); return;
@@ -412,11 +438,7 @@ internal sealed class CaptionSurface : WebSurface
 
     public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true, TopmostCheckMs = 1000 }) => _app = app;
 
-    protected override void OnPageReady()
-    {
-        SetClickThrough(true);
-        _app.Replay(this);
-    }
+    protected override void OnPageReady() => SetClickThrough(true);
 
     protected override void OnMessage(string type, JsonElement msg) { }
 
@@ -440,14 +462,15 @@ internal sealed class PickerSurface : WebSurface
 
     public PickerSurface(FlowApp app) : base("picker.html", new SurfaceOptions { Topmost = true, NoActivate = false }) => _app = app;
 
-    protected override void OnPageReady() { }
+    object? _info;
+    protected override void OnPageReady() { if (_info != null) Post(_info); }
 
     public void Open(Screen screen, object info)
     {
         Device = screen.Device;
         var b = screen.Bounds;
         SetBounds(b.Left, b.Top, b.Width, b.Height);
-        Post(info);
+        Post(_info = info);
         Show();
     }
 
@@ -478,7 +501,9 @@ internal sealed class ContextMenuSurface : WebSurface
 
     public ContextMenuSurface(FlowApp app) : base("ctxmenu.html", new SurfaceOptions { Popup = true, NoActivate = false }) => _app = app;
 
-    protected override void OnPageReady() => _app.Replay(this); // the light/dark theme
+    object? _menu;
+    protected override void OnPageReady() { if (_menu != null) Post(_menu); }
+    protected override void OnHidden() { _onPick = null; _menu = null; }
 
     static double HeightOf(IEnumerable<Services.MenuItem> items) => items.Sum(i => i.Text.Length == 0 && i.Id == 0 ? Sep : Row) + Pad;
 
@@ -515,7 +540,7 @@ internal sealed class ContextMenuSurface : WebSurface
         var mx = roomRight ? Gap : winW - MenuW - Gap;
         var my = (cur.Y - y) / sc + (roomDown ? 0 : -mainH);
         my = Math.Clamp(my, 0, Math.Max(0, hpx / sc - mainH));
-        Post(new { type = "menu", items = ItemsJson(items), x = mx, y = my });
+        Post(_menu = new { type = "menu", items = ItemsJson(items), x = mx, y = my });
         Show();
     }
 
@@ -525,8 +550,8 @@ internal sealed class ContextMenuSurface : WebSurface
         {
             case "pick":
                 var id = msg.TryGetProperty("id", out var v) && v.TryGetInt32(out var n) ? n : 0;
+                var cb = _onPick;
                 HideNow();
-                var cb = _onPick; _onPick = null;
                 if (id != 0) cb?.Invoke(id);
                 break;
             case "close": Hide(); break;
@@ -550,11 +575,17 @@ internal sealed class IslandSurface : WebSurface
 
     public IslandSurface(FlowApp app) : base("island.html", new SurfaceOptions { Topmost = true, NoActivate = true }) => _app = app;
 
-    protected override void OnPageReady()
+    protected override void OnInputReset() => ++_glideId;
+
+    protected override void OnShowing()
     {
-        _app.Replay(this);
+        Post(new { type = "anchor", bottom = S.IslandBottom });
         Post(new { type = "island", persistent = _persistent });
+        if (_flash != null) Post(_flash);
     }
+
+    object? _flash;
+    protected override void OnHidden() => _flash = null;
 
     static FlowSettings S => FlowSettings.Current;
 
@@ -581,7 +612,7 @@ internal sealed class IslandSurface : WebSurface
         _on = screen;
         var (x, y, w, h) = Spot(screen, S.IslandX, S.IslandBottom, S.IslandY);
         SetBounds(x, y, w, h);
-        Post(new { type = "anchor", bottom = S.IslandBottom });
+        if (IsShown) Post(new { type = "anchor", bottom = S.IslandBottom });
     }
 
     /// <summary>Where a window rectangle puts the island: its centre (share of the width), edge and distance from it.</summary>
@@ -653,8 +684,10 @@ internal sealed class IslandSurface : WebSurface
     public void SetPersistent(bool on, Screen screen)
     {
         _persistent = on;
-        if (on) { if (!IsShown || _on?.Device != screen.Device) PlaceOn(screen); if (!IsShown) Show(); }
-        Post(new { type = "island", persistent = on });
+        if (on) _flash = null;
+        if (on && (!IsShown || _on?.Device != screen.Device)) PlaceOn(screen);
+        if (on && !IsShown) Show();
+        else Post(new { type = "island", persistent = on });
     }
 
     public bool Persistent => _persistent;
@@ -663,8 +696,8 @@ internal sealed class IslandSurface : WebSurface
     public void Flash(object message, Screen screen)
     {
         if (!IsShown || _on?.Device != screen.Device && !_persistent) PlaceOn(screen);
-        Post(message);
-        if (!IsShown) Show();
+        if (!_persistent) _flash = message; // the transient island needs its own dismissal timer after a reload
+        if (!IsShown) Show(); else Post(message);
     }
 
     protected override void OnMessage(string type, JsonElement msg)
@@ -694,12 +727,6 @@ internal sealed class StageSurface : WebSurface
 
     public StageSurface(FlowApp app) : base("stage.html", new SurfaceOptions { NoActivate = true }) => _app = app;
 
-    protected override void OnPageReady()
-    {
-        _app.PushLook();
-        _app.Replay(this);
-    }
-
     public void ShowOn(Screen screen)
     {
         var embedded = EmbedInWallpaper(true);
@@ -723,12 +750,6 @@ internal sealed class ModeMenuSurface : WebSurface
 
     public ModeMenuSurface(FlowApp app) : base("menu.html", new SurfaceOptions { Popup = true }) => _app = app;
 
-    protected override void OnPageReady()
-    {
-        _app.PushModes();
-        _app.Replay(this);
-    }
-
     /// <summary>Opens next to <paramref name="anchor"/> (screen px), or at the cursor.</summary>
     public void Open(Native.RECT? anchor)
     {
@@ -748,7 +769,6 @@ internal sealed class ModeMenuSurface : WebSurface
         x = Math.Clamp(x, screen.Work.Left, screen.Work.Right - w);
         y = Math.Clamp(y, screen.Work.Top, screen.Work.Bottom - h);
         SetBounds(x, y, w, h);
-        _app.PushModes();
         Show();
     }
 
@@ -769,7 +789,7 @@ internal sealed class FixSurface : WebSurface
 
     public FixSurface(FlowApp app) : base("fix.html", new SurfaceOptions { Popup = true }) => _app = app;
 
-    protected override void OnPageReady() => _app.Replay(this);
+    protected override void OnShowing() => _ = _app.LoadCandidatesAsync(this);
 
     public void Open(Native.RECT? anchor)
     {
@@ -784,7 +804,6 @@ internal sealed class FixSurface : WebSurface
         y = Math.Clamp(y, screen.Work.Top, screen.Work.Bottom - h);
         SetBounds(x, y, w, h);
         Show();
-        _ = _app.LoadCandidatesAsync(this);
     }
 
     protected override void OnMessage(string type, JsonElement msg)
@@ -810,35 +829,38 @@ internal sealed class SettingsSurface : WebSurface
     readonly FlowApp _app;
     string _page = "general";
 
-    public SettingsSurface(FlowApp app, string page) : base("settings.html", new SurfaceOptions { AppWindow = true, NoActivate = false })
-    {
-        _app = app;
-        _page = page;
-    }
+    public SettingsSurface(FlowApp app) : base("settings.html", new SurfaceOptions { AppWindow = true, NoActivate = false }) => _app = app;
 
-    protected override void OnPageReady()
+    public string Page => _page;
+    protected override void OnShowing()
     {
-        Center();
         _app.PushSettings(this);
-        _app.Replay(this);
         Post(new { type = "page", value = _page });
     }
 
     public void Center() => PlaceCentered(Width + Pad * 2, Height + Pad * 2);
 
-    public void Go(string page) { _page = page; Post(new { type = "page", value = page }); }
+    public void Go(string page) { _page = page; if (IsShown) Post(new { type = "page", value = page }); }
 
-    // Closing only hides it: the page stays loaded so it opens instantly next time.
-    protected override void OnCloseRequested() { _app.SuspendHotkeys(false); Hide(); }
+    bool _capturing;
+    protected override void OnInputReset()
+    {
+        if (_capturing) _app.SuspendHotkeys(false);
+        _capturing = false;
+    }
 
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (_app.HandlePlayback(type, msg) || _app.HandleCommon(type, msg)) return;
         switch (type)
         {
-            case "close": _app.SuspendHotkeys(false); Hide(); break;
+            case "settingsPage": _page = msg.GetProperty("value").GetString() ?? "general"; break;
+            case "close": Hide(); break;
             case "set": _app.ChangeSetting(msg, this); break;
-            case "capture": _app.SuspendHotkeys(msg.TryGetProperty("on", out var on) && on.GetBoolean()); break;
+            case "capture" when IsShown && IsReady:
+                _capturing = msg.TryGetProperty("on", out var on) && on.GetBoolean();
+                _app.SuspendHotkeys(_capturing);
+                break;
         }
     }
 }
@@ -852,14 +874,20 @@ internal sealed class TourSurface : WebSurface
 
     public TourSurface(FlowApp app) : base("tour.html", new SurfaceOptions { Topmost = true, NoActivate = false, Popup = false }) => _app = app;
 
-    protected override void OnPageReady() => _app.Replay(this);
+    object? _targets;
+    protected override void OnPageReady()
+    {
+        if (_targets == null || !IsShown) return;
+        Post(_targets);
+        Post(new { type = "start" });
+    }
 
     public void Start(Screen screen, object targets)
     {
         Screen = screen;
         var b = screen.Bounds;
         SetBounds(b.Left, b.Top, b.Width, b.Height);
-        Post(new { type = "targets", value = targets, scale = screen.Scale });
+        Post(_targets = new { type = "targets", value = targets, scale = screen.Scale });
         Show(new { type = "start" });
     }
 
@@ -882,7 +910,7 @@ internal sealed class FirstRunSurface : WebSurface
 
     public FirstRunSurface(FlowApp app) : base("firstrun.html", new SurfaceOptions { AppWindow = true, NoActivate = false }) => _app = app;
 
-    protected override void OnPageReady()
+    protected override void OnShowing()
     {
         PlaceCentered(W + Pad * 2, H + Pad * 2, Screens.Roles().Work);
         _app.PushSettings(this);
@@ -922,18 +950,16 @@ internal sealed class LyricsWindowSurface : WebSurface
     protected override void OnPageReady()
     {
         if (!_placed) { PlaceCentered(1080, 700); _placed = true; }
-        _app.PushLook();
-        _app.PushModes();
-        _app.Replay(this);
-        Post(new { type = "pin", value = false });
+        Post(new { type = "pin", value = _pinned });
+        Post(new { type = "panel", value = _panelShown });
     }
 
-    bool _pinned, _placed;
+    bool _pinned, _placed, _panelShown;
 
     protected override void OnCloseRequested() => Hide();
     protected override void OnBoundsChanged() { if (IsShown) _app.LyricsWindowMoved(this); }
     protected override void OnHidden() => _app.LyricsWindowHidden(this);
-    public void PanelShown(bool on) => Post(new { type = "panel", value = on });
+    public void PanelShown(bool on) => Post(new { type = "panel", value = _panelShown = on });
 
     protected override void OnMessage(string type, JsonElement msg)
     {
