@@ -40,6 +40,13 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     public DateTime ObservedAt { get; private set; }
     public int Generation { get; private set; }
     public DateTime? PendingUntil { get; private set; }
+    public bool Pending => _pending != null && _pending.Kind != Kind.Fade;
+    // A successful POST without a usable readback is still only a request.
+    public int? Output => Fading ? _fadeOutput : _unconfirmed && !Pending ? null : Level;
+    bool _unconfirmed;
+    int? _fadeOutput;
+    bool _shownPending, _shownFade;
+    int? _shownOutput;
     public int Divergences { get; private set; }
     public bool Crossfade { get; set; } = crossfade;
     public event Action<bool>? Changed;
@@ -76,7 +83,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         Finish("reset");
         Observed = null;
         ObservedAt = default;
-        _sentMute = false;
+        _sentMute = _unconfirmed = false;
+        _fadeOutput = null;
         // Retain the temporary output across player switches and Pear restarts. A
         // matching, paused Pear can recover it later without raising a playing track.
         Fading = AwaitingPause = _fadeCancelled = false;
@@ -88,9 +96,14 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
 
     void Display(int? level, bool muted, bool show = false)
     {
-        if (Level == level && Muted == muted && !show) return;
+        // Confirmation and temporary output can change without changing the user's level.
+        if (Level == level && Muted == muted && !show && _shownPending == Pending &&
+            _shownFade == Fading && _shownOutput == Output) return;
         Level = level;
         Muted = muted;
+        _shownPending = Pending;
+        _shownFade = Fading;
+        _shownOutput = Output;
         Changed?.Invoke(show);
     }
 
@@ -121,6 +134,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     {
         // A reconnect can reach two paused ticks before the first usable sample.
         if (Observed == null && Recovery != null && _pausedSamples == 2) _pausedSamples = 0;
+        _unconfirmed = false;
         Observed = report;
         ObservedAt = DateTime.UtcNow;
         _sentMute = report.Muted;
@@ -287,7 +301,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         _pending = new Operation(++_id, Generation, kind, level, muted, _playing) {
             LevelSent = sent, RequirePause = requirePause, Before = before
         };
-        if (kind is not (Kind.Fade or Kind.Restore)) Display(level ?? Level, muted, show);
+        if (kind == Kind.Restore) Display(Level, Muted);
+        else if (kind != Kind.Fade) Display(level ?? Level, muted, show);
         return WriteAsync();
     }
 
@@ -340,7 +355,11 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
                 }
                 catch (Exception ex) { Log.Write($"volume write failed: {ex.GetType().Name}"); ok = false; }
                 if (op != _pending) continue;
-                if (op.Kind == Kind.Fade) Finish("fade");
+                if (op.Kind == Kind.Fade)
+                {
+                    _fadeOutput = ok ? op.Level : null;
+                    Finish("fade");
+                }
                 else
                 {
                     PendingUntil = DateTime.UtcNow.AddMilliseconds(1500);
@@ -380,6 +399,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (op != _pending) return;
         if (!Valid(r) || r is not { } report)
         {
+            _unconfirmed = true;
             if (ok && !_everReported && r != null) Save(op);
             else if (!ok) Display(Observed?.Level, Observed?.Muted ?? false);
             Finish(ok ? "unconfirmed" : "failed");
@@ -418,6 +438,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (_pending is not { } op) return;
         _pending = null;
         PendingUntil = null;
+        if (result is not ("superseded" or "reset")) Display(Level, Muted);
         // A drag is logged at release, a temporary fade at restore.
         if (op.Kind != Kind.Fade && (op.Kind != Kind.Preview || result != "superseded"))
             _ = LogAsync(op, result, Crossfade);

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Flow.Services;
 using Flow.Services.Lyrics;
 using Flow.Surfaces;
@@ -29,11 +30,16 @@ internal sealed partial class FlowApp
         }
     }
 
+    // Selection indices belong to one cleaned set of lines. Offset deltas don't invalidate them.
+    int _lyricsRevision;
+
     void SendLyrics(LyricsState state)
     {
+        ++_lyricsRevision;
         _lyrics = state;
         _lastLyricsMessage = null;
         BroadcastLyrics();
+        if (_fix is { IsShown: true }) PushSync(_fix);
     }
 
     void BroadcastLyrics(object? offset = null)
@@ -58,6 +64,7 @@ internal sealed partial class FlowApp
         return new
         {
             type = "lyrics",
+            revision = _lyricsRevision,
             key = state.Key,
             status = state.Status,
             synced = r?.Synced ?? false,
@@ -68,6 +75,7 @@ internal sealed partial class FlowApp
             {
                 t = l.T,
                 e = l.E,
+                explicitEnd = l.ExplicitEnd,
                 text = l.Text,
                 words = l.Words?.Select(w => new object[] { w.T, w.D, w.Text }).ToArray(),
                 tr = l.Tr,
@@ -85,18 +93,59 @@ internal sealed partial class FlowApp
         BroadcastLyrics(new { type = "lyricsOffset", offset = LyricsOffset(_lyrics.Key) });
     }
 
-    public void NudgeOffset(double deltaMs)
+    public void NudgeOffset(double deltaMs, bool flash = false)
     {
-        if (string.IsNullOrEmpty(_lyricsKey)) return;
+        if (string.IsNullOrEmpty(Media.Current.Title) || Media.Current.Key != _lyricsKey) return;
         var v = Lyrics.ChangeOffset(_lyricsKey, deltaMs);
         SendLyricsOffset();
-        if (_fix is { IsShown: true }) _fix.Post(new { type = "offset", value = v });
+        if (_fix is { IsShown: true }) _fix.Post(new { type = "offset", value = v, undo = _fix.UndoOffset != null });
+        if (flash) Flash(new { type = "flash", kind = "offset", value = v, ms = 1600 });
+    }
+
+    void PushSync(FixSurface fix, int? selected = null)
+    {
+        fix.UndoOffset = null;
+        var r = _lyrics?.Result is { Synced: true } raw ? LyricsService.Clean(raw) : null;
+        var lines = r?.Lines.Select((l, i) => new { index = i, t = l.T, text = l.Text })
+            .Where(l => l.t >= 0 && !string.IsNullOrWhiteSpace(l.text) && l.text != "♪").ToArray() ?? [];
+        var pos = Media.PositionNow() + LyricsOffset(_lyricsKey);
+        var line = selected ?? lines.LastOrDefault(l => l.t <= pos)?.index;
+        fix.Post(new { type = "syncState", revision = _lyricsRevision, lines, line, offset = Lyrics.OffsetFor(_lyricsKey) });
+    }
+
+    public void AdjustSync(FixSurface fix, string type, JsonElement msg)
+    {
+        if (!fix.IsShown || !msg.TryGetProperty("revision", out var revision) || revision.GetInt32() != _lyricsRevision ||
+            _lyrics?.Key != Media.Current.Key || string.IsNullOrEmpty(Media.Current.Title)) return;
+        var before = Lyrics.OffsetFor(_lyricsKey);
+        switch (type)
+        {
+            case "offset": NudgeOffset(msg.GetProperty("delta").GetDouble()); return;
+            case "resetOffset": fix.UndoOffset = null; NudgeOffset(-before); return;
+            case "undoOffset" when fix.UndoOffset is double original:
+                fix.UndoOffset = null;
+                NudgeOffset(original - before);
+                return;
+            case "tapSync" when _lyrics.Result is { Synced: true } raw:
+                var lines = LyricsService.Clean(raw).Lines;
+                var index = msg.GetProperty("line").GetInt32();
+                if ((uint)index >= (uint)lines.Count || lines[index].T < 0) return;
+                // Anchor to the press, before the WebView message crossed to the UI thread.
+                var pos = Media.PositionNow();
+                if (Media.Current.Playing)
+                    pos -= Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - msg.GetProperty("at").GetInt64(), 0, 1000);
+                fix.UndoOffset = before;
+                NudgeOffset(lines[index].T - Math.Max(0, pos) - S.LyricsGlobalOffset - before);
+                return;
+        }
     }
 
     public async Task LoadCandidatesAsync(FixSurface fix)
     {
         var track = _track;
         var song = Media.Current;
+        PushSync(fix, fix.Selection);
+        fix.Selection = null;
         fix.Post(new
         {
             type = "fixState",

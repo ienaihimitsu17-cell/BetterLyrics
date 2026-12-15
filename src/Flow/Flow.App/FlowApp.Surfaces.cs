@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Flow.Services;
 using Flow.Surfaces;
 
@@ -172,10 +173,16 @@ internal sealed partial class FlowApp
         menu?.Open(anchor);
     }
 
-    public async void ShowLyricsFix(Native.RECT? anchor)
+    public async void ShowLyricsFix(Native.RECT? anchor, JsonElement request = default)
     {
+        var revision = _lyricsRevision;
+        int? line = request.ValueKind == JsonValueKind.Object && request.TryGetProperty("revision", out var rev) &&
+            rev.GetInt32() == revision && request.TryGetProperty("line", out var index) ? index.GetInt32() : null;
         var fix = await ReadyAsync(Fix);
-        fix?.Open(anchor);
+        if (fix == null) return;
+        fix.Selection = revision == _lyricsRevision ? line : null;
+        if (fix.IsShown) _ = LoadCandidatesAsync(fix);
+        fix.Open(anchor);
     }
 
     public async void OpenSettings(string page)

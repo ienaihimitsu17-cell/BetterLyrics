@@ -5,13 +5,25 @@ namespace Flow;
 // Volume routing, polling and crossfade warnings for the volume controller.
 internal sealed partial class FlowApp
 {
+    bool _showingFade;
+
     void ShowVolume(bool show)
     {
-        var value = _volume.Level ?? -1;
+        var value = _volume.Output;
         var muted = _volume.Muted;
-        _lastVolumeMessage = new { type = "volume", value, muted };
-        if (show && value >= 0) Broadcast(new { type = "volume", value, muted, show = true });
-        else Broadcast(_lastVolumeMessage);
+        var pending = _volume.Pending;
+        var fading = _volume.Fading;
+        _lastVolumeMessage = new { type = "volume", value, muted, pending, fading };
+        Broadcast(_lastVolumeMessage);
+        if (fading && !_showingFade) FlashPearVolume();
+        _showingFade = fading;
+    }
+
+    void FlashPearVolume()
+    {
+        if (S.MediaFlyout && Media.Current.IsPear)
+            Flash(new { type = "flash", kind = "volume", source = "pear", level = _volume.Output,
+                muted = _volume.Muted, pending = _volume.Pending, fading = _volume.Fading, ms = _volume.Fading ? 8000 : 2300 });
     }
 
     void StartVolumePolling()
@@ -30,7 +42,12 @@ internal sealed partial class FlowApp
 
     public Task ToggleMuteAsync()
     {
-        if (Media.Current.IsPear) return _volume.ToggleAsync();
+        if (Media.Current.IsPear)
+        {
+            var write = _volume.ToggleAsync();
+            FlashPearVolume();
+            return write;
+        }
         SystemVolumeKey(0xAD);
         return Task.CompletedTask;
     }
@@ -43,12 +60,16 @@ internal sealed partial class FlowApp
             return;
         }
         await _volume.NudgeAsync(step);
-        if (flash && S.MediaFlyout && Media.Current.IsPear && _volume.Level is int v)
-            Flash(new { type = "flash", kind = "volume", level = v, muted = _volume.Muted });
+        if (flash) FlashPearVolume();
     }
 
-    public Task SetVolumeAsync(int value, bool final) =>
-        Media.Current.IsPear ? _volume.SetAsync(value, final) : Task.CompletedTask;
+    public Task SetVolumeAsync(int value, bool final)
+    {
+        if (!Media.Current.IsPear) return Task.CompletedTask;
+        var write = _volume.SetAsync(value, final);
+        if (final) FlashPearVolume();
+        return write;
+    }
 
     bool _warnedCrossfade, _warningPending;
 

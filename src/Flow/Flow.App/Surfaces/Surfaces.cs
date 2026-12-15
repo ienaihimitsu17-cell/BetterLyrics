@@ -179,7 +179,7 @@ internal sealed class StripSurface : WebSurface
                 Place();
                 break;
             case "menu": _app.ShowWidgetMenu(); break;
-            case "fix": _app.ShowLyricsFix(null); break;
+            case "fix": _app.ShowLyricsFix(null, msg); break;
         }
     }
 }
@@ -787,6 +787,9 @@ internal sealed class FixSurface : WebSurface
     const double W = 340, H = 400, Pad = 20;
     readonly FlowApp _app;
 
+    public int? Selection { get; set; }
+    public double? UndoOffset { get; set; }
+
     public FixSurface(FlowApp app) : base("fix.html", new SurfaceOptions { Popup = true }) => _app = app;
 
     protected override void OnShowing() => _ = _app.LoadCandidatesAsync(this);
@@ -811,7 +814,7 @@ internal sealed class FixSurface : WebSurface
         string? Str(string k) => msg.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         switch (type)
         {
-            case "offset": _app.NudgeOffset(msg.GetProperty("delta").GetDouble()); break;
+            case "offset" or "tapSync" or "resetOffset" or "undoOffset": _app.AdjustSync(this, type, msg); break;
             case "pick": _app.PickLyrics(Str("source") ?? "", Str("id") ?? ""); Hide(); break;
             case "none": _app.PickLyrics("none", ""); Hide(); break;
             case "research": _app.ResearchLyrics(); Hide(); break;
@@ -977,7 +980,7 @@ internal sealed class LyricsWindowSurface : WebSurface
                 Native.SetWindowPos(Hwnd, _pinned ? Native.HWND_TOPMOST : Native.HWND_NOTOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
                 Post(new { type = "pin", value = _pinned });
                 break;
-            case "fix": _app.ShowLyricsFix(null); break;
+            case "fix": _app.ShowLyricsFix(null, msg); break;
             case "panel": _app.TogglePanel(null, fromLyrics: true); break;
         }
     }

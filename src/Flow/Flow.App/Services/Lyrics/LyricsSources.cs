@@ -23,7 +23,7 @@ internal interface ILyricsSource
 /// <summary>Turns the lyric library's parsed data into Flow's lines.</summary>
 internal static partial class LyricsConvert
 {
-    public static List<LyricLine> FromData(LyricsData? data, double? songMs = null)
+    public static List<LyricLine> FromData(LyricsData? data, double? songMs = null, bool timedEnds = false)
     {
         var src = data?.Lines?.Where(l => l != null && !string.IsNullOrWhiteSpace(l.Text)).ToList() ?? [];
         var lines = new List<LyricLine>(src.Count);
@@ -40,7 +40,7 @@ internal static partial class LyricsConvert
             var nextStart = i + 1 < src.Count ? src[i + 1].StartTime : null;
             var end = l.EndTime ?? nextStart ?? (songMs ?? t + 5000);
             var (side, bg) = DuetInfo(l);
-            lines.Add(new LyricLine(t, end, l.Text.Trim(), words, tr, null, side, bg));
+            lines.Add(new LyricLine(t, end, l.Text.Trim(), words, tr, null, side, bg, timedEnds && l.EndTime > t));
         }
         return lines;
     }
@@ -156,7 +156,7 @@ internal sealed class QQSource : ILyricsSource
             // QRC lines look like "[1234,567]word(1234,100)…"; otherwise it is plain LRC.
             var isQrc = Regex.IsMatch(resp.Lyrics, @"^\[\d+,\d+\]", RegexOptions.Multiline);
             var data = isQrc ? QrcParser.Parse(resp.Lyrics) : LrcParser.Parse(resp.Lyrics);
-            var lines = LyricsConvert.FromData(data, q.DurationMs);
+            var lines = LyricsConvert.FromData(data, q.DurationMs, timedEnds: isQrc);
             if (lines.Count == 0) lines = LyricsConvert.FromData(LrcParser.Parse(resp.Lyrics), q.DurationMs);
             lines = LyricsConvert.Attach(lines, resp.Trans, romanization: false);
             if (lines.Count > 0) list.Add(LyricsConvert.Make(q, Id, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines));
@@ -194,7 +194,7 @@ internal sealed class NeteaseSource : ILyricsSource
         List<LyricLine> lines = [];
         if (!string.IsNullOrWhiteSpace(resp.Yrc?.Lyric))
         {
-            try { lines = LyricsConvert.FromData(YrcParser.Parse(resp.Yrc.Lyric), q.DurationMs); } catch (Exception) { }
+            try { lines = LyricsConvert.FromData(YrcParser.Parse(resp.Yrc.Lyric), q.DurationMs, timedEnds: true); } catch (Exception) { }
         }
         if (lines.Count == 0 && !string.IsNullOrWhiteSpace(resp.Lrc?.Lyric))
             lines = LyricsConvert.FromData(LrcParser.Parse(resp.Lrc.Lyric), q.DurationMs);
@@ -222,7 +222,7 @@ internal sealed class KugouSource : ILyricsSource
             if (c == null) continue;
             var krc = await Lyricify.Lyrics.Decrypter.Krc.Helper.GetLyricsAsync(c.Id, c.AccessKey);
             if (string.IsNullOrWhiteSpace(krc)) continue;
-            var lines = LyricsConvert.FromData(KrcParser.Parse(krc), q.DurationMs);
+            var lines = LyricsConvert.FromData(KrcParser.Parse(krc), q.DurationMs, timedEnds: true);
             try
             {
                 var tr = KrcTranslationParser.GetTranslationFromKrc(krc);
@@ -301,8 +301,9 @@ internal sealed class LocalSource : ILyricsSource
             try { text = File.ReadAllText(f); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; } // removed since listing
             ct.ThrowIfCancellationRequested();
-            var data = f.EndsWith(".ttml", StringComparison.OrdinalIgnoreCase) ? TtmlParser.Parse(text) : LrcParser.Parse(text);
-            var lines = LyricsConvert.FromData(data, q.DurationMs);
+            var ttml = f.EndsWith(".ttml", StringComparison.OrdinalIgnoreCase);
+            var data = ttml ? TtmlParser.Parse(text) : LrcParser.Parse(text);
+            var lines = LyricsConvert.FromData(data, q.DurationMs, timedEnds: ttml);
             if (lines.Count == 0) continue;
             list.Add(LyricsConvert.Make(q, Id, f, Path.GetFileNameWithoutExtension(f), "", null, lines) with { Score = s });
         }

@@ -206,7 +206,7 @@ internal sealed class WidgetSurface : WebSurface
                 break;
             case "menu": _app.ShowWidgetMenu(); break;
             case "modes": _app.ShowModeMenu(ElementRect(msg)); break;
-            case "fix": _app.ShowLyricsFix(ElementRect(msg)); break;
+            case "fix": _app.ShowLyricsFix(ElementRect(msg), msg); break;
             case "hide": _app.HideWidget(); break;
             case "cover": _app.TogglePanel(); break; // the cover opens the music panel (mockup)
             case "home": _app.ShowHome(); break;

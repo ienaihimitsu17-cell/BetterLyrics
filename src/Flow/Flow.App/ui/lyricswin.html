@@ -154,7 +154,7 @@
   $('lock').addEventListener('click', () => flow.send('lock'));
   $('pin').addEventListener('click', () => flow.send('pin'));
   $('close').addEventListener('click', () => flow.send('close'));
-  $('lyrBox').addEventListener('mouseup', e => { if (e.button === 2) flow.send('fix'); });
+  $('lyrBox').addEventListener('mouseup', e => { if (e.button === 2) flow.send('fix', P.fixSelection(e.target)); });
   P.enableKeys();
   document.addEventListener('keydown', e => { if (e.key === 'Escape') flow.send('close'); });
 

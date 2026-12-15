@@ -87,7 +87,20 @@
   };
 
   // ---- lyrics engines ----
+  P.offsetText = ms => (ms > 0 ? '+' : ms < 0 ? '−' : '') + (Math.abs(ms) / 1000).toFixed(1) + '초';
+  P.fixSelection = target => {
+    const engine = P.engines.find(e => e.stack.contains(target));
+    const line = engine?.lineAt(target);
+    return line >= 0 ? { line, revision: P.lyrics?.revision } : {};
+  };
   P.addEngine = engine => {
+    if (!P.engines.length) document.addEventListener('keydown', e => {
+      if (!P.visible || !P.lyrics?.synced || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.shiftKey ||
+          e.altKey || e.metaKey || e.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+      if (e.code !== 'BracketLeft' && e.code !== 'BracketRight') return;
+      e.preventDefault();
+      flow.send('lyricsNudge', { delta: e.code === 'BracketLeft' ? -100 : 100, revision: P.lyrics.revision });
+    });
     P.engines.push(engine);
     if (P.lyrics) engine.set(P.lyrics);
     engine.setExtras(P.theme.translation !== false, !!P.theme.romanization);
@@ -155,7 +168,8 @@
     updateClock(Math.max(0, pos));
     for (const e of P.engines) {
       if (e.plain || !e.lines?.length) continue;
-      if (e.find(pos + (e.offset || 0)) !== e.index) { sync(); break; }
+      const time = pos + (e.offset || 0);
+      if (time >= e.nextWake || e.find(time) !== e.index) { sync(); break; }
     }
   }
 
@@ -208,6 +222,7 @@
     return i < 0 ? '' : 'ABCD'[i] + ' · ' + keys[i];
   };
   P.muted = false;
+  document.body.classList.add('volunknown');
   const showLevel = v => document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${(v ?? 0) / 100})`);
   const showMute = () => {
     const system = P.song?.isPear === false;

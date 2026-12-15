@@ -26,6 +26,7 @@
   .nextline { flex: 0 1 34%; min-width: 0; font-size: 12px; font-weight: 600; color: rgba(255,255,255,.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; }
   .time { font-size: 11px; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; flex: none; display: none; }
   body.wide .nextline, body.wide .time { display: block; }
+  .lines .one.in-gap + .nextline { display: none; }
   /* Settle the flex geometry once. Fade in the newly exposed content without tweening widths. */
   @media (prefers-reduced-motion: no-preference) {
     body.wide .nextline, body.wide .time, body.up .meta, body.up .three, body.up .prog, body:not(.up) .lines {

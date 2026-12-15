@@ -387,6 +387,7 @@
 
   // ---------- 지금 ----------
   const lyr = P.addEngine(new flow.Lyrics($('lyr'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: .8, extra: false, seek: true }));
+  $('lyr').addEventListener('mouseup', e => { if (e.button === 2) flow.send('openFix', P.fixSelection(e.target)); });
   P.on('song', m => {
     $('cv').style.backgroundImage = $('mcv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('t').textContent = $('mt').textContent = m.title || '재생 중인 곡 없음';

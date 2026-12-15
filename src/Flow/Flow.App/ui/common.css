@@ -76,7 +76,9 @@ body.light .slider .knob { background: #24161F; box-shadow: 0 2px 6px rgba(36,22
 .bar .pfill, .bar .vfill { position: absolute; inset: 0; border-radius: 2px; background: var(--fill, #fff); transform-origin: left; transform: scaleX(0); }
 .seek, .volbar { cursor: pointer; }
 body.muted .vfill { opacity: .35; } /* muted: the level is kept, just dimmed */
-body.volunknown .volbar { opacity: .45; } /* Pear hasn't said its volume yet */
+body.volunknown .volbar:not(.dragging) { background: transparent; }
+body.volunknown .volbar:not(.dragging)::after { content: '—'; position: absolute; inset: 0; display: grid; place-content: center;
+  font-size: 12px; color: var(--sub); pointer-events: none; }
 body.system-volume .volbar { visibility: hidden; } /* Windows volume keys only support relative changes */
 [data-mute] { cursor: pointer; border-radius: 6px; }
 [data-mute]:hover { color: var(--text); }
@@ -118,6 +120,22 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
 .stack.seekable .ln { cursor: pointer; }
 .stack.seekable .ln:not(.on):hover .w .b { color: var(--sub); }
 .stack.seekable .ln.on:hover .w .b { color: color-mix(in srgb, var(--dim) 60%, var(--text)); }
+
+/* The vocal preview stays readable while the three dots count down in discrete steps. */
+.interlude { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: .28em;
+  font-size: var(--size); line-height: 1.3; font-weight: 800; color: var(--text); transform: translateY(-50%);
+  opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+.in-gap .interlude { opacity: 1; }
+.interlude.right { justify-content: flex-end; }
+.stack.hc .interlude { justify-content: center; }
+.interlude i { flex: none; width: clamp(4px,.31em,12px); aspect-ratio: 1; border-radius: 50%; background: currentColor;
+  opacity: .28; transition: opacity .3s ease; box-shadow: var(--glow, none); }
+.interlude i.lit { opacity: 1; }
+.interlude span { display: none; margin-left: .38em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.interlude.inline span { display: block; opacity: .86; }
+.in-gap.seekable .interlude.inline { cursor: pointer; pointer-events: auto; }
+.stack .ln.upcoming .w .b { color: var(--text); }
+.stack.gap-static .interlude, .stack.gap-static .interlude i, .stack.gap-static .ln { transition: none !important; }
 
 /* moods (mood.js): album / gradient / time / calm */
 .mood { position: absolute; inset: 0; overflow: hidden; z-index: 0; background: #17111F; }

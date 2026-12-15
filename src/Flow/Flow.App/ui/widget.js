@@ -164,7 +164,7 @@
   document.querySelectorAll('.cover').forEach(c => c.addEventListener('click', e => { e.stopPropagation(); flow.send('cover'); }));
   // Right-click on the lyrics: 가사 고치기.
   document.querySelectorAll('.lyr-hit').forEach(el => el.addEventListener('mouseup', e => {
-    if (e.button === 2) { e.stopPropagation(); flow.send('fix', { rect: rectOf(el) }); }
+    if (e.button === 2) { e.stopPropagation(); flow.send('fix', { rect: rectOf(el), ...P.fixSelection(e.target) }); }
   }));
 
   // ---------- edge sizing: drag up/left = bigger, down/right = smaller ----------

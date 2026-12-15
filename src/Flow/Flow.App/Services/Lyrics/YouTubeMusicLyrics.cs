@@ -69,7 +69,7 @@ internal sealed class YouTubeMusicSource : ILyricsSource
                 if (!l.TryGetProperty("cueRange", out var cue)) continue;
                 if (!double.TryParse(Str(cue, "startTimeMilliseconds"), out var start)) continue;
                 double.TryParse(Str(cue, "endTimeMilliseconds"), out var end);
-                lines.Add(new LyricLine(start, end > start ? end : start + 3000, text == "♪" ? "" : text));
+                lines.Add(new LyricLine(start, end > start ? end : start + 3000, text == "♪" ? "" : text, ExplicitEnd: end > start));
             }
             if (lines.Count > 0) break;
         }

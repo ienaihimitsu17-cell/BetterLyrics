@@ -241,8 +241,12 @@ internal sealed partial class FlowApp
                 _ = Media.SeekAsync(msg.GetProperty("ms").GetDouble());
                 UiThread.After(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
                 return true;
-            case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +4 : -4); return true;
-            case "volumeStep" when msg.TryGetProperty("d", out var d) && d.TryGetInt32(out var step): _ = NudgeVolumeAsync(step); return true;
+            case "lyricsNudge":
+                if (msg.GetProperty("revision").GetInt32() == _lyricsRevision)
+                    NudgeOffset(msg.GetProperty("delta").GetDouble(), flash: true);
+                return true;
+            case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +4 : -4, flash: true); return true;
+            case "volumeStep" when msg.TryGetProperty("d", out var d) && d.TryGetInt32(out var step): _ = NudgeVolumeAsync(step, flash: true); return true;
             case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean()); return true;
             case "like": _ = LikeAsync(); return true;
             case "mute": _ = ToggleMuteAsync(); return true;

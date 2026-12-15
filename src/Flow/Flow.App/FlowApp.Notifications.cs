@@ -26,7 +26,8 @@ internal sealed partial class FlowApp
     void OnSpeakerVolume()
     {
         if (!S.MediaFlyout || DateTime.UtcNow < _speakerQuietUntil) return;
-        if (Audio.SpeakerVolume() is { } v) Flash(new { type = "flash", kind = "volume", level = v.Level, muted = v.Muted });
+        var v = Audio.SpeakerVolume();
+        Flash(new { type = "flash", kind = "volume", source = "system", level = v?.Level, muted = v?.Muted });
     }
 
     /// <summary>YouTube's small list thumbnails ask for 60 px; the same picture at a size that stays sharp.</summary>

@@ -26,6 +26,34 @@
     return [text];
   };
 
+  // An LRC line's end is often just the next start. Never estimate silence from line length.
+  // Keep the furthest vocal end when two singers overlap, and skip explicit music-note rows.
+  function interludes(lines) {
+    const gaps = [];
+    let previous = -1, lastEnd = 0, reliable = false;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (!l.text?.trim() || l.text.trim() === '♪') continue;
+      if (reliable && l.t - lastEnd >= 6000) {
+        const gap = { start: lastEnd, end: l.t, next: i };
+        for (let j = previous; j < i; j++) gaps[j] = gap;
+      }
+      let end = 0;
+      if (l.words?.length) {
+        for (const [t, d, text] of l.words) {
+          if (!text?.trim()) continue;
+          if (!Number.isFinite(t) || !Number.isFinite(d) || d <= 0) { end = 0; break; }
+          end = Math.max(end, t + d);
+        }
+      }
+      if (!end && l.explicitEnd) end = l.e;
+      reliable = end > l.t && Number.isFinite(end);
+      if (reliable) lastEnd = Math.max(lastEnd, end);
+      previous = i;
+    }
+    return gaps;
+  }
+
   const STATUS_TEXT = { loading: '가사 찾는 중…', none: '가사를 찾지 못했어요' };
 
   class Lyrics {
@@ -40,6 +68,7 @@
       this.stack = stack;
       this.cfg = cfg;
       this.lines = [];
+      this.gaps = [];
       this.els = [];
       this.heights = [];
       this.widths = [];
@@ -64,8 +93,7 @@
       // cfg.seek: clicking a line jumps the song to it
       stack.addEventListener('click', e => {
         if (!this.cfg.seek || this.plain || e.button !== 0) return;
-        const el = e.target.closest('.ln');
-        const i = el ? this.els.indexOf(el) : -1;
+        const i = this.lineAt(e.target);
         const line = this.lines[i];
         if (!line || !(line.t >= 0)) return;
         e.stopPropagation();
@@ -90,6 +118,12 @@
       }, { passive: false });
       stack.addEventListener('mousemove', () => { if (this.browse) this.armReturn(2600); });
       stack.addEventListener('mouseleave', () => { if (this.browse) this.armReturn(1200); });
+    }
+
+    lineAt(target) {
+      if (this.plain) return -1;
+      if (this.gap && target.closest('.interlude')) return this.gap.next;
+      return this.els.indexOf(target.closest('.ln'));
     }
 
     armReturn(ms) {
@@ -149,6 +183,9 @@
       this.synced = !!(data && data.synced);
       this.status = !data ? 'empty' : data.status === 'ok' ? (this.lines.length ? null : 'none') : data.status;
       this.offset = (data && data.offset) || 0;
+      this.gap = null;
+      this.gaps = this.synced && !this.status ? interludes(this.lines) : [];
+      this.stack.classList.remove('in-gap', 'gap-static');
       this.build();
     }
 
@@ -172,6 +209,14 @@
         this.on = -1;
         s.replaceChildren();
         this.buildRows();
+        this.indicator = null;
+        if (this.gaps.length) {
+          const dots = this.indicator = document.createElement('div');
+          dots.className = 'interlude';
+          dots.setAttribute('aria-label', '간주');
+          dots.innerHTML = '<i></i><i></i><i></i><span></span>';
+          s.append(dots);
+        }
       }
       if (!reuseRows || !this.cfg.scroll) {
         this.browse = null;
@@ -282,7 +327,8 @@
       const L = this.lines;
       let lo = 0, hi = L.length - 1, ans = -1;
       while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m].t <= pos + LEAD) { ans = m; lo = m + 1; } else hi = m - 1; }
-      return ans;
+      const gap = this.gaps[ans];
+      return gap && pos >= gap.start ? gap.next - 1 : ans;
     }
 
     /** First row starting at or below y, or the end of the document. */
@@ -306,6 +352,17 @@
       // Reflow can also shorten the document while the reader is near the end.
       if (browsing) this.browse.y = Math.max(-H * .35, Math.min(this.docHeight(cur) - H * .3, this.browse.y));
       const y = browsing ? this.browse.y : this.docTop(cur);
+      const gap = !browsing && this.gap;
+      const inline = gap && (!c.after || H < c.size * 2.25);
+      const dotY = c.align === 'center' ? H * (c.centerAt ?? .38) : this.anchor(cur) + c.size * .65;
+      if (this.indicator) {
+        this.stack.classList.toggle('in-gap', !!gap);
+        if (gap) {
+          this.indicator.classList.toggle('inline', inline);
+          this.indicator.classList.toggle('right', !!this.right[gap.next]);
+          this.indicator.style.top = px(dotY) + 'px';
+        }
+      }
       const first = Math.max(0, browsing ? this.rowAt(y - H / 2, cur) - 1 : cur - c.before - 2);
       const end = Math.min(n, browsing ? this.rowAt(y + H * 1.5, cur) + 1 : cur + c.after + 3);
       if (browsing) this.stack.classList.toggle('cur-above', this.tops[cur] < y);
@@ -317,8 +374,8 @@
       }
 
       const move = i => {
-        const el = this.els[i], r = i - cur, sc = this.scaleAt(i, cur);
-        const ty = this.topAt(i, cur) - y;
+        const el = this.els[i], r = i - cur;
+        let sc = this.scaleAt(i, cur), ty = this.topAt(i, cur) - y;
         let op = 0, blur = 0;
         if (browsing) {
           if (ty + this.heights[i] * sc > -10 && ty < H + 10)
@@ -329,6 +386,21 @@
           op = c.below?.[r - 1] ?? .4;
           blur = c.blur?.[r - 1] ?? 0;
         }
+
+        if (gap) {
+          // Make room for the dots without inserting a lyric row or changing browse geometry.
+          if (inline) {
+            if (r >= 0) op = 0;
+          } else if (r <= 0) {
+            sc = c.dim * this.fits[i];
+            ty = dotY - c.size * .65 + this.tops[i] - this.tops[cur + 1];
+            op = 1 - r <= c.before && this.lines[i].text ? (c.above?.[-r] ?? .4) * .8 : 0;
+          } else {
+            ty = dotY + c.size * .65 + (c.gap ?? 6) + this.tops[i] - this.tops[cur + 1];
+            if (r === 1) { op = .92; blur = 0; }
+          }
+        }
+        if (this.indicator) el.classList.toggle('upcoming', !!gap && !inline && r === 1);
 
         // A distant seek must not send newly exposed rows flying in from stale positions.
         let transition = 'none';
@@ -343,7 +415,7 @@
         el.style.opacity = op;
         el.style.pointerEvents = op > 0 ? '' : 'none';
         el.style.filter = blur ? `blur(${blur}px)` : '';
-        if (!this.plain) el.classList.toggle('done', i < idx);
+        if (!this.plain) el.classList.toggle('done', i < idx || (!!this.gap && i === idx));
       };
       for (let i = this.first; i < this.end; i++) if (i < first || i >= end) move(i);
       for (let i = first; i < end; i++) move(i);
@@ -389,13 +461,18 @@
       const now = performance.now();
       pos += this.offset;
       const i = this.find(pos);
-      if (i !== this.index) {
-        const animate = this.index !== -2;
+      const candidate = this.gaps[i];
+      const gap = candidate && pos >= candidate.start ? candidate : null;
+      if (this.indicator) this.stack.classList.toggle('gap-static', !playing && !!(gap || this.gap));
+      if (i !== this.index || gap !== this.gap) {
+        const animate = this.index !== -2 && (playing || (!gap && !this.gap));
         this.index = i;
+        this.gap = gap;
+        if (gap) this.indicator.lastElementChild.textContent = this.lines[gap.next].text;
         this.place(i, animate);
         this.lineStart = i >= 0 ? this.lines[i].t : 0;
         const next = i + 1 < this.lines.length ? this.lines[i + 1].t : this.lineStart + 5000;
-        if (i >= 0) this.light(i, next);
+        if (i >= 0 && !gap) this.light(i, next);
         else { this.anims.forEach(a => a.cancel()); this.anims = []; }
         this.onLine?.(i);
       }
@@ -411,7 +488,15 @@
         }
       }
       const nl = this.lines[i + 1];
-      return nl ? nl.t - LEAD - pos : null;
+      let wake = nl ? nl.t - LEAD : Infinity;
+      if (gap) {
+        const quarter = (gap.end - gap.start) / 4;
+        const count = Math.min(3, Math.floor((pos - gap.start) / quarter));
+        for (let k = 0; k < 3; k++) this.indicator.children[k].classList.toggle('lit', k < count);
+        if (count < 3) wake = Math.min(wake, gap.start + (count + 1) * quarter);
+      } else if (candidate) wake = Math.min(wake, candidate.start);
+      this.nextWake = wake;
+      return Number.isFinite(wake) ? wake - pos : null;
     }
 
     /** Re-measures (after a size change) without animating. */

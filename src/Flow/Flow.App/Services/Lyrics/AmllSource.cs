@@ -101,7 +101,7 @@ internal sealed class AmllSource : ILyricsSource
             ct.ThrowIfCancellationRequested();
             var ttml = await _http.GetStringAsync($"{Base}/raw-lyrics/{e.File}", ct);
             ct.ThrowIfCancellationRequested();
-            var lines = LyricsConvert.FromData(TtmlParser.Parse(ttml), q.DurationMs);
+            var lines = LyricsConvert.FromData(TtmlParser.Parse(ttml), q.DurationMs, timedEnds: true);
             if (lines.Count == 0) continue;
             var r = LyricsConvert.Make(q, Id, e.File, e.Title, e.Artist, null, lines);
             // Preserve the final score based on the primary title and joined artists, not the best alias.

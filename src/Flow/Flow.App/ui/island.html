@@ -56,11 +56,24 @@
 
   /* volume */
   .vol { display: flex; align-items: center; gap: 12px; padding: 0 18px; }
-  .vol .ic { color: var(--sub); }
+  .vol .ic { display: grid; place-items: center; flex: none; color: #FFAE92; }
+  .vol.system .ic { color: #A7C9FF; }
+  .vol.fading .ic { color: #C7BCFF; }
+  .vol b { font-size: 12.5px; font-weight: 800; white-space: nowrap; }
+  .vol .n { position: relative; }
+  .vol.pending .n { color: #FFD1BE; }
+  .vol.pending .n::before { content: ''; position: absolute; left: -1px; top: calc(50% - 2px);
+    width: 4px; height: 4px; background: currentColor; border-radius: 50%; }
+  .vol.pending .vf { opacity: .7; }
+  .vol.unknown .bar { visibility: hidden; }
+  .vol.unknown b { color: var(--sub); }
+  .vol.unknown .n { color: var(--sub); }
+  .vol.offset .bar { display: none; }
+  .vol.offset .n { flex: 1; }
   .vol .bar { height: 5px; }
   .vol .vf { position: absolute; inset: 0; border-radius: 3px; background: #fff; transform-origin: left; transition: transform .25s var(--spring); }
   .vol .n { width: 30px; text-align: right; font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .vol small { font-size: 10.5px; color: var(--sub); font-weight: 700; }
+
   .isl.vmuted .vol .vf { opacity: .35; }
 
   /* next song */
@@ -98,9 +111,9 @@
     </div>
   </div>
   <div class="part vol" id="vol">
-    <span class="ic" id="vic"></span>
+    <span class="ic" id="vic"></span><b id="vl"></b>
     <div class="bar"><div class="vf" id="vf"></div></div>
-    <span class="n" id="vn">0</span>
+    <span class="n" id="vn">—</span>
   </div>
   <div class="part next" id="next">
     <div class="cv" id="ncv"></div>
@@ -118,9 +131,10 @@
   P.bind(document);
   const pill = P.addEngine(new flow.Lyrics($('plyr'), { size: 13, before: 0, after: 0, dim: .9, above: [], below: [], align: 'center', centerAt: .5, hAlign: 'left', gap: 2, minFit: .78, extra: false }));
   const big = P.addEngine(new flow.Lyrics($('lyr'), { size: 13.5, before: 0, after: 0, dim: .9, above: [], below: [], align: 'center', centerAt: .5, hAlign: 'left', gap: 2, minFit: .75, extra: false, seek: false }));
+  $('lyr').addEventListener('mouseup', e => { if (e.button === 2) flow.send('openFix', P.fixSelection(e.target)); });
 
   // ---------- what shows ----------
-  const SIZES = { pill: [300, 38], player: [420, 176], vol: [300, 48], next: [360, 62] };
+  const SIZES = { pill: [300, 38], player: [420, 176], vol: [332, 48], next: [360, 62] };
   let persistent = false, hovering = false, flash = null, flashTimer = 0, lineWidth = 300;
   const view = () => hovering ? 'player' : flash ? flash : persistent ? 'pill' : null;
   function render() {
@@ -150,7 +164,7 @@
   // Measure the rendered words (including duets and word spacing) or the actual title span.
   // Allow for 22 px padding, a 24 px cover, two 10 px gaps, a 13 px equalizer and 4 px of slack.
   function pillWidth() {
-    const text = pill.plain ? $('palt').offsetWidth : pill.widths[Math.max(0, pill.index)];
+    const text = pill.plain ? $('palt').offsetWidth : (pill.gap ? pill.widths[pill.gap.next] + 32 : pill.widths[Math.max(0, pill.index)]);
     return Math.max(220, Math.min(520, (text || 0) + 79 + 4));
   }
   let fitFrame = 0;
@@ -192,13 +206,39 @@
 
   // ---------- messages from Flow ----------
   flow.on('island', m => { persistent = !!m.persistent; render(); });
+  let volumeSource = '';
+  function paintVolume(m) {
+    const system = volumeSource === 'system', fading = !system && !!m.fading;
+    const level = m.level ?? m.value;
+    const known = Number.isFinite(level) && level >= 0 && level <= 100;
+    const vol = $('vol');
+    vol.classList.toggle('system', system);
+    vol.classList.toggle('fading', fading);
+    vol.classList.toggle('unknown', !known);
+    vol.classList.toggle('pending', !system && !!m.pending);
+    isl.classList.toggle('vmuted', !!m.muted);
+    $('vic').innerHTML = flow.icon(fading ? 'moon' : system ? 'vol' : 'music', 18, 2);
+    $('vl').textContent = fading ? '잠자기 · 음량 줄이는 중' : (system ? '시스템' : 'Pear') + (m.muted ? ' 음소거' : ' 음량');
+    $('vf').style.transform = known ? 'scaleX(' + level / 100 + ')' : '';
+    $('vn').textContent = known ? level : '—';
+    vol.title = m.pending ? '음량 확인 중' : !known ? '음량을 알 수 없어요' : '';
+  }
+  P.on('volume', m => {
+    // A Pear readback must never change a Windows speaker notification.
+    if (flash === 'vol' && volumeSource === 'pear') paintVolume(m);
+  });
   flow.on('flash', m => {
-    if (m.kind === 'volume') {
-      const level = Math.max(0, Math.min(100, m.level | 0));
-      $('vf').style.transform = `scaleX(${level / 100})`;
-      $('vn').textContent = m.muted ? '' : level;
-      $('vic').innerHTML = flow.icon(m.muted || level === 0 ? 'volmute' : 'vol', 18, 2);
-      isl.classList.toggle('vmuted', !!m.muted);
+    if (m.kind === 'volume' || m.kind === 'offset') {
+      const offset = m.kind === 'offset';
+      volumeSource = offset ? '' : m.source || 'pear';
+      $('vol').classList.toggle('offset', offset);
+      if (offset) {
+        $('vol').classList.remove('system', 'fading', 'unknown', 'pending');
+        $('vol').title = '';
+        $('vic').innerHTML = flow.icon('sliders', 18, 2);
+        $('vl').textContent = '가사 싱크 · 이 곡만';
+        $('vn').textContent = P.offsetText(m.value);
+      } else paintVolume(m);
       flash = 'vol';
     } else if (m.kind === 'next' || m.kind === 'found') {
       $('next').classList.toggle('found', m.kind === 'found');

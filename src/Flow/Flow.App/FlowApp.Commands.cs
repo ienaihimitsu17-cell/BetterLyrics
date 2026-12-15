@@ -28,7 +28,7 @@ internal sealed partial class FlowApp
                 return true;
             case "openSettings": OpenSettings(Str("page") ?? "general"); return true;
             case "openTour": StartTour(); return true;
-            case "openFix": ShowLyricsFix(null); return true;
+            case "openFix": ShowLyricsFix(null, msg); return true;
             case "openLyricsWindow": OpenLyricsWindow(); return true;
             case "openPanel": TogglePanel("now"); return true;
             case "recognize": RecognizeNow(); return true;
@@ -74,8 +74,8 @@ internal sealed partial class FlowApp
             case "prev": _ = Media.PreviousAsync(); break;
             case "volUp": _ = NudgeVolumeAsync(+5, flash: true); break;
             case "volDown": _ = NudgeVolumeAsync(-5, flash: true); break;
-            case "lyricsSooner": NudgeOffset(+100); break;
-            case "lyricsLater": NudgeOffset(-100); break;
+            case "lyricsSooner": NudgeOffset(+100, flash: true); break;
+            case "lyricsLater": NudgeOffset(-100, flash: true); break;
         }
     }
 
