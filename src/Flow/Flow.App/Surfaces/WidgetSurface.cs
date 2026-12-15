@@ -20,6 +20,20 @@ internal sealed class WidgetSurface : WebSurface
         _ => (400, 236),
     };
 
+    /// <summary>The card's size now, in CSS px: what the user dragged it to, or the chosen size's default.</summary>
+    (double W, double H) Card()
+    {
+        if (_expanded) return CardSize(WidgetSize.Normal);
+        if (_cScreen != null) return CardSize(WidgetSize.Large);
+        var p = CardSize(S.WidgetSize);
+        return (S.WidgetWidth ?? p.W, S.WidgetHeight ?? p.H);
+    }
+
+    /// <summary>One-row layout (작게): hovering opens it to the normal card.</summary>
+    bool Compact => !_expanded && Card().H <= 110;
+
+    static string Layout(double h) => h <= 110 ? "small" : h >= 380 ? "large" : "normal";
+
     readonly FlowApp _app;
     bool _expanded;
     Screen? _cScreen; // set while placed for mode C
@@ -69,47 +83,43 @@ internal sealed class WidgetSurface : WebSurface
         return (work.Work.Right - inset, work.Work.Bottom - inset, s);
     }
 
-    protected override double Zoom => S.WidgetZoom;
-
-    public void Place()
-    {
-        var (r, b, sc) = Anchor();
-        var (w, h) = CardSize(_expanded ? WidgetSize.Normal : EffectiveSize);
-        var z = sc * S.WidgetZoom;
-        var pad = (int)Math.Round(Pad * z);
-        PlaceBottomRight(r + pad, b + pad, w + Pad * 2, h + Pad * 2, z);
-    }
-
-    IDisposable? _zoomDrag;
+    (double W, double H)? _sizing; // while an edge is dragged: the window is as big as the card may get
 
     /// <summary>
-    /// The top or left edge is being dragged: the whole widget grows or shrinks with the mouse, keeping its
-    /// proportions (text, cover and lyrics scale together). The bottom-right corner stays put.
+    /// An edge was pressed: make the window as big as the card may get (up and left from its corner), so the page
+    /// can resize the card smoothly itself, without the window changing size on every mouse move.
     /// </summary>
-    void StartZoomDrag(bool top)
+    void StartSizing()
     {
         if (S.WidgetLocked) return;
-        _zoomDrag?.Dispose();
-        Native.GetCursorPos(out var start);
-        var (cw, ch) = CardSize(_expanded ? WidgetSize.Normal : EffectiveSize);
-        var sc = Scale;
-        var startZoom = S.WidgetZoom;
-        var startLen = (top ? ch : cw) * sc * startZoom; // card height or width in physical px
+        var (r, b, sc) = Anchor();
         var work = Screens.Of(Hwnd).Work;
-        var maxZoom = Math.Min(3, Math.Min(work.Height / ((ch + Pad * 2) * sc), work.Width / ((cw + Pad * 2) * sc)));
-        _zoomDrag = UiThread.Every(TimeSpan.FromMilliseconds(10), () =>
+        var maxW = Math.Clamp((r - work.Left) / sc - Pad - 8, 300, 1100);
+        var maxH = Math.Clamp((b - work.Top) / sc - Pad - 8, 84, 1000);
+        _sizing = (maxW, maxH);
+        Place();
+        Post(new { type = "sizeArea", maxW, maxH });
+    }
+
+    /// <summary>The drag ended: keep that size and shrink the window back around the card.</summary>
+    void EndSizing(JsonElement msg)
+    {
+        _sizing = null;
+        if (msg.TryGetProperty("w", out var w) && msg.TryGetProperty("h", out var h) && w.TryGetDouble(out var cw) && h.TryGetDouble(out var ch))
         {
-            Native.GetCursorPos(out var p);
-            var grow = top ? start.Y - p.Y : start.X - p.X;
-            var z = Math.Clamp(startZoom * (startLen + grow) / startLen, .7, Math.Max(.7, maxZoom));
-            if (Math.Abs(z - S.WidgetZoom) > .004) { S.WidgetZoom = Math.Round(z, 3); Place(); }
-            if ((GetAsyncKeyState(0x01) & 0x8000) == 0)
+            var changed = Math.Abs(cw - Card().W) > .5 || Math.Abs(ch - Card().H) > .5;
+            if (changed)
             {
-                _zoomDrag?.Dispose();
-                _zoomDrag = null;
+                _expanded = false;
+                S.WidgetWidth = Math.Round(Math.Clamp(cw, 300, 1100));
+                S.WidgetHeight = Math.Round(Math.Clamp(ch, 84, 1000));
+                S.WidgetSize = S.WidgetHeight <= 110 ? WidgetSize.Small : S.WidgetHeight >= 380 ? WidgetSize.Large : WidgetSize.Normal;
                 FlowSettings.Save();
+                _app.PushLook();
             }
-        });
+        }
+        PushLook();
+        Place();
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
@@ -119,7 +129,9 @@ internal sealed class WidgetSurface : WebSurface
     public void PushLook() => Post(new
     {
         type = "look",
-        size = EffectiveSize,
+        size = Layout(Card().H),
+        w = Card().W,
+        h = Card().H,
         style = S.WidgetStyle,
         locked = S.WidgetLocked,
         modeC = _cScreen != null,
@@ -129,17 +141,27 @@ internal sealed class WidgetSurface : WebSurface
         mood = S.Mood,
     });
 
+    /// <summary>작게 · 보통 · 크게: back to that size's default card.</summary>
     public void SetSize(WidgetSize size)
     {
-        if (size == S.WidgetSize) return;
-        var before = CardSize(_expanded ? WidgetSize.Normal : EffectiveSize);
+        if (size == S.WidgetSize && S.WidgetWidth == null && S.WidgetHeight == null) return;
+        var before = Card();
         S.WidgetSize = size;
+        S.WidgetWidth = S.WidgetHeight = null;
         FlowSettings.Save();
         _expanded = false;
-        if (_cScreen != null) { PushLook(); return; } // C keeps the large card; the choice applies in B
+        if (_cScreen != null) { PushLook(); return; }
         // Grow the window first (so nothing is clipped), or shrink it after the page's animation.
-        if (CardSize(size).H >= before.H) { Place(); PushLook(); }
-        else { PushLook(); UiThread.After(TimeSpan.FromMilliseconds(380), Place); }
+        var after = Card();
+        if (after.H >= before.H && after.W >= before.W) { Place(); PushLook(); }
+        else { Place(Math.Max(before.W, after.W), Math.Max(before.H, after.H)); PushLook(); UiThread.After(TimeSpan.FromMilliseconds(380), () => Place()); }
+    }
+
+    void Place(double w, double h)
+    {
+        var (r, b, sc) = Anchor();
+        var pad = (int)Math.Round(Pad * sc);
+        PlaceBottomRight(r + pad, b + pad, w + Pad * 2, h + Pad * 2, sc);
     }
 
     public void SetStyle(WidgetStyle style)
@@ -158,7 +180,7 @@ internal sealed class WidgetSurface : WebSurface
         {
             case "expand": // small size: hover opens it like a dynamic island
                 var on = msg.GetProperty("on").GetBoolean();
-                if (EffectiveSize != WidgetSize.Small || on == _expanded) break;
+                if (on == _expanded || (on && !Compact)) break;
                 _expanded = on;
                 Place();
                 if (on) Post(new { type = "expanded", value = true });
@@ -168,9 +190,8 @@ internal sealed class WidgetSurface : WebSurface
             case "fix": _app.ShowLyricsFix(ElementRect(msg)); break;
             case "hide": _app.HideWidget(); break;
             case "cover": _app.ShowHome(); break;
-            case "zoomStart": // top/left edge pressed: free resize, proportions kept
-                StartZoomDrag(!msg.TryGetProperty("edge", out var edge) || edge.GetString() != "left");
-                break;
+            case "sizeStart": StartSizing(); break; // an edge was pressed
+            case "sizeEnd": EndSizing(msg); break;
             case "rects": TourRects = msg.Clone(); break;
             case "fps": _fps?.TrySetResult(msg.GetProperty("value").GetInt32()); break;
         }
@@ -181,7 +202,7 @@ internal sealed class WidgetSurface : WebSurface
     {
         if (!msg.TryGetProperty("rect", out var r) || r.GetArrayLength() != 4) return null;
         var win = WindowRect();
-        var sc = CssScale;
+        var sc = Scale;
         return new Native.RECT
         {
             Left = win.Left + (int)Math.Round(r[0].GetDouble() * sc),
@@ -197,8 +218,9 @@ internal sealed class WidgetSurface : WebSurface
     protected override void OnMoved()
     {
         if (_cScreen != null) return; // C's spot is automatic
+        if (_sizing != null) return;
         var rect = WindowRect();
-        var pad = (int)Math.Round(Pad * CssScale);
+        var pad = (int)Math.Round(Pad * Scale);
         S.WidgetRight = rect.Right - pad;
         S.WidgetBottom = rect.Bottom - pad;
         FlowSettings.Save();

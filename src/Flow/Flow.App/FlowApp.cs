@@ -203,11 +203,9 @@ internal sealed class FlowApp
         }
         // Check the lyrics clock against Pear right after the moments drift can start: new song, resume, seek.
         var resumed = now.Playing && !_wasPlaying;
-        if (now.IsPear && now.Playing && (resumed || now.Key != _driftKey))
-        {
-            _driftKey = now.Key;
-            UiThread.After(TimeSpan.FromMilliseconds(1500), () => _ = CheckDriftAsync());
-        }
+        if (now.Key != _driftKey) { _driftKey = now.Key; _songStarted = DateTime.UtcNow; }
+        if (now.IsPear && now.Playing && resumed)
+            UiThread.After(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
         _wasPlaying = now.Playing;
         _pausedSince = now.Playing || string.IsNullOrEmpty(now.Title) ? null : _pausedSince ?? DateTime.UtcNow;
         UpdateTooltip(Meter.Last);
@@ -218,24 +216,39 @@ internal sealed class FlowApp
     bool _driftBusy, _wasPlaying;
     string _driftKey = "";
 
+    DateTime _songStarted = DateTime.UtcNow;
+
+    /// <summary>
+    /// Pear's clock is only trusted when it is clearly consistent: the song has been playing a while (around a song
+    /// change Pear reports the old song's time with the new title), two readings 1.5 s apart move forward by about
+    /// 1.5 s, both disagree with ours by the same amount, and that amount is a few seconds, not minutes.
+    /// </summary>
     async Task CheckDriftAsync()
     {
         var now = Media.Current;
         if (_driftBusy || !now.IsPear || !now.Playing || string.IsNullOrEmpty(now.Title)) return;
+        if (DateTime.UtcNow - _songStarted < TimeSpan.FromSeconds(8)) return;
         _driftBusy = true;
         try
         {
-            var p = await Pear.ProgressAsync();
-            if (p is not { Paused: false } pr || Media.Current.Key != now.Key) return;
-            if (pr.Title != null && !string.Equals(pr.Title, now.Title, StringComparison.OrdinalIgnoreCase)) return; // song just changing
-            // Pear counts whole seconds: the real position is somewhere in [s, s+1)
-            var pearMs = pr.ElapsedSeconds * 1000;
-            var ours = Media.PositionNow();
-            if (ours < pearMs - 600 || ours > pearMs + 1600)
-            {
-                Log.Write($"lyrics clock off by {(ours - pearMs - 500) / 1000:0.0}s, corrected");
-                Media.Correct(pearMs + 500);
-            }
+            var a = await Pear.ProgressAsync();
+            var oursA = Media.PositionNow();
+            await Task.Delay(1500);
+            var b = await Pear.ProgressAsync();
+            var oursB = Media.PositionNow();
+            if (a is not { Paused: false } pa || b is not { Paused: false } pb) return;
+            if (Media.Current.Key != now.Key || !Media.Current.Playing) return;
+            if (pb.Title == null || !string.Equals(pb.Title, now.Title, StringComparison.OrdinalIgnoreCase)) return;
+            var step = pb.ElapsedSeconds - pa.ElapsedSeconds;
+            if (step < 0 || step > 3) return; // Pear's clock itself jumped (song change, seek): not now
+            // Pear counts whole seconds: its real position is in [s, s+1)
+            var diffA = oursA - (pa.ElapsedSeconds * 1000 + 500);
+            var diffB = oursB - (pb.ElapsedSeconds * 1000 + 500);
+            if (Math.Abs(diffA - diffB) > 1200) return;              // not consistent
+            var diff = (diffA + diffB) / 2;
+            if (Math.Abs(diff) < 1300 || Math.Abs(diff) > 30000) return; // fine, or too odd to trust
+            Log.Write($"lyrics clock off by {diff / 1000:0.0}s, corrected");
+            Media.Correct(oursB - diffB);
         }
         catch (Exception) { }
         finally { _driftBusy = false; }
@@ -245,13 +258,27 @@ internal sealed class FlowApp
     readonly Dictionary<string, string> _hiArt = [];
     static readonly HttpClient ArtHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
+    static bool SameTitle(string a, string b)
+    {
+        static string N(string x) => new string(x.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        var x = N(a); var y = N(b);
+        return x.Length > 0 && y.Length > 0 && (x == y || x.Contains(y) || y.Contains(x));
+    }
+
     async Task LoadSharpArtAsync(string key)
     {
         try
         {
             if (_hiArt.ContainsKey(key)) return;
-            await Task.Delay(400); // Pear updates song-info a moment after the track changes
-            var info = await Pear.CurrentSongAsync();
+            // Pear updates song-info a moment after the track changes; wait until it shows this song
+            PearClient.SongRef? info = null;
+            for (var i = 0; i < 6; i++)
+            {
+                await Task.Delay(700);
+                if (Media.Current.Key != key) return;
+                var got = await Pear.CurrentSongAsync();
+                if (got != null && SameTitle(got.Title, Media.Current.Title)) { info = got; break; }
+            }
             var src = info?.Image;
             if (string.IsNullOrEmpty(src) || Media.Current.Key != key) return;
             // YouTube Music cover URLs carry their size ("=w544-h544-..."); ask for a big one.
@@ -477,7 +504,7 @@ internal sealed class FlowApp
             case "prev": _ = Media.PreviousAsync(); return true;
             case "seek":
                 _ = Media.SeekAsync(msg.GetProperty("ms").GetDouble());
-                UiThread.After(TimeSpan.FromMilliseconds(1500), () => _ = CheckDriftAsync());
+                UiThread.After(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
                 return true;
             case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +1 : -1); return true;
             case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean()); return true;
@@ -520,6 +547,8 @@ internal sealed class FlowApp
     // ================================================================ main menu: feed and search
 
     /// <summary>Cards under "바로 듣기": where you left off, liked songs, a mix, and a mood for this time of day.</summary>
+    int _feedTries;
+
     public async Task LoadFeedAsync()
     {
         var cards = new List<object>();
@@ -552,7 +581,10 @@ internal sealed class FlowApp
         }
         catch (Exception ex) { Log.Write($"feed failed: {ex.Message}"); }
 
-        PostShelves(homePage);
+        if (homePage != null || _feedTries >= 20) PostShelves(homePage); // otherwise keep the loading placeholders
+        // Pear may still be starting (Flow starts it): ask again until its home page answers.
+        if (homePage == null && _feedTries++ < 20) UiThread.After(TimeSpan.FromSeconds(4), () => _ = LoadFeedAsync());
+        else if (homePage != null) _feedTries = 0;
 
         cards[2] = mix != null
             ? new { id = "mix", title = mix.Title, sub = string.IsNullOrEmpty(mix.Byline) ? "Pear 추천" : mix.Byline, image = (string?)null, videoId = (string?)null, playlistId = mix.PlaylistId, art = "mix", browseId = (string?)(mix.BrowseId ?? "VL" + mix.PlaylistId) }
@@ -980,7 +1012,7 @@ internal sealed class FlowApp
         {
             widgetWindow = Rel(win),
             widget = _widget.TourRects,
-            widgetZoom = S.WidgetZoom,
+            widgetZoom = 1,
             strip = strip is { } sr && Screens.At(sr.Left, sr.Top).Device == screen.Device ? Rel(sr) : null,
         };
         _tour = new TourSurface(this);
@@ -1088,7 +1120,7 @@ internal sealed class FlowApp
             case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;
             case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;
             case "gameMonitor": S.GameMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.WorkMonitor = ""; Arrange(); break;
-            case "resetLayout": S.WidgetRight = S.WidgetBottom = null; S.WidgetZoom = 1; S.StripLeft = null; S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
+            case "resetLayout": S.WidgetRight = S.WidgetBottom = null; S.WidgetWidth = S.WidgetHeight = null; S.StripLeft = null; S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
             case "saveLayoutB": // the widget and strip positions are saved whenever they are moved; confirm it
                 from.Post(new { type = "toast", text = "지금 위젯과 작업표시줄 가사 위치를 B 배치로 저장했어요" });
                 break;
@@ -1308,7 +1340,7 @@ internal sealed class FlowApp
             case Cmd.StyleGlass: _widget?.SetStyle(WidgetStyle.Glass); PushLook(); break;
             case Cmd.Reset:
                 S.WidgetRight = S.WidgetBottom = null;
-                S.WidgetZoom = 1;
+                S.WidgetWidth = S.WidgetHeight = null;
                 FlowSettings.Save();
                 Arrange();
                 break;

@@ -202,7 +202,7 @@ internal sealed partial class LyricsService
 
     // ---------------------------------------------------------------- clean-up of lines
 
-    [GeneratedRegex(@"^\s*(作词|作詞|作曲|编曲|編曲|词|詞|曲|制作人|製作人|监制|監製|混音|母带|和声|吉他|贝斯|鼓|录音|出品|发行|OP|SP|Lyricist|Lyrics by|Written by|Composer|Composed by|Music by|Arranger|Arranged by|Producer|Produced by|작사|작곡|편곡|프로듀서)\s*[:：]\s*\S", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*(作词|作詞|作曲|编曲|編曲|词|詞|曲|编|編|混|制作|製作|制作人|製作人|监制|監製|混音|母带|母帶|和声|和聲|吉他|贝斯|鼓|录音|錄音|出品|发行|發行|统筹|策划|企划|OP|SP|Lyricist|Lyrics by|Written by|Composer|Composed by|Music by|Arranger|Arranged by|Producer|Produced by|작사|작곡|편곡|프로듀서)\s*[:：]\s*\S", RegexOptions.IgnoreCase)]
     private static partial Regex Credit();
 
     /// <summary>
@@ -212,6 +212,9 @@ internal sealed partial class LyricsService
     static LyricsResult Clean(LyricsResult r)
     {
         var lines = r.Lines;
+        // "곡 제목 - 가수" at the top of many Chinese-site lyrics: never part of the song
+        var kept0 = lines.Where((l, i) => !(i < 5 && IsTitleLine(l.Text, r.Title))).ToList();
+        if (kept0.Count != lines.Count && kept0.Count > 0) lines = kept0;
         if (FlowSettings.Current.LyricsHideCredits)
         {
             var kept = lines.Where(l => !Credit().IsMatch(l.Text)).ToList();
@@ -220,6 +223,15 @@ internal sealed partial class LyricsService
         if (!IsChinese(lines.Select(l => l.Text)))
             lines = lines.Select(l => l.Tr != null && IsChinese([l.Tr]) ? l with { Tr = null } : l).ToList();
         return ReferenceEquals(lines, r.Lines) ? r : r with { Lines = lines };
+    }
+
+    static bool IsTitleLine(string text, string title)
+    {
+        static string N(string x) => new string(x.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        var t = N(LyricsConvert.CleanTitle(title));
+        if (t.Length == 0) return false;
+        var parts = text.Split([" - ", " – ", " — ", "-"], 2, StringSplitOptions.TrimEntries);
+        return parts.Length == 2 && N(LyricsConvert.CleanTitle(parts[0])) == t || N(text) == t;
     }
 
     /// <summary>Mostly Chinese characters, with no Korean or Japanese kana.</summary>

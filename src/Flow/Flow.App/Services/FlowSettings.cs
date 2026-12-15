@@ -64,8 +64,9 @@ internal sealed class FlowSettings
 
     // ---- 위젯
     public WidgetSize WidgetSize { get; set; } = WidgetSize.Normal;
-    /// <summary>How much bigger (or smaller) the widget is drawn than its size's default, keeping proportions.</summary>
-    public double WidgetZoom { get; set; } = 1;
+    /// <summary>Card size the user dragged the widget to (CSS px); null = the chosen size's default.</summary>
+    public double? WidgetWidth { get; set; }
+    public double? WidgetHeight { get; set; }
     public WidgetStyle WidgetStyle { get; set; } = WidgetStyle.Cover;
     /// <summary>Bottom-right corner of the widget card in physical pixels; null = default corner.</summary>
     /// <summary>Monitor (device name) picked for each mode: "A" wallpaper lyrics, "B" widget + taskbar, "C" game subtitles.</summary>
@@ -162,7 +163,8 @@ internal sealed class FlowSettings
         StripWidth = Math.Clamp(StripWidth, 160, 900);
         StripLevel = Math.Clamp(StripLevel, 0, 1);
         LyricsGlobalOffset = Math.Clamp(LyricsGlobalOffset, -3000, 3000);
-        WidgetZoom = double.IsFinite(WidgetZoom) ? Math.Clamp(WidgetZoom, .7, 3) : 1;
+        if (WidgetWidth is { } ww) WidgetWidth = double.IsFinite(ww) ? Math.Clamp(ww, 300, 1100) : null;
+        if (WidgetHeight is { } wh) WidgetHeight = double.IsFinite(wh) ? Math.Clamp(wh, 84, 1000) : null;
         if (PearPort is < 1 or > 65535) PearPort = 26538;
     }
 

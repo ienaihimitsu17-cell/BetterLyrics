@@ -5,8 +5,9 @@
   position: absolute;
   right: var(--pad);
   bottom: var(--pad);
-  width: var(--w);
-  height: var(--h);
+  width: var(--cw, 400px);
+  height: var(--ch, 236px);
+  container-type: size;
   border-radius: var(--r);
   overflow: hidden;
   color: var(--text);
@@ -15,10 +16,9 @@
   opacity: 0;
 }
 .card.ready { opacity: 1; }
-.card[data-size="small"]  { --w: 340px; --h: 84px; }
-.card[data-size="normal"] { --w: 400px; --h: 236px; }
-.card[data-size="large"]  { --w: 420px; --h: 520px; }
-.card.expanded { --w: 400px; --h: 236px; }
+.card.expanded { width: 400px; height: 236px; }
+/* while an edge is dragged the card follows the mouse directly */
+.card.sizing { transition: border-radius .32s ease, box-shadow .4s ease; }
 
 /* ---------- looks (mockup styles); --user-r is the 모서리 둥글기 setting ---------- */
 .card[data-style="cover"] {
@@ -81,30 +81,34 @@
 .vol .bar { flex: none; }
 .vol.flash .vfill { background: var(--text); }
 
-/* ---------- layer: small (340 × 84) ---------- */
+/* ---------- layer: small (one row) ---------- */
 .layer { position: absolute; right: 0; bottom: 0; transition: opacity .22s ease; }
-.small { width: 340px; height: 84px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; }
+.small { width: var(--cw, 340px); height: 84px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; }
 .small .cover { width: 58px; height: 58px; }
 .small .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .small .sub { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .small .stack { height: 22px; }
 .small .play { width: 34px; height: 34px; }
 
-/* ---------- layer: full (normal 400 × 236, large 420 × 520) ---------- */
-.full { width: 400px; height: 236px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+/* ---------- layer: full ----------
+   Any size the user drags it to: the lyrics take the extra room; cover and titles grow a little;
+   buttons, progress and volume keep their size. */
+.full { width: 100%; height: 100%; padding: clamp(16px, 4.2cqmin, 26px); display: flex; flex-direction: column; gap: 12px; }
 .full .head { display: flex; gap: 14px; align-items: center; }
-.full .cover { width: 64px; height: 64px; }
+.full .cover { width: clamp(56px, 20cqmin, 104px); height: clamp(56px, 20cqmin, 104px); }
+.full .title { font-size: clamp(15px, 4cqi, 21px); }
+.full .artist { font-size: clamp(12px, 3cqi, 14px); }
 .full .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .full .lyr { min-width: 0; flex: 1; min-height: 0; display: flex; }
 .full .lyr .stack { flex: 1; height: auto; }
 .full .controls { gap: 18px; }
 .full .play { width: 34px; height: 34px; }
-.full .vol .bar { width: 90px; }
-.card[data-size="large"] .full { width: 420px; height: 520px; padding: 22px; gap: 16px; }
-.card[data-size="large"] .full .cover { width: 84px; height: 84px; }
+.full .vol .bar { width: clamp(80px, 22cqi, 150px); }
+.card[data-size="large"] .full { gap: 16px; }
+.card[data-size="large"] .full .cover { width: clamp(72px, 22cqmin, 140px); height: clamp(72px, 22cqmin, 140px); }
 .card[data-size="large"] .full .controls { gap: 22px; }
 .card[data-size="large"] .full .play { width: 40px; height: 40px; }
-.card[data-size="large"] .full .vol .bar { width: 100px; }
+
 
 .card[data-size="small"]:not(.expanded) .full { opacity: 0; pointer-events: none; }
 .card[data-size="small"].expanded .small, .card:not([data-size="small"]) .small { opacity: 0; pointer-events: none; }
@@ -135,6 +139,8 @@ body.small-closed .bar-top { opacity: 0 !important; pointer-events: none !import
 .edge.top:hover::after { background: #fff; width: 48px; left: calc(50% - 24px); }
 .edge.top::after { left: calc(50% - 18px); width: 36px; top: 3px; height: 4px; }
 .edge.left { top: 25%; bottom: 25%; left: 0; width: 10px; cursor: ew-resize; }
+.edge.corner { left: 0; top: 0; width: 18px; height: 18px; cursor: nwse-resize; }
+.edge.corner::after { left: 4px; top: 4px; width: 9px; height: 9px; border-radius: 3px 0 0 0; background: transparent; box-shadow: none; border-left: 3px solid rgba(255,255,255,.85); border-top: 3px solid rgba(255,255,255,.85); }
 .edge.left::after { top: calc(50% - 14px); height: 28px; left: 3px; width: 4px; }
 body.hover .edge { opacity: .9; }
 body.locked .edge, .card.modeC .edge, .card[data-size="small"]:not(.expanded) .edge { display: none; }

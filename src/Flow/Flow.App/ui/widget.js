@@ -27,14 +27,14 @@
     const f = TEXT[P.theme?.textSize] || 1;
     const sh = $('lyrSmall').clientHeight || 22;
     const smallCfg = { size: Math.max(12, Math.min(Math.round(14 * f), Math.floor(sh / 1.32))) };
-    const h = $('lyrFull').clientHeight;
+    const h = $('lyrFull').clientHeight, wpx = $('lyrFull').clientWidth || 360;
     let fullCfg;
-    if (look.size === 'large' && !expanded) {
-      const size = Math.round(Math.max(20, Math.min(30, h / 10.5)) * f);
+    if (card.dataset.size === 'large' && !expanded) {
+      const size = Math.round(Math.max(20, Math.min(34, h / 10.5, wpx / 13)) * f);
       fullCfg = { size, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: Math.round(size * .45), minFit: .62, extra: true };
     } else {
       // current line + the next one, as big as the space allows
-      const size = Math.round(Math.max(14, Math.min(21, (h - 4) / 2.42)) * f);
+      const size = Math.round(Math.max(14, Math.min(26, (h - 4) / 2.42, wpx / 16)) * f);
       const two = size * 1.3 * 1.86 + 4 <= h + 1;
       fullCfg = two
         ? { size, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false }
@@ -62,9 +62,15 @@
   });
 
   // ---------- look ----------
+  const setCard = (w, h) => {
+    card.style.setProperty('--cw', w + 'px');
+    card.style.setProperty('--ch', h + 'px');
+    card.dataset.size = h <= 110 ? 'small' : h >= 380 ? 'large' : 'normal';
+  };
   const applyLook = () => {
-    const sizeChanged = card.dataset.size !== look.size;
-    card.dataset.size = look.size;
+    const sizeChanged = card.dataset.size !== look.size || card.style.getPropertyValue('--cw') !== look.w + 'px' || card.style.getPropertyValue('--ch') !== look.h + 'px';
+    if (look.w && look.h && !sizing) setCard(look.w, look.h);
+    else card.dataset.size = look.size;
     card.dataset.style = look.style;
     card.classList.toggle('modeC', !!look.modeC);
     document.body.classList.toggle('locked', !!look.locked);
@@ -82,7 +88,7 @@
 
   // ---------- small size opens on hover ----------
   let expanded = false, collapseTimer = 0;
-  const canExpand = () => look.size === 'small' && !look.modeC;
+  const canExpand = () => card.dataset.size === 'small' && !look.modeC;
   flow.on('expanded', () => {
     // The window has grown; now animate the card open.
     if (!expanded) return;
@@ -128,28 +134,58 @@
   }));
 
   // ---------- edge sizing: drag up/left = bigger, down/right = smaller ----------
-  // Top/left edge: drag to resize freely (Flow follows the mouse; proportions kept); a plain click on the top bar opens the menu.
-  const bindEdge = (el, axis) => el.addEventListener('mousedown', e => {
+  // Edges: drag to resize (top = height, left = width, corner = both). Flow first makes the window as big as the
+  // card may get, then the card follows the mouse here, frame by frame, with no window resizing in between.
+  // A plain click on the top bar opens the menu.
+  let sizing = null, area = { maxW: 1000, maxH: 900 };
+  flow.on('sizeArea', m => { area = m; });
+  const bindEdge = (el, mode) => el.addEventListener('mousedown', e => {
     if (e.button !== 0 || look.locked || look.modeC) return;
     e.preventDefault();
     e.stopPropagation();
-    const x0 = e.screenX, y0 = e.screenY;
-    let moved = 0;
+    const r = card.getBoundingClientRect();
+    sizing = { x: e.screenX, y: e.screenY, w: r.width, h: r.height, mode, moved: 0, cw: r.width, ch: r.height };
     el.classList.add('active');
-    flow.send('zoomStart', { edge: axis === 'y' ? 'top' : 'left' });
-    const mm = ev => { moved = Math.max(moved, Math.abs(ev.screenX - x0), Math.abs(ev.screenY - y0)); };
+    card.classList.add('sizing');
+    flow.send('sizeStart');
+    let frame = 0;
+    const mm = ev => {
+      const dx = sizing.x - ev.screenX, dy = sizing.y - ev.screenY;
+      sizing.moved = Math.max(sizing.moved, Math.abs(dx), Math.abs(dy));
+      if (sizing.moved < 4) return;
+      let w = mode !== 'y' ? sizing.w + dx : sizing.w;
+      let h = mode !== 'x' ? sizing.h + dy : sizing.h;
+      // short cards switch to the one-row layout; in between it would not fit
+      h = h < 150 ? 84 : Math.max(190, h);
+      w = Math.max(h <= 110 ? 300 : 340, Math.min(area.maxW, w));
+      h = Math.min(area.maxH, h);
+      sizing.cw = Math.round(w); sizing.ch = Math.round(h);
+      expanded = false;
+      card.classList.remove('expanded');
+      setCard(sizing.cw, sizing.ch);
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; fitLyrics(); });
+    };
     const mu = () => {
       el.classList.remove('active');
       window.removeEventListener('mousemove', mm, true);
       window.removeEventListener('mouseup', mu, true);
-      if (moved < 5 && axis === 'y') flow.send('menu');
-      setTimeout(() => { fitLyrics(); reportRegions(); }, 60);
+      const s = sizing;
+      sizing = null;
+      card.classList.remove('sizing');
+      if (s.moved < 4) {
+        flow.send('sizeEnd', { w: s.w, h: s.h });
+        if (mode === 'y') flow.send('menu');
+        return;
+      }
+      flow.send('sizeEnd', { w: s.cw, h: s.ch });
+      setTimeout(() => { fitLyrics(); reportRegions(); }, 80);
     };
     window.addEventListener('mousemove', mm, true);
     window.addEventListener('mouseup', mu, true);
   });
   bindEdge($('edgeTop'), 'y');
   bindEdge($('edgeLeft'), 'x');
+  bindEdge($('edgeCorner'), 'xy');
 
   // ---------- show / hide motion ----------
   let first = true;
@@ -174,9 +210,9 @@
 
   // For the tour: where things are.
   flow.on('reportRects', () => flow.send('rects', {
-    card: rectOf(card), cover: rectOf(card.querySelector(look.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
+    card: rectOf(card), cover: rectOf(card.querySelector(card.dataset.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
     modes: rectOf($('modesBtn')), edge: rectOf($('edgeTop')), volume: rectOf($('vol')),
-    lyrics: rectOf(look.size === 'small' && !expanded ? $('lyrSmall') : $('lyrFull')),
+    lyrics: rectOf(card.dataset.size === 'small' && !expanded ? $('lyrSmall') : $('lyrFull')),
   }));
 
   applyLook();
@@ -192,12 +228,14 @@
       if (type === 'volume' && !d.live) flow.emit({ type: 'volume', value: d.value });
       if (type === 'like') flow.emit({ type: 'liked', value: !P.liked });
       if (type === 'expand' && d.on) flow.emit({ type: 'expanded', value: true });
+      if (type === 'sizeEnd') flow.emit({ type: 'look', w: d.w, h: d.h, size: d.h <= 110 ? 'small' : d.h >= 380 ? 'large' : 'normal' });
       window.__sent = window.__sent || [];
       window.__sent.push({ type, ...d });
     };
     const q = new URLSearchParams(location.search);
     flow.emit({ type: 'theme', mood: 'album', translation: true });
-    flow.emit({ type: 'look', size: q.get('size') || 'normal', style: q.get('style') || 'cover' });
+    const preset = { small: [340, 84], normal: [400, 236], large: [420, 520] }[q.get('size') || 'normal'];
+    flow.emit({ type: 'look', size: q.get('size') || 'normal', w: preset[0], h: preset[1], style: q.get('style') || 'cover' });
     flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', duration: 146000, position: 20000, at: Date.now(), playing: true, isPear: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
     flow.emit({ type: 'volume', value: 60 });
     flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [
