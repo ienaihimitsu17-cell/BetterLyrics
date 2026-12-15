@@ -891,6 +891,7 @@ internal sealed class FlowApp
             catch (Exception ex) { Log.Write($"settings failed: {ex}"); return; }
         }
         else if (!_settings.IsReady) { try { await _settings.Ready; } catch (Exception) { return; } }
+        _settings.Wake();
         _settings.Go(page);
         if (_settings.IsShown) { _settings.BringToFront(); return; }
         PushSettings(_settings);

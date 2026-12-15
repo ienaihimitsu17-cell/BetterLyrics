@@ -116,6 +116,7 @@ internal sealed partial class LyricsService
         var rank = r.Score * 30 - sourceIndex * 2;
         if (r.Synced) rank += 100;
         if (r.WordSynced) rank += 10;
+        if (r.Source == LyricsSource.Local) rank += 60; // the user's own lyric files come first
         rank += Fit(r, q) switch { "맞음" => 40, "모름" => 14, "조금 다름" => 6, _ => -35 };
         return rank;
     }

@@ -281,6 +281,12 @@ internal abstract partial class WebSurface
         if (_cc != null) _cc.IsVisible = false;
     }
 
+    /// <summary>Resumes a hidden (suspended) page so messages sent before showing it are handled at once.</summary>
+    public void Wake()
+    {
+        try { if (Core is { IsSuspended: true } core) core.Resume(); } catch (Exception) { }
+    }
+
     public void Toggle() { if (IsShown) Hide(); else Show(); }
 
     public void BringToFront()
