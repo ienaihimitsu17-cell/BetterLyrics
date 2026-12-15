@@ -1,4 +1,7 @@
 :root { --pad: 28px; }
+/* Resizing the card must not invalidate inherited properties on every word. */
+@property --cw { syntax: "<length>"; inherits: false; initial-value: 400px; }
+@property --ch { syntax: "<length>"; inherits: false; initial-value: 236px; }
 
 /* ---------- card: sits in the bottom-right corner of the window ---------- */
 .card {
@@ -83,11 +86,11 @@
 
 /* ---------- layer: small (one row) ---------- */
 .layer { position: absolute; right: 0; bottom: 0; transition: opacity .22s ease; }
-.small { width: var(--cw, 340px); height: 84px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; }
+.small { width: 100%; height: 84px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; }
 .small .cover { width: 58px; height: 58px; }
 .small .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .small .sub { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.small .stack { height: 22px; }
+#lyrSmall { height: 22px; anchor-name: --compact; }
 .small .play { width: 34px; height: 34px; }
 
 /* ---------- layer: full ----------
@@ -99,8 +102,12 @@
 .full .title { font-size: clamp(15px, 4cqi, 21px); }
 .full .artist { font-size: clamp(12px, 3cqi, 14px); }
 .full .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.full .lyr { min-width: 0; flex: 1; min-height: 0; display: flex; }
-.full .lyr .stack { flex: 1; height: auto; }
+.full .lyr { min-width: 0; flex: 1; min-height: 0; anchor-name: --full; }
+#lyrFull {
+  position: absolute; position-anchor: --full;
+  top: anchor(top); left: anchor(left); width: anchor-size(width); height: anchor-size(height);
+}
+.card[data-size="small"]:not(.expanded) #lyrFull { position-anchor: --compact; }
 .full .controls { gap: 18px; }
 .full .play { width: 34px; height: 34px; }
 .full .vol .bar { width: clamp(80px, 22cqi, 150px); }

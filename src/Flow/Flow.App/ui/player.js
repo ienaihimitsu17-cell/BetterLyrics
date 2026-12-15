@@ -141,10 +141,11 @@
     P.sync();
   });
   flow.on('theme', m => {
+    const prev = P.theme;
     P.theme = m;
-    P.engines.forEach(e => e.setExtras(m.translation !== false, !!m.romanization));
-    fire('theme', m);
-    P.kick();
+    if (m.translation !== prev.translation || m.romanization !== prev.romanization)
+      P.engines.forEach(e => e.setExtras(m.translation !== false, !!m.romanization));
+    fire('theme', m, prev);
   });
   flow.on('modes', m => { P.modes = m; fire('modes', m); });
   P.muted = false;

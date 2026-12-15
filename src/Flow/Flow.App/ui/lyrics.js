@@ -36,6 +36,14 @@
       this.heights = [];
       this.widths = [];
       this.fits = [];
+      this.tops = [0];
+      this.first = this.end = 0;
+      this.on = -1;
+      // A late web font changes word widths even when the stack hasn't resized.
+      document.fonts.addEventListener('loadingdone', () => {
+        this.metrics = null;
+        this.relayout();
+      });
       this.index = -2;
       this.anims = [];
       this.lineStart = 0;
@@ -65,11 +73,10 @@
         if (!this.cfg.scroll || !this.els.length || this.status) return;
         e.preventDefault();
         e.stopPropagation();
-        const cur = Math.max(0, Math.min(this.plain ? 0 : this.index, this.els.length - 1));
+        const cur = Math.max(0, this.index);
         if (!this.browse) { this.browse = { y: this.docTop(cur) }; stack.classList.add('browsing'); }
         const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * stack.clientHeight : e.deltaY;
-        const H = stack.clientHeight;
-        this.browse.y = Math.max(-H * .35, Math.min(this.docHeight(cur) - H * .3, this.browse.y + dy));
+        this.browse.y += dy;
         this.place(this.index, 'scroll');
         this.armReturn(2600);
       }, { passive: false });
@@ -99,34 +106,34 @@
       return this.right?.[i] ? Math.max(0, W - w) : 0;
     }
 
-    /** Scale of line i while line `cur` is the current one. */
-    scaleAt(i, cur) { return (i === cur && !this.plain ? 1 : this.cfg.dim) * (this.fits[i] ?? 1); }
-
-    /** Top of line `cur` measured from the top of the whole text (all lines stacked). */
-    docTop(cur) {
-      const gap = this.cfg.gap ?? 6;
-      let y = 0;
-      for (let i = 0; i < cur; i++) y += (this.heights[i] || 0) * this.scaleAt(i, cur) + gap;
-      return y - this.anchor(cur);
+    // Prefix sums use the dimmed height for every row. Only the current row adds
+    // height, so moving the playhead never invalidates the table.
+    scaleAt(i, cur) {
+      return (i === cur && !(this.plain && this.browse) ? 1 : this.cfg.dim) * this.fits[i];
     }
 
-    docHeight(cur) {
-      const gap = this.cfg.gap ?? 6;
-      let y = 0;
-      for (let i = 0; i < this.els.length; i++) y += (this.heights[i] || 0) * this.scaleAt(i, cur) + gap;
-      return y;
+    topAt(i, cur) {
+      if (i <= cur || (this.plain && this.browse)) return this.tops[i];
+      return this.tops[i] + this.heights[cur] * this.fits[cur] * (1 - this.cfg.dim);
     }
+
+    docTop(cur) { return this.tops[cur] - this.anchor(cur); }
+    docHeight(cur) { return this.topAt(this.els.length, cur); }
 
     /** Where (from the top of the box) the current line sits when following the song. */
     anchor(cur) {
-      const c = this.cfg, gap = c.gap ?? 6, H = this.stack.clientHeight;
-      if (c.align === 'center') return Math.max(0, H * (c.centerAt ?? .38) - (this.heights[cur] || 0) / 2);
-      let y0 = 0;
-      for (let r = -1; r >= -c.before && cur + r >= 0; r--) y0 += (this.heights[cur + r] || 0) * this.scaleAt(cur + r, cur) + gap;
-      return y0;
+      const c = this.cfg;
+      if (c.align === 'center')
+        return Math.max(0, this.stack.clientHeight * (c.centerAt ?? .38) - this.heights[cur] * this.fits[cur] / 2);
+      return this.tops[cur] - this.tops[Math.max(0, cur - c.before)];
     }
 
-    configure(cfg) { this.cfg = { ...this.cfg, ...cfg }; this.build(); }
+    configure(cfg, preview = false) {
+      const prev = this.cfg;
+      this.cfg = { ...prev, ...cfg };
+      if (['extra', 'seek', 'scroll', 'hAlign', 'wrap'].some(k => this.cfg[k] !== prev[k])) this.build(true);
+      else this.relayout(preview);
+    }
 
     /** data: the 'lyrics' message from Flow ({status, lines, synced, offset}) */
     set(data) {
@@ -142,28 +149,66 @@
     setExtras(tr, ro) {
       if (this.showTr === tr && this.showRo === ro) return;
       this.showTr = tr; this.showRo = ro;
-      this.build();
+      if (this.cfg.extra) this.build(true);
     }
 
-    build() {
-      this.anims.forEach(a => a.cancel());
-      this.anims = [];
-      this.index = -2;
-      this.browse = null;
-      clearTimeout(this.returnTimer);
+    // Layout switches only change the stack, secondary text and scroll control.
+    // Keep the actual sung words attached even when the release changes layout.
+    build(reuseRows = false) {
       const s = this.stack;
-      s.classList.remove('browsing');
-      s.replaceChildren();
-      s.style.setProperty('--size', this.cfg.size + 'px');
-      let items;
-      if (this.status === 'empty' || this.status === 'hidden') items = [];
-      else if (this.status) items = [{ text: STATUS_TEXT[this.status] || '', note: true }];
-      else items = this.lines.map(l => ({ ...l, text: l.text || '♪' }));
+      if (!reuseRows) {
+        this.anims.forEach(a => a.cancel());
+        this.anims = [];
+        this.index = -2;
+        this.first = this.end = 0;
+        this.on = -1;
+        s.replaceChildren();
+        this.buildRows();
+      }
+      if (!reuseRows || !this.cfg.scroll) {
+        this.browse = null;
+        clearTimeout(this.returnTimer);
+        s.classList.remove('browsing');
+      }
       this.plain = !this.synced || !!this.status;
       s.classList.toggle('plain', this.plain && !this.status);
       s.classList.toggle('seekable', !!this.cfg.seek && !this.plain);
       s.classList.toggle('hc', this.cfg.hAlign === 'center');
       s.classList.toggle('wrap', !!this.cfg.wrap); // long lines go on to a second row, between words
+      if (!this.status) this.els.forEach((el, i) => {
+        const line = this.lines[i];
+        const text = this.cfg.extra ? [this.showRo && line.ro, this.showTr && line.tr].filter(Boolean).join('  ·  ') : '';
+        let sub = el.querySelector('.sub');
+        if (!text) { sub?.remove(); return; }
+        if (!sub) {
+          sub = document.createElement('div');
+          sub.className = 'sub';
+          el.append(sub);
+        }
+        if (sub.textContent !== text) sub.textContent = text;
+      });
+      const existing = s.querySelector('.lyr-back');
+      if (!this.cfg.scroll || this.plain) existing?.remove();
+      else if (!existing) {
+        const back = document.createElement('button');
+        back.className = 'lyr-back';
+        back.innerHTML = (flow.icon ? flow.icon('chev', 12, 2.6) : '') + '지금 가사로';
+        back.title = '지금 부르는 줄로 돌아가기';
+        back.addEventListener('click', e => { e.stopPropagation(); this.endBrowse(); });
+        back.addEventListener('mousedown', e => e.preventDefault());
+        s.append(back);
+      }
+      this.metrics = null;
+      this.measure();
+      if (this.plain || this.index !== -2) this.place(this.plain ? 0 : this.index, false);
+      if (!reuseRows && this.plain && !this.status) this.els.forEach(e => e.classList.add('done'));
+    }
+
+    buildRows() {
+      let items;
+      if (this.status === 'empty' || this.status === 'hidden') items = [];
+      else if (this.status) items = [{ text: STATUS_TEXT[this.status] || '', note: true }];
+      else items = this.lines.map(l => ({ ...l, text: l.text || '♪' }));
       // a duet: the second voice's lines go to the other side (when lines are left-aligned)
       const duet = items.some(it => it.side === 2) && items.some(it => it.side !== 2 && !it.note);
       this.right = items.map(it => duet && it.side === 2);
@@ -191,40 +236,37 @@
           bg.textContent = item.bg;
           el.append(bg);
         }
-        const sub = this.cfg.extra ? [this.showRo && item.ro, this.showTr && item.tr].filter(Boolean) : [];
-        if (sub.length) {
-          const x = document.createElement('div');
-          x.className = 'sub';
-          x.textContent = sub.join('  ·  ');
-          el.append(x);
-        }
         el.style.opacity = '0';
-        s.append(el);
+        el.style.pointerEvents = 'none';
+        this.stack.append(el);
         return el;
       });
-      if (this.cfg.scroll && !this.plain) {
-        const back = document.createElement('button');
-        back.className = 'lyr-back';
-        back.innerHTML = (flow.icon ? flow.icon('chev', 12, 2.6) : '') + '지금 가사로';
-        back.title = '지금 부르는 줄로 돌아가기';
-        back.addEventListener('click', e => { e.stopPropagation(); this.endBrowse(); });
-        back.addEventListener('mousedown', e => e.preventDefault());
-        s.append(back);
-      }
-      this.measure();
-      if (this.plain) {
-        this.place(0, false);
-        if (!this.status) this.els.forEach(e => e.classList.add('done'));
-      }
     }
 
-    measure() {
-      const width = this.stack.clientWidth || 1;
-      this.stack.style.setProperty('--size', this.cfg.size + 'px');
-      this.stack.style.setProperty('--lw', width + 'px');
-      this.heights = this.els.map(el => el.offsetHeight);
-      this.widths = this.els.map(el => el.offsetWidth);
-      this.fits = this.widths.map(w => Math.max(this.cfg.minFit ?? .72, Math.min(1, width / Math.max(1, w))));
+    measure(preview = false) {
+      const s = this.stack, c = this.cfg, width = s.clientWidth;
+      const m = this.metrics;
+      // While dragging, scale the existing typesetting. Reflow wrapped text once on release.
+      const reflow = !m || (!m.width && width) || (!preview && (m.size !== c.size || (c.wrap && m.width !== width)));
+      if (reflow) {
+        s.style.setProperty('--size', c.size + 'px');
+        if (c.wrap) s.style.setProperty('--lw', width + 'px');
+        this.heights = this.els.map(el => el.offsetHeight);
+        this.widths = this.els.map(el => el.offsetWidth);
+        this.metrics = { size: c.size, width };
+      }
+      const zoom = c.size / this.metrics.size;
+      const gap = c.gap ?? 6, min = c.minFit ?? .72;
+      const key = [width, zoom, min, c.dim, gap].join('/');
+      if (!reflow && key === this.fitKey) return;
+      this.fitKey = key;
+      this.tops = [0];
+      this.fits.length = this.els.length;
+      for (let i = 0; i < this.els.length; i++) {
+        const fit = Math.max(zoom * min, Math.min(zoom, width / Math.max(1, this.widths[i])));
+        this.fits[i] = fit;
+        this.tops.push(this.tops[i] + this.heights[i] * fit * c.dim + gap);
+      }
     }
 
     /** Line under the position, with a small lead so the change lands on the beat. */
@@ -235,69 +277,70 @@
       return ans;
     }
 
-    /** Moves every line to its slot for current line `idx`. */
-    place(idx, animate) {
-      const c = this.cfg, gap = c.gap ?? 6, H = this.stack.clientHeight, W = this.stack.clientWidth;
-      if (!this.els.length) return;
-      const cur = Math.max(0, Math.min(idx, this.els.length - 1));
-      if (this.browse) {
-        // scrolling with the wheel: every line in its place in the whole text, readable, none blurred
-        let y = -this.browse.y;
-        this.els.forEach((el, i) => {
-          const sc = this.scaleAt(i, cur), h = (this.heights[i] || 0) * sc;
-          const ty = y;
-          if (i === cur) this.stack.classList.toggle('cur-above', ty < 0);
-          y += h + gap;
-          const inView = ty + h > -10 && ty < H + 10;
-          const op = !inView ? 0 : this.plain || i === cur ? 1 : i < cur ? .5 : .66;
-          const tx = this.xOf(i, sc, W);
-          el.style.transition = animate === 'scroll' ? 'transform .22s cubic-bezier(.2, .8, .3, 1), opacity .2s ease, filter .2s ease' : animate ? `transform .7s ${SPRING}, opacity .4s ease, filter .4s ease` : 'none';
-          el.style.transform = `translate3d(${px(tx)}px, ${px(ty)}px, 0) scale(${sc.toFixed(4)})`;
-          el.style.opacity = op;
-          el.style.pointerEvents = op > 0 ? '' : 'none';
-          el.style.filter = '';
-          if (!this.plain) { el.classList.toggle('done', i < idx); el.classList.toggle('on', i === idx); }
-        });
-        return;
+    /** First row starting at or below y, or the end of the document. */
+    rowAt(y, cur) {
+      let lo = 0, hi = this.els.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (this.topAt(mid, cur) < y) lo = mid + 1; else hi = mid;
       }
-      const scaleOf = r => (r === 0 ? 1 : c.dim) * (this.fits[cur + r] ?? 1);
-      const hOf = r => (this.heights[cur + r] ?? 0) * scaleOf(r);
-      let y0 = 0;
-      if (c.align === 'center') y0 = Math.max(0, H * (c.centerAt ?? .38) - (this.heights[cur] || 0) / 2);
-      else for (let r = -1; r >= -c.before && cur + r >= 0; r--) y0 += hOf(r) + gap;
-      const ys = new Map([[0, y0]]);
-      let y = y0;
-      for (let r = -1; cur + r >= 0 && r >= -(c.before + 2); r--) { y -= hOf(r) + gap; ys.set(r, y); }
-      y = y0 + hOf(0) + gap;
-      for (let r = 1; cur + r < this.els.length && r <= c.after + 2; r++) { ys.set(r, y); y += hOf(r) + gap; }
+      return lo;
+    }
 
-      this.els.forEach((el, i) => {
-        const r = i - cur;
-        let ty, sc, op, blur = 0;
-        if (ys.has(r)) {
-          ty = ys.get(r);
-          sc = scaleOf(r);
-          if (r === 0) op = 1;
-          else if (r < 0) op = r >= -c.before ? (c.above?.[-r - 1] ?? .5) : 0;
-          else { op = r <= c.after ? (c.below?.[r - 1] ?? .4) : 0; blur = r <= c.after ? (c.blur?.[r - 1] ?? 0) : 0; }
-          if (idx < 0 && r === 0 && !this.plain) op = .55; // before the first line: preview it, dimmed
-        } else {
-          ty = r < 0 ? -60 : H + 30; sc = c.dim; op = 0;
+    /** Only the visible neighbourhood and the rows leaving it need new transforms. */
+    place(idx, animate) {
+      const n = this.els.length;
+      if (!n) return;
+      const c = this.cfg, H = this.stack.clientHeight, W = this.stack.clientWidth;
+      const cur = Math.max(0, Math.min(idx, n - 1));
+      if (!this.metrics.width && W) this.measure(); // built under display:none
+      const browsing = !!this.browse;
+      // Reflow can also shorten the document while the reader is near the end.
+      if (browsing) this.browse.y = Math.max(-H * .35, Math.min(this.docHeight(cur) - H * .3, this.browse.y));
+      const y = browsing ? this.browse.y : this.docTop(cur);
+      const first = Math.max(0, browsing ? this.rowAt(y - H / 2, cur) - 1 : cur - c.before - 2);
+      const end = Math.min(n, browsing ? this.rowAt(y + H * 1.5, cur) + 1 : cur + c.after + 3);
+      if (browsing) this.stack.classList.toggle('cur-above', this.tops[cur] < y);
+      // The sung row can be far outside a scrolled view.
+      if (!this.plain && this.on !== idx) {
+        this.els[this.on]?.classList.remove('on');
+        this.els[idx]?.classList.add('on');
+        this.on = idx;
+      }
+
+      const move = i => {
+        const el = this.els[i], r = i - cur, sc = this.scaleAt(i, cur);
+        const ty = this.topAt(i, cur) - y;
+        let op = 0, blur = 0;
+        if (browsing) {
+          if (ty + this.heights[i] * sc > -10 && ty < H + 10)
+            op = this.plain || i === cur ? 1 : i < cur ? .5 : .66;
+        } else if (r === 0) op = idx < 0 && !this.plain ? .55 : 1;
+        else if (r < 0 && r >= -c.before) op = c.above?.[-r - 1] ?? .5;
+        else if (r > 0 && r <= c.after) {
+          op = c.below?.[r - 1] ?? .4;
+          blur = c.blur?.[r - 1] ?? 0;
         }
-        const tx = this.xOf(i, sc, W);
-        const delay = Math.min(Math.abs(r), 4) * 40;
-        el.style.transition = animate
-          ? `transform .8s ${SPRING} ${delay}ms, opacity .55s ease ${delay}ms, filter .55s ease`
-          : 'none';
-        el.style.transform = `translate3d(${px(tx)}px, ${px(ty)}px, 0) scale(${sc.toFixed(4)})`;
+
+        // A distant seek must not send newly exposed rows flying in from stale positions.
+        let transition = 'none';
+        if (animate && i >= this.first && i < this.end) {
+          const delay = Math.min(Math.abs(r), 4) * 40;
+          transition = animate === 'scroll' ? 'transform .22s cubic-bezier(.2, .8, .3, 1), opacity .2s ease, filter .2s ease'
+            : browsing ? `transform .7s ${SPRING}, opacity .4s ease, filter .4s ease`
+            : `transform .8s ${SPRING} ${delay}ms, opacity .55s ease ${delay}ms, filter .55s ease`;
+        }
+        el.style.transition = transition;
+        el.style.transform = `translate3d(${px(this.xOf(i, sc, W))}px, ${px(ty)}px, 0) scale(${sc.toFixed(4)})`;
         el.style.opacity = op;
         el.style.pointerEvents = op > 0 ? '' : 'none';
         el.style.filter = blur ? `blur(${blur}px)` : '';
-        if (!this.plain) {
-          el.classList.toggle('done', i < idx);
-          el.classList.toggle('on', i === idx);
-        }
-      });
+        if (!this.plain) el.classList.toggle('done', i < idx);
+      };
+      for (let i = this.first; i < this.end; i++) if (i < first || i >= end) move(i);
+      for (let i = first; i < end; i++) move(i);
+      this.first = first;
+      this.end = end;
     }
 
     /** Lights the words of line idx: at their own times if known, else spread over the line. */
@@ -354,9 +397,9 @@
     }
 
     /** Re-measures (after a size change) without animating. */
-    relayout() {
+    relayout(preview = false) {
       if (!this.els.length) return;
-      this.measure();
+      this.measure(preview);
       this.place(this.plain ? 0 : this.index, false);
     }
   }

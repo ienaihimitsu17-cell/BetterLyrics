@@ -29,35 +29,43 @@
   // ---------- lyrics ----------
   // Lyrics size follows the card: measured from the room the lyrics get, times 설정 → 화면 → 글자 크기.
   const TEXT = { small: .88, normal: 1, large: 1.14 };
-  const small = P.addEngine(new flow.Lyrics($('lyrSmall'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: 1, extra: false, seek: true }));
-  const full = P.addEngine(new flow.Lyrics($('lyrFull'), { size: 18, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false, seek: true }));
-  let lastFit = '';
-  const fitLyrics = () => {
-    const f = TEXT[P.theme?.textSize] || 1;
-    const sh = $('lyrSmall').clientHeight || 22;
-    const smallCfg = { size: Math.max(12, Math.min(Math.round(14 * f), Math.floor(sh / 1.32))) };
-    const h = $('lyrFull').clientHeight, wpx = $('lyrFull').clientWidth || 360;
-    let fullCfg;
-    if (card.dataset.size === 'large' && !expanded) {
-      const size = Math.round(Math.max(20, Math.min(34, h / 10.5, wpx / 13)) * f);
-      fullCfg = { size, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: Math.round(size * .45), minFit: .62, extra: true, wrap: true, scroll: true };
-    } else {
-      // current line + the next one, as big as the space allows
-      const size = Math.round(Math.max(14, Math.min(26, (h - 4) / 2.42, wpx / 16)) * f);
-      const two = size * 1.3 * 1.86 + 4 <= h + 1;
-      fullCfg = two
-        ? { size, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false, wrap: size * 1.3 * 2.8 + 4 <= h + 1, scroll: true }
-        : { size: Math.min(size, Math.floor(h / 1.32)), before: 0, after: 0, dim: .86, above: [], below: [], align: 'center', centerAt: .5, gap: 4, minFit: .72, extra: false };
+  // Anchor the same stack to either layout. Reparenting it would reflow every word.
+  const stack = $('lyrFull');
+  const anchored = CSS.supports('position-anchor', '--full') && CSS.supports('height', 'anchor-size(height)');
+  const single = { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], blur: [], align: 'top', centerAt: .5, gap: 4, minFit: 1, extra: false, wrap: false, scroll: false, seek: true };
+  const lyrics = P.addEngine(new flow.Lyrics(stack, single));
+  const fitLyrics = (preview = false) => {
+    if (sizing && !preview) return;
+    const compact = card.dataset.size === 'small' && !card.classList.contains('expanded');
+    if (!anchored) { // older WebView2
+      const slot = compact ? $('lyrSmall') : card.querySelector('.full .lyr');
+      let x = 0, y = 0;
+      for (let el = slot; el && el !== card; el = el.offsetParent) { x += el.offsetLeft; y += el.offsetTop; }
+      Object.assign(stack.style, { left: x + 'px', top: y + 'px', width: slot.offsetWidth + 'px', height: slot.offsetHeight + 'px' });
     }
-    if (!h) return;
-    const key = JSON.stringify([smallCfg, fullCfg]);
-    if (key === lastFit) { full.relayout(); small.relayout(); return; }
-    lastFit = key;
-    small.configure(smallCfg);
-    full.configure(fullCfg);
-    P.sync();
+    const f = TEXT[P.theme?.textSize] || 1;
+    const h = stack.clientHeight, w = stack.clientWidth;
+    if (!h || !w) return;
+    let cfg;
+    if (compact) {
+      cfg = { ...single, size: Math.max(12, Math.min(Math.round(14 * f), Math.floor(h / 1.32))) };
+    } else if (card.dataset.size === 'large') {
+      const size = Math.round(Math.max(20, Math.min(34, h / 10.5, w / 13)) * f);
+      cfg = { ...single, size, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: Math.round(size * .45), minFit: .62, extra: true, wrap: true, scroll: true };
+    } else {
+      const size = Math.round(Math.max(14, Math.min(26, (h - 4) / 2.42, w / 16)) * f);
+      const two = size * 1.3 * 1.86 + 4 <= h + 1;
+      cfg = two
+        ? { ...single, size, after: 1, dim: .86, below: [.42], minFit: .78, wrap: size * 1.3 * 2.8 + 4 <= h + 1, scroll: true }
+        : { ...single, size: Math.max(1, Math.min(size, Math.floor(h / 1.32))), dim: .86, align: 'center', minFit: .72 };
+    }
+    if (preview) {
+      // Crossing a breakpoint must not rebuild rows while the pointer is down.
+      const { extra, wrap, scroll, ...geometry } = cfg;
+      lyrics.configure(geometry, true);
+    } else lyrics.configure(cfg);
   };
-  P.on('theme', () => setTimeout(fitLyrics, 0));
+  P.on('theme', (t, prev) => { if (t.textSize !== prev.textSize) fitLyrics(); });
 
   // ---------- song ----------
   P.on('song', (m, changed) => {
@@ -71,14 +79,15 @@
   });
 
   // ---------- look ----------
-  const setCard = (w, h) => {
+  const setCard = (w, h, size = h <= 110 ? 'small' : h >= 380 ? 'large' : 'normal') => {
     card.style.setProperty('--cw', w + 'px');
     card.style.setProperty('--ch', h + 'px');
-    card.dataset.size = h <= 110 ? 'small' : h >= 380 ? 'large' : 'normal';
+    if (card.dataset.size !== size) card.dataset.size = size;
   };
   const applyLook = () => {
+    if (sizing) return;
     const sizeChanged = card.dataset.size !== look.size || card.style.getPropertyValue('--cw') !== look.w + 'px' || card.style.getPropertyValue('--ch') !== look.h + 'px';
-    if (look.w && look.h && !sizing) setCard(look.w, look.h);
+    if (look.w && look.h) setCard(look.w, look.h);
     else card.dataset.size = look.size;
     card.dataset.style = look.style;
     card.classList.toggle('modeC', !!look.modeC);
@@ -91,18 +100,20 @@
       card.classList.remove('expanded');
       holdFullShape(450);
       setTimeout(() => { fitLyrics(); reportRegions(); }, 360);
-    } else setTimeout(fitLyrics, 0);
+    }
+    fitLyrics();
     reportRegions();
   };
   flow.on('look', m => { look = { ...look, ...m }; applyLook(); });
 
   // ---------- small size opens on hover ----------
   let expanded = false, collapseTimer = 0;
-  const canExpand = () => card.dataset.size === 'small' && !look.modeC;
+  const canExpand = () => !sizing && card.dataset.size === 'small' && !look.modeC;
   flow.on('expanded', () => {
     // The window has grown; now animate the card open.
     if (!expanded) return;
     card.classList.add('expanded');
+    fitLyrics();
     setTimeout(() => { fitLyrics(); reportRegions(); }, 360);
   });
 
@@ -114,14 +125,15 @@
     else hoverTimer = setTimeout(() => document.body.classList.remove('hover'), 380);
   };
   const scheduleCollapse = () => {
-    if (!expanded) return;
+    if (!expanded || sizing) return;
     clearTimeout(collapseTimer);
     collapseTimer = setTimeout(() => {
       holdFullShape(500);
       expanded = false;
       card.classList.remove('expanded');
+      fitLyrics();
       // Shrink the window after the card's animation.
-      setTimeout(() => { if (!expanded) { flow.send('expand', { on: false }); reportRegions(); } }, 340);
+      setTimeout(() => { if (!expanded) { flow.send('expand', { on: false }); fitLyrics(); reportRegions(); } }, 340);
     }, 500);
   };
   document.addEventListener('mouseover', e => {
@@ -156,41 +168,46 @@
     e.preventDefault();
     e.stopPropagation();
     const r = card.getBoundingClientRect();
-    sizing = { x: e.screenX, y: e.screenY, w: r.width, h: r.height, mode, moved: 0, cw: r.width, ch: r.height };
+    clearTimeout(collapseTimer);
+    const s = sizing = { x: e.screenX, y: e.screenY, w: r.width, h: r.height, moved: 0, cw: r.width, ch: r.height };
     el.classList.add('active');
     card.classList.add('sizing');
     flow.send('sizeStart');
-    let frame = 0;
+    let frame = 0, dx = 0, dy = 0;
+    const draw = () => {
+      frame = 0;
+      let w = s.w + (mode === 'y' ? 0 : dx);
+      let h = Math.min(area.maxH, s.h + (mode === 'x' ? 0 : dy));
+      // Leave a dead band around each boundary so a shaky pointer cannot flip the layout back and forth.
+      const prev = expanded ? 'normal' : card.dataset.size;
+      const compact = h < (prev === 'small' ? 162 : 138);
+      const large = h >= (prev === 'large' ? 368 : 392);
+      h = compact ? 84 : Math.min(area.maxH, Math.max(190, h));
+      w = Math.max(compact ? 300 : 340, Math.min(area.maxW, w));
+      s.cw = Math.round(w); s.ch = Math.round(h);
+      if (expanded) { expanded = false; card.classList.remove('expanded'); }
+      setCard(s.cw, s.ch, compact ? 'small' : large ? 'large' : 'normal');
+      fitLyrics(true);
+    };
     const mm = ev => {
-      const dx = sizing.x - ev.screenX, dy = sizing.y - ev.screenY;
-      sizing.moved = Math.max(sizing.moved, Math.abs(dx), Math.abs(dy));
-      if (sizing.moved < 4) return;
-      let w = mode !== 'y' ? sizing.w + dx : sizing.w;
-      let h = mode !== 'x' ? sizing.h + dy : sizing.h;
-      // short cards switch to the one-row layout; in between it would not fit
-      h = h < 150 ? 84 : Math.max(190, h);
-      w = Math.max(h <= 110 ? 300 : 340, Math.min(area.maxW, w));
-      h = Math.min(area.maxH, h);
-      sizing.cw = Math.round(w); sizing.ch = Math.round(h);
-      expanded = false;
-      card.classList.remove('expanded');
-      setCard(sizing.cw, sizing.ch);
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; fitLyrics(); });
+      dx = s.x - ev.screenX; dy = s.y - ev.screenY;
+      s.moved = Math.max(s.moved, Math.abs(dx), Math.abs(dy));
+      if (s.moved >= 4 && !frame) frame = requestAnimationFrame(draw);
     };
     const mu = () => {
-      el.classList.remove('active');
       window.removeEventListener('mousemove', mm, true);
       window.removeEventListener('mouseup', mu, true);
-      const s = sizing;
+      if (frame) { cancelAnimationFrame(frame); draw(); }
       sizing = null;
-      card.classList.remove('sizing');
-      if (s.moved < 4) {
-        flow.send('sizeEnd', { w: s.w, h: s.h });
-        if (mode === 'y') flow.send('menu');
-        return;
+      el.classList.remove('active');
+      if (s.moved >= 4) {
+        setCard(s.cw, s.ch); // the saved height determines the final layout
+        fitLyrics();
       }
+      card.classList.remove('sizing');
       flow.send('sizeEnd', { w: s.cw, h: s.ch });
-      setTimeout(() => { fitLyrics(); reportRegions(); }, 80);
+      if (s.moved < 4 && mode === 'y') flow.send('menu');
+      reportRegions();
     };
     window.addEventListener('mousemove', mm, true);
     window.addEventListener('mouseup', mu, true);
@@ -233,13 +250,13 @@
     const drag = look.locked || look.modeC ? [] : [card];
     P.regions(drag, look.locked ? [card, $('bartop')] : [...buttons, $('bartop')]);
   }
-  window.addEventListener('resize', () => { fitLyrics(); reportRegions(); });
+  window.addEventListener('resize', () => { if (!sizing) { fitLyrics(); reportRegions(); } });
 
   // For the tour: where things are.
   flow.on('reportRects', () => flow.send('rects', {
     card: rectOf(card), cover: rectOf(card.querySelector(card.dataset.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
     modes: rectOf($('modesBtn')), edge: rectOf($('edgeTop')), volume: rectOf($('vol')),
-    lyrics: rectOf(card.dataset.size === 'small' && !expanded ? $('lyrSmall') : $('lyrFull')),
+    lyrics: rectOf(stack),
   }));
 
   applyLook();

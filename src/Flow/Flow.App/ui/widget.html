@@ -40,7 +40,7 @@
     <div class="cover rise" style="--i:0" id="coverSmall" title="음악 패널 열기"></div>
     <div class="meta rise" style="--i:1">
       <div class="sub" id="subSmall"></div>
-      <div class="stack s-small lyr-hit" id="lyrSmall"></div>
+      <div id="lyrSmall"></div>
     </div>
     <button class="play rise" style="--i:2" data-play data-size="14"></button>
   </div>
@@ -55,7 +55,7 @@
         <button class="modes" id="modesBtn" title="모드 (A B C D)"></button>
       </div>
     </div>
-    <div class="lyr rise lyr-hit" style="--i:3"><div class="stack s-full" id="lyrFull"></div></div>
+    <div class="lyr"></div>
     <div class="progress rise" style="--i:4"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
     <div class="bottom rise" style="--i:5">
       <div class="controls">
@@ -66,6 +66,7 @@
       <div class="vol" id="vol"><button class="volicon" data-mute data-size="14"></button><div class="bar volbar"><div class="vfill"></div></div></div>
     </div>
   </div>
+  <div class="stack rise lyr-hit" style="--i:3" id="lyrFull"></div>
 </div>
 <script src="flow.js"></script>
 <script src="player.js"></script>

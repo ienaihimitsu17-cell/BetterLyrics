@@ -39,8 +39,8 @@
     return { size, before: 0, after: 1, dim: .7, above: [], below: [.62], blur: [0], align: 'center', centerAt: .4, hAlign: 'center', gap: Math.round(size * .3), minFit: .6, extra: true, wrap: true };
   };
   const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
-  P.on('theme', () => { lyr.configure(cfg()); P.sync(); });
-  window.addEventListener('resize', () => { lyr.configure(cfg()); P.sync(); });
+  P.on('theme', (t, prev) => { if (t.textSize !== prev.textSize) lyr.configure(cfg()); });
+  window.addEventListener('resize', () => { lyr.configure(cfg()); });
   // song name shows for a few seconds when the song changes
   let t = 0;
   P.on('song', (m, changed) => {

@@ -36,11 +36,12 @@
     setTime();
     setInterval(setTime, 5 * 60 * 1000);
     const apply = theme => {
-      el.dataset.mood = opts.fixed || theme.mood || 'album';
+      const mood = opts.fixed || theme.mood || 'album';
+      if (el.dataset.mood !== mood) el.dataset.mood = mood;
       const blur = 18 + (theme.blur ?? 60) * .5; // 18–68 px
       el.style.setProperty('--mood-blur', (opts.blurScale ? blur * opts.blurScale : blur) + 'px');
     };
-    flow.player.on('theme', apply);
+    flow.player.on('theme', (t, prev) => { if (t.mood !== prev.mood || t.blur !== prev.blur) apply(t); });
     flow.player.on('song', m => { flow.applyPalette(el, m.palette); setArt(m.art || null); });
     apply(flow.player.theme || {});
     if (flow.player.song) { flow.applyPalette(el, flow.player.song.palette); setArt(flow.player.song.art); }

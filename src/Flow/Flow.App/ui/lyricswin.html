@@ -136,7 +136,7 @@
     return { size, before: 2, after: 4, dim: .72, above: [.45, .28], below: [.55, .42, .3, .18], blur: [0, .5, 1, 1.5], align: 'center', centerAt: wide ? .4 : .3, hAlign: t.align === 'center' ? 'center' : 'left', gap: Math.round(size * .55), minFit: .6, extra: true, seek: true, wrap: true, scroll: true };
   };
   const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
-  P.on('theme', () => { lyr.configure(cfg()); P.sync(); });
+  P.on('theme', (t, prev) => { if (t.textSize !== prev.textSize || t.align !== prev.align) lyr.configure(cfg()); });
   P.on('song', m => {
     $('cv').style.backgroundImage = $('bigArt').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('bigTitle').textContent = m.title || '재생 중인 곡 없음';
@@ -166,7 +166,7 @@
     P.regions(drag, [...document.querySelectorAll('.tb button, .seg, .seek, .volbar, .cv, .ctl button')]);
   }
   const sizeClasses = () => { document.body.classList.toggle('narrow', innerWidth < 560); document.body.classList.toggle('wide', innerWidth >= 940); };
-  window.addEventListener('resize', () => { sizeClasses(); lyr.configure(cfg()); P.sync(); regions(); });
+  window.addEventListener('resize', () => { sizeClasses(); lyr.configure(cfg()); regions(); });
   sizeClasses();
   setLock(false);
 
