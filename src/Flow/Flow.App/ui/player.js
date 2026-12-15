@@ -174,7 +174,10 @@
   }
 
   // ---- messages ----
+  // These covers stay small even at 200% DPI. Keep full artwork for large views.
+  const compactArt = /\/(island|strip|toast|caption|menu)\.html$/i.test(location.pathname);
   flow.on('song', m => {
+    if (compactArt && m.smallArt) m = { ...m, art: m.smallArt };
     const prev = P.song;
     const changed = !prev || prev.playback !== m.playback || prev.title !== m.title || prev.artist !== m.artist;
     if (changed || !m.duration) cancelPreview();

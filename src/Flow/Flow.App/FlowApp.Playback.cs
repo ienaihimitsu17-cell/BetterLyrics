@@ -18,6 +18,7 @@ internal sealed partial class FlowApp
         public int Probe, LikeRequest, QueueRequest, RelatedRequest;
         public bool UpNextBusy, UpNextShown;
         public PearClient.SongRef? Info;
+        public Artwork? Sharp;
     }
 
     bool Current(TrackContext track) => !_quitting && track == _track && track.Key == Media.Current.RecordingKey;
@@ -52,22 +53,7 @@ internal sealed partial class FlowApp
         var connected = now.IsPear && !_volume.IsPear;
         _volume.Player(now.IsPear, now.Playing, changed && !refining);
         if (connected || (changed && !refining && now.IsPear)) _ = _volume.RefreshAsync(connected ? 12 : 0);
-        _lastSongMessage = new
-        {
-            type = "song",
-            playback = track.Playback,
-            title = now.Title,
-            artist = now.Artist,
-            album = now.Album,
-            art = _hiArt.TryGetValue(track.Key, out var hi) ? hi : now.Art,
-            duration = now.DurationMs,
-            position = now.PositionMs,
-            at = now.PositionAt,
-            playing = now.Playing,
-            isPear = now.IsPear,
-            palette = now.Palette,
-        };
-        Broadcast(_lastSongMessage);
+        SendSong();
 
         if (changed)
         {
@@ -94,6 +80,29 @@ internal sealed partial class FlowApp
         _wasPlaying = now.Playing;
         _pausedSince = now.Playing || string.IsNullOrEmpty(now.Title) ? null : _pausedSince ?? DateTime.UtcNow;
         UpdateTooltip(Meter.Last);
+    }
+
+    void SendSong()
+    {
+        var now = Media.Current;
+        var sharp = _track.Sharp;
+        _lastSongMessage = new
+        {
+            type = "song",
+            playback = _track.Playback,
+            title = now.Title,
+            artist = now.Artist,
+            album = now.Album,
+            art = sharp?.Full ?? now.Art,
+            smallArt = sharp?.Small ?? now.SmallArt,
+            duration = now.DurationMs,
+            position = now.PositionMs,
+            at = now.PositionAt,
+            playing = now.Playing,
+            isPear = now.IsPear,
+            palette = now.Art == null && sharp != null ? sharp.Palette : now.Palette,
+        };
+        Broadcast(_lastSongMessage);
     }
 
     // ---- safety net for the lyrics clock: compare with Pear's own clock every few seconds ----
@@ -143,9 +152,6 @@ internal sealed partial class FlowApp
     }
 
     // ---- sharp cover: Windows hands over a small thumbnail; Pear knows the full-size image ----
-    readonly Dictionary<string, string> _hiArt = [];
-    static readonly HttpClient ArtHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
-
     static bool Matches(NowPlaying now, PearClient.SongRef song)
     {
         var title = LyricsConvert.NormalizeTitle(now.Title);
@@ -185,22 +191,18 @@ internal sealed partial class FlowApp
     {
         try
         {
-            var key = track.Key;
-            if (_hiArt.ContainsKey(key)) return;
+            if (track.Sharp != null) return;
             var src = info.Image;
             if (string.IsNullOrEmpty(src)) return;
             // YouTube Music cover URLs carry their size ("=w544-h544-..."); ask for a big one.
             var m = System.Text.RegularExpressions.Regex.Match(src, @"=w\d+-h\d+");
             if (!m.Success) return; // video thumbnails (i.ytimg.com) are 16:9 with bars: keep Windows' square one
             var url = src[..m.Index] + "=w1200-h1200-l90-rj";
-            var bytes = await ArtHttp.GetByteArrayAsync(url, track.Lifetime.Token);
-            if (bytes.Length < 2000 || !Current(track)) return;
-            var name = $"hi-{Guid.NewGuid():N}.jpg";
-            await File.WriteAllBytesAsync(Path.Combine(MediaService.ArtFolder, name), bytes, track.Lifetime.Token);
-            if (!Current(track)) return;
-            _hiArt[key] = $"https://flow.art/{name}?v={DateTime.UtcNow.Ticks % 100000}";
-            if (_hiArt.Count > 40) _hiArt.Remove(_hiArt.Keys.First());
-            OnSongChanged(Media.Current);
+            var token = track.Lifetime.Token;
+            var art = await Task.Run(() => Artwork.SharpAsync(url, token), token);
+            if (art == null || !Current(track)) return;
+            track.Sharp = art;
+            SendSong();
         }
         catch (OperationCanceledException) when (!Current(track)) { }
         catch (Exception ex) { Log.Write($"sharp cover: {ex.Message}"); }

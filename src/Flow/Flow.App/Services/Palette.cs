@@ -8,7 +8,7 @@ internal static class Palette
 {
     const int N = 24;
 
-    public static async Task<string[]> FromImageAsync(byte[] image)
+    public static async Task<(string[] Palette, byte[]? Small)> DecodeAsync(byte[] image, CancellationToken ct)
     {
         try
         {
@@ -29,13 +29,41 @@ internal static class Palette
             var top = Pick(px, 0, 9);
             var mid = Pick(px, 8, 16);
             var bottom = Pick(px, 15, 24);
-            return [Hex(top), Hex(mid), Hex((bottom.R * .55, bottom.G * .55, bottom.B * .55))];
+            string[] colors = [Hex(top), Hex(mid), Hex((bottom.R * .55, bottom.G * .55, bottom.B * .55))];
+            ct.ThrowIfCancellationRequested();
+            try { return (colors, await CompactAsync(decoder)); }
+            catch (Exception ex)
+            {
+                Log.Trace($"compact cover failed: {ex.Message}");
+                return (colors, null);
+            }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             Log.Write($"palette failed: {ex.Message}");
-            return NowPlaying.DefaultPalette;
+            return (NowPlaying.DefaultPalette, null);
         }
+    }
+
+    static async Task<byte[]?> CompactAsync(BitmapDecoder decoder)
+    {
+        var longest = Math.Max(decoder.PixelWidth, decoder.PixelHeight);
+        if (longest <= 256) return null;
+        uint Scale(uint n) => (uint)Math.Max(1, Math.Round(n * 256d / longest));
+        var w = Scale(decoder.PixelWidth);
+        var h = Scale(decoder.PixelHeight);
+        var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+            new BitmapTransform { ScaledWidth = w, ScaledHeight = h, InterpolationMode = BitmapInterpolationMode.Fant },
+            ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        using var output = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, w, h, 96, 96, pixels.DetachPixelData());
+        await encoder.FlushAsync();
+        using var reader = new DataReader(output.GetInputStreamAt(0));
+        var bytes = new byte[output.Size];
+        await reader.LoadAsync((uint)bytes.Length);
+        reader.ReadBytes(bytes);
+        return bytes;
     }
 
     static (double R, double G, double B) Pick(byte[] px, int row0, int row1)

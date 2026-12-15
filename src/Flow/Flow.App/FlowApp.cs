@@ -118,6 +118,7 @@ internal sealed partial class FlowApp
         Startup.Apply(S.StartWithWindows);
 
         Media.Changed += now => OnSongChanged(now);
+        Media.ArtworkChanged += SendSong;
         Media.MetadataChanged += () => _ = IdentifyAsync(_track, recheck: true);
         WebSurface.LostSurface += OnSurfaceLost;
         WebSurface.Reshown += Replay;
@@ -165,6 +166,7 @@ internal sealed partial class FlowApp
         if (_quitting) return;
         _quitting = true;
         _track.Lifetime.Cancel();
+        Media.Stop();
         _lyricsCts?.Cancel();
         _search?.Cancel();
         Lyrics.ForgetNext();

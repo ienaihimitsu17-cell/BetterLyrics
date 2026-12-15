@@ -22,14 +22,21 @@
     el.classList.add('mood');
     el.innerHTML = '<div class="base"></div><div class="art"></div><div class="art"></div><div class="flowing"></div><div class="timed"></div><div class="grain"></div><div class="shade"></div>';
     const arts = el.querySelectorAll('.art');
-    let flip = 0, lastArt = null;
+    let flip = 0, lastArt = null, revision = 0;
     const setArt = url => {
       if (url === lastArt) return;
       lastArt = url;
+      const request = ++revision;
       if (!url) { arts.forEach(a => a.classList.remove('on')); return; }
       const css = `url("${url.replace(/"/g, '%22')}")`;
       const img = new Image();
-      img.onload = () => { flip = 1 - flip; arts[flip].style.backgroundImage = css; arts[flip].classList.add('on'); arts[1 - flip].classList.remove('on'); };
+      img.onload = () => {
+        if (request !== revision) return;
+        flip = 1 - flip;
+        arts[flip].style.backgroundImage = css;
+        arts[flip].classList.add('on');
+        arts[1 - flip].classList.remove('on');
+      };
       img.src = url;
     };
     const setTime = () => { el.querySelector('.timed').style.setProperty('--time-bg', timeOf(new Date()).bg); };

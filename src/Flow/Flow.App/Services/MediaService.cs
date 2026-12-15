@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 
@@ -18,7 +17,8 @@ internal sealed record NowPlaying(
     string[] Palette,     // three colours from the cover (top, middle, darkened bottom)
     string Source,
     bool IsPear,
-    string? VideoId = null)
+    string? VideoId = null,
+    string? SmallArt = null)
 {
     public static readonly string[] DefaultPalette = ["#E2553F", "#A83273", "#4A2384"];
     public static readonly NowPlaying Empty = new("", "", "", 0, 0, 0, false, null, DefaultPalette, "", false);
@@ -38,23 +38,32 @@ internal sealed class MediaService
 
     GlobalSystemMediaTransportControlsSessionManager? _manager;
     GlobalSystemMediaTransportControlsSession? _session;
-    string _artKey = "";
-    string? _artUrl;
-    string[] _palette = NowPlaying.DefaultPalette;
+    CancellationTokenSource? _cover;
+    IRandomAccessStreamReference? _thumbnail;
+    bool _stopped;
     readonly SemaphoreSlim _refreshGate = new(1, 1);
     int _refreshQueued, _metadataQueued;
 
     public NowPlaying Current { get; private set; } = NowPlaying.Empty;
     public event Action<NowPlaying>? Changed;
     public event Action? MetadataChanged;
+    public event Action? ArtworkChanged;
 
-    // Only the UI thread publishes snapshots, including an id resolved after the Windows sample.
-    public NowPlaying Identify(string videoId) => Current = Current with { VideoId = videoId };
-
-    void Publish(NowPlaying now, bool metadata)
+    public NowPlaying Identify(string videoId)
     {
-        // The worker may still be saving the next cover. Advance the clock and
-        // publish the corresponding tags together, on the same thread as Correct.
+        // An unknown id becoming known is still the same playback. A different
+        // known id invalidates Windows artwork even if all displayed tags match.
+        if (Current.VideoId != null && videoId != Current.VideoId)
+        {
+            Current = Current with { Art = null, SmallArt = null, Palette = NowPlaying.DefaultPalette };
+            LoadCover(_thumbnail);
+        }
+        return Current = Current with { VideoId = videoId };
+    }
+
+    void Publish(NowPlaying now, bool metadata, IRandomAccessStreamReference? thumb)
+    {
+        if (_stopped) return;
         if (now == NowPlaying.Empty) { _tlKey = ""; _modelPlaying = false; _modelPos = 0; }
         else
         {
@@ -62,14 +71,54 @@ internal sealed class MediaService
             now = now with { PositionMs = pos, PositionAt = at };
         }
         var same = now.MetadataKey == Current.MetadataKey;
-        if (same) now = now with { VideoId = Current.VideoId };
+        var load = !same || (_thumbnail == null && thumb != null);
+        if (!same || metadata || thumb != null) _thumbnail = thumb;
+        if (same) now = now with
+        {
+            VideoId = Current.VideoId, Art = Current.Art, SmallArt = Current.SmallArt, Palette = Current.Palette,
+        };
         if (now != Current)
         {
             Current = now;
             Changed?.Invoke(now);
         }
+        if (load) LoadCover(thumb);
         // Two recordings may have identical displayed metadata.
         if (metadata && same && now.IsPear) MetadataChanged?.Invoke();
+    }
+
+    void LoadCover(IRandomAccessStreamReference? thumb)
+    {
+        _cover?.Cancel();
+        _cover?.Dispose();
+        _cover = null;
+        if (thumb == null || _stopped) return;
+        var token = (_cover = new()).Token;
+        _ = Task.Run(async () =>
+        {
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                var art = await Artwork.ThumbnailAsync(thumb, token);
+                if (art == null || token.IsCancellationRequested) return;
+                UiThread.Run(() =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    // Merge into the latest sample, preserving seeks, pause and resolved video id.
+                    Current = Current with { Art = art.Full, SmallArt = art.Small, Palette = art.Palette };
+                    Log.Trace($"media: cover {Stopwatch.GetElapsedTime(started).TotalMilliseconds:0}ms");
+                    ArtworkChanged?.Invoke();
+                });
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { Log.Write($"cover read failed: {ex.Message}"); }
+        }, token);
+    }
+
+    public void Stop()
+    {
+        _stopped = true;
+        LoadCover(null);
     }
 
     public static string ArtFolder { get; } = Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "art")).FullName;
@@ -175,8 +224,14 @@ internal sealed class MediaService
                 Interlocked.Exchange(ref _refreshQueued, 0);
                 if (Interlocked.Exchange(ref _pickQueued, 0) == 1) PickSession();
                 var metadata = Interlocked.Exchange(ref _metadataQueued, 0) != 0;
-                var now = await ReadAsync();
-                UiThread.Run(() => Publish(now, metadata));
+                var started = Stopwatch.GetTimestamp();
+                var (now, thumb) = await ReadAsync();
+                var tags = Stopwatch.GetElapsedTime(started);
+                UiThread.Run(() =>
+                {
+                    if (now.MetadataKey != Current.MetadataKey) Log.Trace($"media: tags {tags.TotalMilliseconds:0}ms");
+                    Publish(now, metadata, thumb);
+                });
             }
             catch (Exception ex) { Log.Write($"media read failed: {ex.Message}"); }
             finally { _refreshGate.Release(); }
@@ -184,34 +239,28 @@ internal sealed class MediaService
     }
     int _pickQueued;
 
-    async Task<NowPlaying> ReadAsync()
+    async Task<(NowPlaying, IRandomAccessStreamReference?)> ReadAsync()
     {
         var s = _session;
-        if (s == null) return NowPlaying.Empty;
+        if (s == null) return (NowPlaying.Empty, null);
 
-        var started = Stopwatch.GetTimestamp();
         var props = await s.TryGetMediaPropertiesAsync();
         var playback = s.GetPlaybackInfo();
         var timeline = s.GetTimelineProperties();
-        if (props == null || string.IsNullOrWhiteSpace(props.Title)) return NowPlaying.Empty;
+        if (props == null || string.IsNullOrWhiteSpace(props.Title)) return (NowPlaying.Empty, null);
 
         var playing = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
         var duration = (timeline.EndTime - timeline.StartTime).TotalMilliseconds;
         var artist = string.IsNullOrWhiteSpace(props.Artist) ? props.AlbumArtist : props.Artist;
-        var key = $"{s.SourceAppUserModelId}\u0001{props.Title}\u0001{artist}\u0001{props.AlbumTitle}";
-        if (key != _artKey)
-        {
-            _artKey = key;
-            var identified = Stopwatch.GetTimestamp();
-            (_artUrl, _palette) = await SaveArtAsync(props.Thumbnail);
-            var tags = Stopwatch.GetElapsedTime(started, identified);
-            var cover = Stopwatch.GetElapsedTime(identified);
-            Log.Trace($"media: tags {tags.TotalMilliseconds:0}ms, cover {cover.TotalMilliseconds:0}ms (available={_artUrl != null})");
-        }
-
-        return new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration),
+        var now = new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration),
             (timeline.Position - timeline.StartTime).TotalMilliseconds, timeline.LastUpdatedTime.ToUnixTimeMilliseconds(),
-            playing, _artUrl, _palette, s.SourceAppUserModelId, s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
+            playing, null, NowPlaying.DefaultPalette, s.SourceAppUserModelId, s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
+        try { return (now, props.Thumbnail); }
+        catch (Exception ex)
+        {
+            Log.Trace($"thumbnail unavailable: {ex.Message}");
+            return (now, null);
+        }
     }
 
     // ---- position model ----
@@ -258,43 +307,6 @@ internal sealed class MediaService
         _modelAt = now;
         Current = Current with { PositionMs = _modelPos, PositionAt = now };
         Changed?.Invoke(Current);
-    }
-
-    /// <summary>Writes the cover to %LocalAppData%\Flow\art so screens load it by URL instead of a huge message.</summary>
-    static async Task<(string?, string[])> SaveArtAsync(IRandomAccessStreamReference? thumb)
-    {
-        if (thumb == null) return (null, NowPlaying.DefaultPalette);
-        try
-        {
-            using var stream = await thumb.OpenReadAsync();
-            if (stream.Size == 0 || stream.Size > 8_000_000) return (null, NowPlaying.DefaultPalette);
-            var buffer = new byte[stream.Size];
-            using (var reader = new DataReader(stream))
-            {
-                await reader.LoadAsync((uint)stream.Size);
-                reader.ReadBytes(buffer);
-            }
-            var name = Convert.ToHexString(SHA1.HashData(buffer))[..16] + ".img";
-            var path = Path.Combine(ArtFolder, name);
-            if (!File.Exists(path)) await File.WriteAllBytesAsync(path, buffer);
-            CleanArtFolder();
-            return ("https://flow.art/" + name, await Palette.FromImageAsync(buffer));
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"cover read failed: {ex.Message}");
-            return (null, NowPlaying.DefaultPalette);
-        }
-    }
-
-    static void CleanArtFolder()
-    {
-        try
-        {
-            foreach (var f in new DirectoryInfo(ArtFolder).GetFiles().OrderByDescending(f => f.LastWriteTimeUtc).Skip(30))
-                f.Delete();
-        }
-        catch { }
     }
 
     /// <summary>Picks the session again (after "Pear만 읽기" changed).</summary>

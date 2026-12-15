@@ -101,14 +101,15 @@
     } else { closeResults(); if (m.animate) playAnim('hiding'); }
   });
   // ---- song ----
-  P.on('song', (m, changed) => {
+  P.on('song', (m, changed, prev) => {
     $('#hcover').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('#htitle').textContent = m.title || '재생 중인 곡 없음';
     $('#hsub').textContent = m.title ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Pear에서 노래를 틀어 보세요';
     const st = $('#pearStatus');
     st.classList.toggle('ok', !!m.isPear);
     st.querySelector('span').textContent = m.isPear ? 'Pear 연결됨' : (m.title ? '다른 앱 재생 중' : 'Pear 대기 중');
-    if (changed) { renderSwatches(); $('#upnext').hidden = true; }
+    if (changed) $('#upnext').hidden = true;
+    if (changed || m.art !== prev?.art || m.palette?.join() !== prev?.palette?.join()) renderSwatches();
   });
   P.on('next', m => {
     const box = $('#upnext');
