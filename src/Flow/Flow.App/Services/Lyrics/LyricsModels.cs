@@ -10,13 +10,14 @@ internal sealed record LyricLine(double T, double E, string Text, IReadOnlyList<
 
 /// <summary>Where lyrics come from. The order and on/off state are user settings (설정 → 가사).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
-internal enum LyricsSource { LrcLib, QQ, Netease, Kugou, Amll, AppleMusic, Local }
+internal enum LyricsSource { LrcLib, QQ, Netease, Kugou, Amll, AppleMusic, Local, YouTubeMusic }
 
 internal static class LyricsSourceInfo
 {
     public static string Name(LyricsSource s) => s switch
     {
         LyricsSource.LrcLib => "LRCLIB",
+        LyricsSource.YouTubeMusic => "YouTube Music",
         LyricsSource.QQ => "QQ뮤직",
         LyricsSource.Netease => "넷이즈",
         LyricsSource.Kugou => "쿠거우",
@@ -29,6 +30,7 @@ internal static class LyricsSourceInfo
     public static string Description(LyricsSource s) => s switch
     {
         LyricsSource.LrcLib => "공개 가사 모음 · 대부분의 팝",
+        LyricsSource.YouTubeMusic => "지금 듣는 곡의 공식 가사 · 원어 그대로",
         LyricsSource.QQ => "중국 · 한국 가요 노래방 싱크",
         LyricsSource.Netease => "아시아 곡 · 번역 포함",
         LyricsSource.Kugou => "중국 곡",
@@ -39,7 +41,7 @@ internal static class LyricsSourceInfo
     };
 
     public static readonly LyricsSource[] DefaultOrder =
-        [LyricsSource.LrcLib, LyricsSource.QQ, LyricsSource.Netease, LyricsSource.Kugou, LyricsSource.Amll, LyricsSource.AppleMusic, LyricsSource.Local];
+        [LyricsSource.YouTubeMusic, LyricsSource.LrcLib, LyricsSource.QQ, LyricsSource.Netease, LyricsSource.Kugou, LyricsSource.Amll, LyricsSource.AppleMusic, LyricsSource.Local];
 }
 
 /// <summary>A found set of lyrics for one song.</summary>

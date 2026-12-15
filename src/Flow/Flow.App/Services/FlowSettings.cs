@@ -101,7 +101,9 @@ internal sealed class FlowSettings
     // ---- 가사
     public List<LyricsSource> LyricsOrder { get; set; } = [.. LyricsSourceInfo.DefaultOrder];
     public HashSet<LyricsSource> LyricsEnabled { get; set; } =
-        [LyricsSource.LrcLib, LyricsSource.QQ, LyricsSource.Netease, LyricsSource.Kugou, LyricsSource.Amll, LyricsSource.Local];
+        [LyricsSource.YouTubeMusic, LyricsSource.LrcLib, LyricsSource.QQ, LyricsSource.Netease, LyricsSource.Kugou, LyricsSource.Amll, LyricsSource.Local];
+    /// <summary>YouTube Music's own lyrics were switched on (and put first) once for older settings files.</summary>
+    public bool LyricsYouTubeAdded { get; set; }
     /// <summary>Moves every song's lyrics earlier (+) or later (−), in ms, on top of each song's own fix.</summary>
     public int LyricsGlobalOffset { get; set; }
     public bool ShowTranslation { get; set; } = true;
@@ -127,6 +129,8 @@ internal sealed class FlowSettings
     // ---- 기억
     /// <summary>The last Pear song Flow saw, for "이어서 듣기" on the main menu.</summary>
     public RecentSong? LastSong { get; set; }
+    /// <summary>최근 들은 곡: newest first, each song once.</summary>
+    public List<RecentSong> RecentSongs { get; set; } = [];
 
     [JsonIgnore] public static FlowSettings Current { get; private set; } = new();
 
@@ -151,9 +155,17 @@ internal sealed class FlowSettings
     void Repair()
     {
         LyricsOrder ??= [];
+        RecentSongs ??= [];
         LyricsEnabled ??= [];
         Hotkeys ??= [];
         ModeMonitors ??= [];
+        if (!LyricsYouTubeAdded)
+        {
+            LyricsYouTubeAdded = true;
+            LyricsOrder.Remove(LyricsSource.YouTubeMusic);
+            LyricsOrder.Insert(0, LyricsSource.YouTubeMusic);
+            LyricsEnabled.Add(LyricsSource.YouTubeMusic);
+        }
         foreach (var s in LyricsSourceInfo.DefaultOrder)
             if (!LyricsOrder.Contains(s)) LyricsOrder.Add(s);
         LyricsOrder = LyricsOrder.Distinct().ToList();

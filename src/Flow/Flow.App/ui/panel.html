@@ -128,6 +128,32 @@
   .toast { position: absolute; left: 50%; bottom: 120px; transform: translate(-50%, 12px); opacity: 0; padding: 9px 14px; border-radius: 12px; background: rgba(20,14,26,.95); font-size: 12.5px; font-weight: 700; pointer-events: none; transition: opacity .25s ease, transform .4s var(--spring); z-index: 9; white-space: nowrap; }
   .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+  /* 잠자기 타이머 */
+  .moon { height: 30px; min-width: 30px; padding: 0 8px; border-radius: 9px; gap: 5px; color: var(--sub); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .moon:hover { background: rgba(255,255,255,.12); color: var(--text); }
+  .moon.on { background: rgba(255,214,122,.18); color: #FFD27A; }
+  #sleepLeft:empty { display: none; }
+  .sleepmenu { position: absolute; top: 48px; right: 12px; width: 250px; padding: 14px; border-radius: 14px; z-index: 10;
+    background: rgba(28,20,34,.97); box-shadow: 0 16px 40px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.12); display: flex; flex-direction: column; gap: 4px;
+    animation: smIn .3s var(--spring) both; }
+  @keyframes smIn { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+  .sleepmenu b { font-size: 14px; font-weight: 900; }
+  .sleepmenu .sm-sub { font-size: 11.5px; color: var(--sub); margin-bottom: 8px; }
+  .sm-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .sm-grid button { height: 34px; border-radius: 10px; background: rgba(255,255,255,.08); font-size: 12px; font-weight: 800; white-space: nowrap; }
+  .sm-grid button:hover { background: rgba(255,255,255,.16); }
+  .sm-grid button.on { background: #FFD27A; color: #2A1A08; }
+  .sm-grid button[data-min="-1"] { grid-column: span 3; }
+  .sm-off { margin-top: 6px; height: 32px; border-radius: 10px; font-size: 12px; font-weight: 800; color: var(--sub); }
+  .sm-off:hover { background: rgba(255,255,255,.08); color: var(--text); }
+  body.light .moon:hover { background: rgba(36,22,31,.08); }
+  body.light .moon.on { background: rgba(232,160,40,.18); color: #A86A00; }
+  body.light .sleepmenu { background: rgba(255,251,248,.98); box-shadow: 0 16px 40px rgba(60,30,50,.2), inset 0 0 0 1px rgba(36,22,31,.1); }
+  body.light .sm-grid button { background: rgba(36,22,31,.06); }
+  body.light .sm-grid button:hover { background: rgba(36,22,31,.12); }
+  body.light .sm-grid button.on { background: #24161F; color: #fff; }
+  body.light .sm-off:hover { background: rgba(36,22,31,.06); }
+
   /* next to the lyrics window: it already shows the song and the controls, so the queue comes first */
   body.docked .np, body.docked .prog, body.docked .ctl, body.docked .mini { display: none !important; }
   body.docked .tab[data-tab="now"] h3:first-of-type { margin-top: 8px; }
@@ -166,6 +192,7 @@
   <div id="bg"></div>
   <header class="ph" id="ph">
     <span class="kicker"><span class="ic" id="kIc"></span><span id="kicker">지금 재생 중</span></span>
+    <button class="moon" id="sleepBtn" title="잠자기 타이머"><span id="sleepIc"></span><span id="sleepLeft"></span></button>
     <label class="sbox" id="sbox"><span id="sIc"></span><input id="q" placeholder="검색" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
     <button class="x" id="close" title="닫기 (Esc)"></button>
   </header>
@@ -200,6 +227,8 @@
     <!-- 내 음악 -->
     <section class="tab" data-tab="mine">
       <div class="liked" id="liked"><span class="li" id="likedIc"></span><div><b>좋아요 표시한 곡</b><span>내가 좋아요를 누른 노래 전부</span></div></div>
+      <h3>최근 들은 곡 <button id="allRecent" hidden>전체 보기</button></h3>
+      <div id="recent"><div class="msg">Pear에서 들은 곡이 여기 쌓여요.</div></div>
       <h3>재생목록</h3>
       <div class="grid" id="playlists"><div class="msg">불러오는 중…</div></div>
       <h3>앨범</h3>
@@ -225,6 +254,15 @@
     <button data-tab="mine"><span id="i3"></span>내 음악</button>
   </nav>
   <div class="toast" id="toast"></div>
+  <div class="sleepmenu" id="sleepMenu" hidden>
+    <b>잠자기 타이머</b>
+    <span class="sm-sub">시간이 되면 소리가 천천히 줄고 멈춰요</span>
+    <div class="sm-grid">
+      <button data-min="15">15분</button><button data-min="30">30분</button><button data-min="45">45분</button>
+      <button data-min="60">1시간</button><button data-min="90">1시간 30분</button><button data-min="-1">이 곡 끝나면</button>
+    </div>
+    <button class="sm-off" data-min="0">끄기</button>
+  </div>
 </div>
 <script src="flow.js"></script>
 <script src="player.js"></script>
@@ -244,6 +282,31 @@
   P.enableKeys(() => document.activeElement !== $('q'));
   $('sIc').innerHTML = flow.icon('search', 14, 2.2);
   $('kIc').innerHTML = flow.icon('layers', 15, 2.2);
+  $('sleepIc').innerHTML = flow.icon('moon', 15, 2.2, '잠자기 타이머');
+
+  // ---------- 잠자기 타이머 ----------
+  let sleep = { on: false }, sleepTick = 0;
+  const showSleep = () => {
+    const btn = $('sleepBtn');
+    btn.classList.toggle('on', !!sleep.on);
+    let left = '';
+    if (sleep.on && sleep.endOfSong) left = '곡 끝';
+    else if (sleep.on && sleep.endsAt) { const m = Math.max(0, Math.ceil((sleep.endsAt - Date.now()) / 60000)); left = m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60 ? (m % 60) + '분' : ''}`.trim() : `${m}분`; }
+    $('sleepLeft').textContent = left;
+    btn.title = sleep.on ? `잠자기 타이머 · ${left === '곡 끝' ? '이 곡 끝나면' : left + ' 남음'}` : '잠자기 타이머';
+    const min = sleep.endOfSong ? -1 : null;
+    document.querySelectorAll('.sm-grid button').forEach(b => b.classList.toggle('on', min != null && +b.dataset.min === min));
+  };
+  flow.on('sleep', m => { sleep = m; showSleep(); clearInterval(sleepTick); if (m.on && m.endsAt) sleepTick = setInterval(showSleep, 15000); });
+  const closeSleepMenu = () => { $('sleepMenu').hidden = true; };
+  $('sleepBtn').addEventListener('click', e => { e.stopPropagation(); $('sleepMenu').hidden = !$('sleepMenu').hidden; });
+  $('sleepMenu').addEventListener('click', e => {
+    e.stopPropagation();
+    const b = e.target.closest('[data-min]'); if (!b) return;
+    flow.send('sleep', { minutes: +b.dataset.min });
+    closeSleepMenu();
+  });
+  document.addEventListener('mousedown', e => { if (!$('sleepMenu').hidden && !e.target.closest('#sleepMenu, #sleepBtn')) closeSleepMenu(); });
   $('close').innerHTML = flow.icon('close', 14, 2.4, '닫기');
   $('back').innerHTML = `<span style="display:inline-flex;transform:scaleX(-1)">${flow.icon('chev', 16, 2.4, '뒤로')}</span>`;
   $('shuffle').innerHTML = flow.icon('shuffle', 18, 2, '섞기');
@@ -339,6 +402,20 @@
   });
   $('liked').addEventListener('click', () => openList('VLLM', '좋아요 표시한 곡', 'LM'));
 
+  // 최근 들은 곡
+  let recent = [];
+  const recentRow = (it, i) => `<div class="row${P.song && it.title === P.song.title ? ' cur' : ''}" data-r="${i}"><div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div></div>`;
+  flow.on('recent', m => {
+    recent = m.items || [];
+    $('recent').innerHTML = recent.length ? recent.slice(0, 5).map(recentRow).join('') : '<div class="msg">Pear에서 들은 곡이 여기 쌓여요.</div>';
+    $('allRecent').hidden = recent.length <= 5;
+    if (view === 'recent') renderRecent();
+  });
+  const playRecent = i => { const it = recent[i]; if (!it) return; flow.send('play', { videoId: it.videoId, playlistId: null }); toast(`${it.title} 재생`); };
+  $('recent').addEventListener('click', e => { const r = e.target.closest('[data-r]'); if (r) playRecent(+r.dataset.r); });
+  function renderRecent() { $('vsub').textContent = `${recent.length}곡`; $('vbody').innerHTML = `<div class="rlist">${recent.map(recentRow).join('')}</div>`; }
+  $('allRecent').addEventListener('click', () => { view = 'recent'; showView('최근 들은 곡', ''); $('vall').hidden = true; renderRecent(); });
+
   // ---------- sub view: list / queue / search ----------
   let view = null, list = null;
   const showView = (title, sub) => {
@@ -406,6 +483,8 @@
     const qr = e.target.closest('[data-q]');
     if (rm && qr) { flow.send('queueRemove', { index: queue[+qr.dataset.q].index }); qr.style.opacity = .3; return; }
     if (qr) { flow.send('queuePlay', { index: queue[+qr.dataset.q].index }); return; }
+    const rr = e.target.closest('[data-r]');
+    if (rr) { playRecent(+rr.dataset.r); return; }
     const lr = e.target.closest('[data-l]');
     if (lr && list) { const it = list.items[+lr.dataset.l]; flow.send('play', { videoId: it.videoId, playlistId: list.playlistId || null }); toast(`${it.title} 재생`); return; }
     const sr = e.target.closest('[data-s]');
@@ -442,7 +521,7 @@
   $('close').addEventListener('click', () => flow.send('close'));
   document.addEventListener('keydown', e => {
     if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); return; }
-    if (e.key === 'Escape' && document.activeElement !== q) { if (view) closeView(); else flow.send('close'); }
+    if (e.key === 'Escape' && document.activeElement !== q) { if (!$('sleepMenu').hidden) closeSleepMenu(); else if (view) closeView(); else flow.send('close'); }
   });
   const anim = cls => { pan.classList.remove('showing', 'hiding'); void pan.offsetWidth; pan.classList.add('ready', cls); };
   P.on('visible', m => { anim(m.value ? 'showing' : 'hiding'); if (m.value) setTimeout(() => { placePill(); lyr.relayout(); P.sync(); regions(); }, 40); });
@@ -467,6 +546,8 @@
       if (type === 'queueMove') { const [m] = Q.splice(d.from, 1); Q.splice(Math.min(d.to, Q.length), 0, m); Q = Q.map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'queueRemove') { Q = Q.filter(x => x.index !== d.index).map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'home' || type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Ditto'].map((t, i) => ({ title: t, sub: 'Artist', kind: 'song', image: [A, B, C][i % 3], videoId: 's' + i })) }, { title: '다시 듣기', items: ['드라이브', '집중 모드', 'Afterglow'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [C, A, B][i], playlistId: 'PL' + i, browseId: 'VLPL' + i })) }] }), 300);
+      if (type === 'sleep') flow.emit({ type: 'sleep', on: d.minutes !== 0, endsAt: d.minutes > 0 ? Date.now() + d.minutes * 60000 : null, endOfSong: d.minutes < 0 });
+      if (type === 'library') setTimeout(() => flow.emit({ type: 'recent', items: ['밤양갱', 'Ditto', 'Supernova', 'Hype Boy', 'OMG', '떠나', '입장정리'].map((t, i) => ({ title: t, sub: 'Artist', image: [A, B, C][i % 3], videoId: 'h' + i })) }), 150);
       if (type === 'library') setTimeout(() => flow.emit({ type: 'library', playlists: ['드라이브', '새벽 감성', '운동'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [A, B, C][i], browseId: 'VLP' + i, playlistId: 'P' + i })), albums: ['Afterglow', 'Dream'].map((t, i) => ({ title: t, sub: '앨범', kind: 'album', image: [C, A][i], browseId: 'MPRE' + i })) }), 200);
       if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', browseId: d.browseId, title: d.title, sub: '재생목록', playlistId: d.playlistId || 'PLX', items: Array.from({ length: 8 }, (_, i) => ({ title: '곡 ' + (i + 1), sub: 'Artist', image: [A, B, C][i % 3], videoId: 'l' + i, duration: '3:0' + i })) }), 200);
       if (type === 'search') setTimeout(() => flow.emit({ type: 'results', query: d.q, items: [{ title: d.q, sub: 'Artist', image: A, videoId: 'r1', kind: '노래', duration: '3:10' }, { title: d.q + ' 모음', sub: 'Flow', image: B, playlistId: 'r2', kind: '재생목록' }] }), 200);

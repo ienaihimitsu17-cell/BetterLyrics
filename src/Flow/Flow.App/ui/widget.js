@@ -32,13 +32,13 @@
     let fullCfg;
     if (card.dataset.size === 'large' && !expanded) {
       const size = Math.round(Math.max(20, Math.min(34, h / 10.5, wpx / 13)) * f);
-      fullCfg = { size, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: Math.round(size * .45), minFit: .62, extra: true, wrap: true };
+      fullCfg = { size, before: 2, after: 4, dim: .8, above: [.5, .3], below: [.55, .4, .28, .16], blur: [0, .5, 1, 1.5], align: 'center', centerAt: .34, gap: Math.round(size * .45), minFit: .62, extra: true, wrap: true, scroll: true };
     } else {
       // current line + the next one, as big as the space allows
       const size = Math.round(Math.max(14, Math.min(26, (h - 4) / 2.42, wpx / 16)) * f);
       const two = size * 1.3 * 1.86 + 4 <= h + 1;
       fullCfg = two
-        ? { size, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false, wrap: size * 1.3 * 2.8 + 4 <= h + 1 }
+        ? { size, before: 0, after: 1, dim: .86, above: [.45], below: [.42], blur: [0], align: 'top', gap: 4, minFit: .78, extra: false, wrap: size * 1.3 * 2.8 + 4 <= h + 1, scroll: true }
         : { size: Math.min(size, Math.floor(h / 1.32)), before: 0, after: 0, dim: .86, above: [], below: [], align: 'center', centerAt: .5, gap: 4, minFit: .72, extra: false };
     }
     if (!h) return;

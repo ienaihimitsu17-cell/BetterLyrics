@@ -112,6 +112,19 @@ internal sealed class FlowApp
             else _home?.Show(new { type = "intro" });
         }
 
+        // YouTube Music's own lyrics: found by the playing video (from Pear), so they are always this recording
+        Services.Lyrics.YouTubeMusicSource.CurrentVideoId = async (q, ct) =>
+        {
+            if (!Media.Current.IsPear) return null;
+            for (var i = 0; i < 8; i++) // Pear may still be on the previous song for a moment
+            {
+                if (await Pear.CurrentSongAsync() is { } got && SameTitle(got.Title, q.Title)) return got.VideoId;
+                await Task.Delay(400, ct);
+            }
+            return null;
+        };
+        Services.Lyrics.YouTubeMusicSource.LyricsPageId = Pear.LyricsPageIdAsync;
+
         await Media.StartAsync();
         _ = RefreshVolumeAsync();
         StartVolumePolling();
@@ -144,6 +157,7 @@ internal sealed class FlowApp
         if (_lastLyricsMessage != null) surface.Post(_lastLyricsMessage);
         if (_lastVolumeMessage != null) surface.Post(_lastVolumeMessage);
         if (_lastLikedMessage != null) surface.Post(_lastLikedMessage);
+        surface.Post(SleepMessage());
     }
 
     object ThemeMessage() => new
@@ -413,6 +427,84 @@ internal sealed class FlowApp
     }
 
     /// <summary>Saves Pear's current song (with its id) for "이어서 듣기", and sends what plays next.</summary>
+    const int MaxRecent = 50;
+
+    /// <summary>최근 들은 곡 for the music panel's 내 음악.</summary>
+    public void SendRecent(WebSurface to) =>
+        to.Post(new { type = "recent", items = S.RecentSongs.Select(r => new { title = r.Title, sub = r.Artist, image = r.Image, videoId = r.VideoId }).ToArray() });
+
+    // ---------------------------------------------------------------- 잠자기 타이머
+    // After the chosen time (or at the end of this song) the music fades out over a few seconds and pauses;
+    // the volume is then put back, so the next play starts as loud as before.
+    DateTime? _sleepAt;
+    bool _sleepEndOfSong;
+    string? _sleepSongKey;
+    int? _sleepFadeFrom;
+    const double SleepFadeSeconds = 8;
+
+    /// <summary>minutes &gt; 0: after that long; -1: when this song ends; 0: off.</summary>
+    public void SetSleep(int minutes)
+    {
+        StopSleepFade();
+        _sleepEndOfSong = minutes < 0;
+        _sleepAt = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
+        _sleepSongKey = minutes < 0 ? Media.Current.Key : null;
+        Log.Write(minutes == 0 ? "sleep timer off" : minutes < 0 ? "sleep timer: end of this song" : $"sleep timer: {minutes} min");
+        PushSleep();
+        if (minutes != 0) Broadcast(new { type = "toast", text = minutes < 0 ? "이 곡이 끝나면 멈춰요" : $"{minutes}분 뒤에 멈춰요" });
+    }
+
+    object SleepMessage() => new
+    {
+        type = "sleep",
+        on = _sleepAt != null || _sleepEndOfSong,
+        endsAt = _sleepAt is { } at ? (double?)new DateTimeOffset(at, TimeSpan.Zero).ToUnixTimeMilliseconds() : null,
+        endOfSong = _sleepEndOfSong,
+    };
+
+    void PushSleep() => Broadcast(SleepMessage());
+
+    int SleepMinutesLeft => _sleepAt is { } at ? (int)Math.Ceiling((at - DateTime.UtcNow).TotalMinutes) : 0;
+
+    /// <summary>Once a second (from ModeTick).</summary>
+    void SleepTick()
+    {
+        if (_sleepAt == null && !_sleepEndOfSong) return;
+        var now = Media.Current;
+        double left;
+        if (_sleepEndOfSong)
+        {
+            if (now.Key != _sleepSongKey) left = 0; // the next song already began: stop right away
+            else left = now.DurationMs > 0 ? (now.DurationMs - Media.PositionNow()) / 1000 : double.MaxValue;
+        }
+        else left = (_sleepAt!.Value - DateTime.UtcNow).TotalSeconds;
+
+        if (left > SleepFadeSeconds) return;
+        if (now.Playing && left > 0.9 && PearVolume && _vol is int v)
+        {
+            _sleepFadeFrom ??= v;
+            _ownVolumeUntil = DateTime.UtcNow.AddSeconds(3); // the fading level is not the user's volume
+            _ = SendVolumeAsync((int)Math.Round(_sleepFadeFrom.Value * Math.Clamp((left - 0.9) / (SleepFadeSeconds - 0.9), 0, 1)));
+            return;
+        }
+        if (left > 0.9) return;
+        // time: pause, then put the volume back
+        _sleepAt = null;
+        _sleepEndOfSong = false;
+        Log.Write("sleep timer: paused");
+        if (now.Playing) _ = Media.TogglePlayAsync();
+        UiThread.After(TimeSpan.FromSeconds(1.2), StopSleepFade);
+        PushSleep();
+    }
+
+    void StopSleepFade()
+    {
+        if (_sleepFadeFrom is not int from) return;
+        _sleepFadeFrom = null;
+        _ownVolumeUntil = DateTime.UtcNow.AddSeconds(3);
+        _ = SendVolumeAsync(from);
+    }
+
     async Task RememberSongAsync()
     {
         await Task.Delay(1500); // Pear updates its song info a moment after the media session
@@ -420,7 +512,11 @@ internal sealed class FlowApp
         if (song != null)
         {
             S.LastSong = new RecentSong(song.VideoId, song.Title, song.Artist, song.Image);
+            S.RecentSongs.RemoveAll(r => r.VideoId == song.VideoId);
+            S.RecentSongs.Insert(0, S.LastSong);
+            if (S.RecentSongs.Count > MaxRecent) S.RecentSongs.RemoveRange(MaxRecent, S.RecentSongs.Count - MaxRecent);
             FlowSettings.Save();
+            if (_panel is { IsClosed: false }) SendRecent(_panel);
         }
         var next = await Pear.NextSongAsync();
         Broadcast(new { type = "next", title = next?.Title, artist = next?.Artist, image = next?.Image });
@@ -633,6 +729,7 @@ internal sealed class FlowApp
             case "openFix": ShowLyricsFix(null); return true;
             case "openLyricsWindow": OpenLyricsWindow(); return true;
             case "openPanel": TogglePanel("now"); return true;
+            case "sleep" when msg.TryGetProperty("minutes", out var sm) && sm.TryGetInt32(out var minutes): SetSleep(minutes); return true;
             case "openHome": ShowHome(); return true;
             case "pearShow": PearProcess.Show(); return true;
             case "showWidget": ShowWidget(); return true;
@@ -810,6 +907,7 @@ internal sealed class FlowApp
         object[] Items(MusicPage? page) => page?.Shelves.SelectMany(sh => sh.Items)
             .Where(i => i.BrowseId != null && i.BrowseId != "VLLM" && i.PlaylistId != "LM").Take(60).Select(ItemJson).ToArray() ?? [];
         to.Post(new { type = "library", playlists = Items(p), albums = Items(a), error = p == null && a == null });
+        SendRecent(to);
     }
 
     static object ItemJson(MusicItem i) => new
@@ -1041,6 +1139,7 @@ internal sealed class FlowApp
     /// <summary>Once a second: full-screen apps, being away, and "일시정지하면 위젯 숨기기".</summary>
     void ModeTick()
     {
+        SleepTick();
         var fsNow = Screens.OwnWindowInFront() ? _fullscreen : Screens.FullscreenScreen();
         var fsChanged = fsNow?.Device != _fullscreen?.Device;
         _fullscreen = fsNow;
@@ -1451,7 +1550,25 @@ internal sealed class FlowApp
         _tray?.SetTooltip($"Flow — {song}\n모드 {_applied} · {usage.Short}");
     }
 
-    enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit, HideWidget, Panel }
+    enum Cmd { Home = 1, ModeA, ModeB, ModeC, ModeD, Auto, HideAll, Lock, Small, Normal, Large, StyleCover, StyleAlbum, StyleMinimal, StyleGlass, Reset, LyricsWindow, Fix, Settings, Tour, Usage, Logs, Quit, HideWidget, Panel,
+        SleepOff, Sleep15, Sleep30, Sleep45, Sleep60, Sleep90, SleepSong }
+
+    Services.MenuItem SleepMenu()
+    {
+        var on = _sleepAt != null || _sleepEndOfSong;
+        var title = _sleepEndOfSong ? "잠자기 타이머 · 이 곡 끝나면" : _sleepAt != null ? $"잠자기 타이머 · {SleepMinutesLeft}분 남음" : "잠자기 타이머";
+        return new(0, title, on, Children: new Services.MenuItem[]
+        {
+            new((int)Cmd.Sleep15, "15분 뒤"),
+            new((int)Cmd.Sleep30, "30분 뒤"),
+            new((int)Cmd.Sleep45, "45분 뒤"),
+            new((int)Cmd.Sleep60, "1시간 뒤"),
+            new((int)Cmd.Sleep90, "1시간 30분 뒤"),
+            new((int)Cmd.SleepSong, "이 곡 끝나면", _sleepEndOfSong),
+            Services.MenuItem.Separator,
+            new((int)Cmd.SleepOff, "끄기", !on, Enabled: on),
+        });
+    }
 
     static string Key(string action) => FlowSettings.Current.Hotkeys.TryGetValue(action, out var k) && k.Length > 0 ? "\t" + k : "";
 
@@ -1481,6 +1598,7 @@ internal sealed class FlowApp
             new((int)Cmd.Panel, "음악 패널 (대기열 · 내 음악)"),
             new((int)Cmd.LyricsWindow, "가사 창 열기"),
             new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"),
+            SleepMenu(),
             Services.MenuItem.Separator,
             new(0, "모드", Children: new Services.MenuItem[]
             {
@@ -1506,6 +1624,7 @@ internal sealed class FlowApp
         {
             new((int)Cmd.Home, "메인 메뉴 열기"),
             new((int)Cmd.Panel, "음악 패널"),
+            SleepMenu(),
             Services.MenuItem.Separator,
             new((int)Cmd.Auto, "자동으로 돌아가기", S.AutoMode),
             new((int)Cmd.ModeA, "A 감상형" + Key("modeA"), _applied == "A"),
@@ -1562,6 +1681,13 @@ internal sealed class FlowApp
             case Cmd.Quit: Quit(); break;
             case Cmd.HideWidget: HideWidget(); break;
             case Cmd.Panel: TogglePanel("now"); break;
+            case Cmd.SleepOff: SetSleep(0); break;
+            case Cmd.Sleep15: SetSleep(15); break;
+            case Cmd.Sleep30: SetSleep(30); break;
+            case Cmd.Sleep45: SetSleep(45); break;
+            case Cmd.Sleep60: SetSleep(60); break;
+            case Cmd.Sleep90: SetSleep(90); break;
+            case Cmd.SleepSong: SetSleep(-1); break;
         }
     }
 

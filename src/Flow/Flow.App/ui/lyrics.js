@@ -52,7 +52,69 @@
         if (!line || !(line.t >= 0)) return;
         e.stopPropagation();
         flow.player?.seekTo(Math.max(0, line.t - this.offset));
+        if (this.browse) this.endBrowse(); // jumped there: follow the song again from that line
       });
+
+      // cfg.scroll: the wheel scrolls through the lyrics; a few seconds after the last move (or a click on
+      // "지금 가사로") the view glides back to the line being sung. Unsynced lyrics just stay where scrolled.
+      this.browse = null;
+      this.returnTimer = 0;
+      stack.addEventListener('wheel', e => {
+        if (!this.cfg.scroll || !this.els.length || this.status) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const cur = Math.max(0, Math.min(this.plain ? 0 : this.index, this.els.length - 1));
+        if (!this.browse) { this.browse = { y: this.docTop(cur) }; stack.classList.add('browsing'); }
+        const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * stack.clientHeight : e.deltaY;
+        const H = stack.clientHeight;
+        this.browse.y = Math.max(-H * .35, Math.min(this.docHeight(cur) - H * .3, this.browse.y + dy));
+        this.place(this.index, 'scroll');
+        this.armReturn(2600);
+      }, { passive: false });
+      stack.addEventListener('mousemove', () => { if (this.browse) this.armReturn(2600); });
+      stack.addEventListener('mouseleave', () => { if (this.browse) this.armReturn(1200); });
+    }
+
+    armReturn(ms) {
+      clearTimeout(this.returnTimer);
+      if (this.plain) return; // nothing is being sung: stay where the reader is
+      this.returnTimer = setTimeout(() => this.endBrowse(), ms);
+    }
+
+    /** Back to following the song: the view glides to the current line. */
+    endBrowse() {
+      clearTimeout(this.returnTimer);
+      if (!this.browse) return;
+      this.browse = null;
+      this.stack.classList.remove('browsing');
+      this.place(this.plain ? 0 : this.index, true);
+    }
+
+    /** Scale of line i while line `cur` is the current one. */
+    scaleAt(i, cur) { return (i === cur && !this.plain ? 1 : this.cfg.dim) * (this.fits[i] ?? 1); }
+
+    /** Top of line `cur` measured from the top of the whole text (all lines stacked). */
+    docTop(cur) {
+      const gap = this.cfg.gap ?? 6;
+      let y = 0;
+      for (let i = 0; i < cur; i++) y += (this.heights[i] || 0) * this.scaleAt(i, cur) + gap;
+      return y - this.anchor(cur);
+    }
+
+    docHeight(cur) {
+      const gap = this.cfg.gap ?? 6;
+      let y = 0;
+      for (let i = 0; i < this.els.length; i++) y += (this.heights[i] || 0) * this.scaleAt(i, cur) + gap;
+      return y;
+    }
+
+    /** Where (from the top of the box) the current line sits when following the song. */
+    anchor(cur) {
+      const c = this.cfg, gap = c.gap ?? 6, H = this.stack.clientHeight;
+      if (c.align === 'center') return Math.max(0, H * (c.centerAt ?? .38) - (this.heights[cur] || 0) / 2);
+      let y0 = 0;
+      for (let r = -1; r >= -c.before && cur + r >= 0; r--) y0 += (this.heights[cur + r] || 0) * this.scaleAt(cur + r, cur) + gap;
+      return y0;
     }
 
     configure(cfg) { this.cfg = { ...this.cfg, ...cfg }; this.build(); }
@@ -78,7 +140,10 @@
       this.anims.forEach(a => a.cancel());
       this.anims = [];
       this.index = -2;
+      this.browse = null;
+      clearTimeout(this.returnTimer);
       const s = this.stack;
+      s.classList.remove('browsing');
       s.replaceChildren();
       s.style.setProperty('--size', this.cfg.size + 'px');
       let items;
@@ -119,6 +184,15 @@
         s.append(el);
         return el;
       });
+      if (this.cfg.scroll && !this.plain) {
+        const back = document.createElement('button');
+        back.className = 'lyr-back';
+        back.innerHTML = (flow.icon ? flow.icon('chev', 12, 2.6) : '') + '지금 가사로';
+        back.title = '지금 부르는 줄로 돌아가기';
+        back.addEventListener('click', e => { e.stopPropagation(); this.endBrowse(); });
+        back.addEventListener('mousedown', e => e.preventDefault());
+        s.append(back);
+      }
       this.measure();
       if (this.plain) {
         this.place(0, false);
@@ -148,6 +222,26 @@
       const c = this.cfg, gap = c.gap ?? 6, H = this.stack.clientHeight, W = this.stack.clientWidth;
       if (!this.els.length) return;
       const cur = Math.max(0, Math.min(idx, this.els.length - 1));
+      if (this.browse) {
+        // scrolling with the wheel: every line in its place in the whole text, readable, none blurred
+        let y = -this.browse.y;
+        this.els.forEach((el, i) => {
+          const sc = this.scaleAt(i, cur), h = (this.heights[i] || 0) * sc;
+          const ty = y;
+          if (i === cur) this.stack.classList.toggle('cur-above', ty < 0);
+          y += h + gap;
+          const inView = ty + h > -10 && ty < H + 10;
+          const op = !inView ? 0 : this.plain || i === cur ? 1 : i < cur ? .5 : .66;
+          const tx = c.hAlign === 'center' ? Math.max(0, (W - (this.widths[i] || 0) * sc) / 2) : 0;
+          el.style.transition = animate === 'scroll' ? 'transform .22s cubic-bezier(.2, .8, .3, 1), opacity .2s ease, filter .2s ease' : animate ? `transform .7s ${SPRING}, opacity .4s ease, filter .4s ease` : 'none';
+          el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+          el.style.opacity = op;
+          el.style.pointerEvents = op > 0 ? '' : 'none';
+          el.style.filter = '';
+          if (!this.plain) { el.classList.toggle('done', i < idx); el.classList.toggle('on', i === idx); }
+        });
+        return;
+      }
       const scaleOf = r => (r === 0 ? 1 : c.dim) * (this.fits[cur + r] ?? 1);
       const hOf = r => (this.heights[cur + r] ?? 0) * scaleOf(r);
       let y0 = 0;

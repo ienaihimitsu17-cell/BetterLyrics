@@ -156,6 +156,10 @@ internal sealed class PearClient
     public async Task<(string? Related, string? Artist)?> WatchNextAsync(string videoId) =>
         await PostJsonAsync("/api/v1/watch-next", new Dictionary<string, string> { ["videoId"] = videoId }) is { } r ? YtMusicParser.ParseWatchNext(r) : null;
 
+    /// <summary>The id of the song's lyrics page in YouTube Music ("MPLYt…"), or null when it has none.</summary>
+    public async Task<string?> LyricsPageIdAsync(string videoId) =>
+        await PostJsonAsync("/api/v1/watch-next", new Dictionary<string, string> { ["videoId"] = videoId }) is { } r ? Lyrics.YouTubeMusicSource.LyricsTab(r) : null;
+
     /// <summary>Asks Pear to quit (used when "Flow와 같이 켜고 끄기" is on).</summary>
     public async Task QuitAsync()
     {

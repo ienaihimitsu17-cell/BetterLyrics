@@ -38,6 +38,7 @@ internal sealed partial class LyricsService
             [LyricsSource.Kugou] = new KugouSource(),
             [LyricsSource.Amll] = new AmllSource(),
             [LyricsSource.Local] = new LocalSource(),
+            [LyricsSource.YouTubeMusic] = new YouTubeMusicSource(),
         };
         try { _prefs = File.Exists(PrefsPath) ? JsonSerializer.Deserialize<Prefs>(File.ReadAllText(PrefsPath)) ?? new() : new(); }
         catch (Exception) { _prefs = new(); }
@@ -102,6 +103,9 @@ internal sealed partial class LyricsService
         var best = lists.SelectMany(x => x)
             .Where(x => x.r.Score >= .62)
             .Where(x => !IsRomanized(x.r, q)) // a Korean/Japanese song written out in Latin letters is not its lyrics
+            // a different length and a name that only half matches: most likely another song with the same title
+            // ("떠나" by someone else). No lyrics is better than the wrong ones; 가사 고치기 still lists it.
+            .Where(x => !(Fit(x.r, q) == "다름" && x.r.Score < .95))
             .Select(x => (x.r, rank: Rank(x.r, q, x.i)))
             .OrderByDescending(x => x.rank)
             .FirstOrDefault();
@@ -118,6 +122,7 @@ internal sealed partial class LyricsService
         if (r.Synced) rank += 100;
         if (r.WordSynced) rank += 10;
         if (r.Source == LyricsSource.Local) rank += 60; // the user's own lyric files come first
+        if (r.Source == LyricsSource.YouTubeMusic) rank += 45; // the playing recording's own lyrics, no guessing by name
         rank += Fit(r, q) switch { "맞음" => 40, "모름" => 14, "조금 다름" => 6, _ => -35 };
         rank += ScriptBonus(r, q);
         return rank;
@@ -321,7 +326,7 @@ internal sealed partial class LyricsService
 
     public static string CacheFolder => Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "lyrics")).FullName;
     static string Hash(string key) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(key)))[..20];
-    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".v2.json"); // v2: chosen by fit, not source order
+    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".v3.json"); // v3: YouTube Music's own lyrics first, romanized versions left out
     static string PickFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".pick.json");
 
     static LyricsResult? ReadCache(string key)
