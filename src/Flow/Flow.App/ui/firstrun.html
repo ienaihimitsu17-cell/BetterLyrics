@@ -190,10 +190,10 @@
   flow.player.on('visible', m => { if (!m.value) anim('hiding'); else if (!card.classList.contains('intro')) card.classList.add('ready'); });
   const regions = () => {
     const r = card.getBoundingClientRect();
-    const rect = el => { const q = el.getBoundingClientRect(); return [q.left, q.top, q.width, q.height]; };
-    const vis = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
-    flow.send('regions', { drag: [[r.left, r.top, r.width, 70]], nodrag: [...document.querySelectorAll('button, .tog')].filter(vis).map(rect) });
+    flow.player.regions([[r.left, r.top, r.width, 70]], [...card.querySelectorAll('button, .tog, label')]);
   };
+  window.addEventListener('resize', regions);
+  card.addEventListener('animationend', e => { if (e.target === card) regions(); });
   setTimeout(regions, 100);
   new MutationObserver(() => setTimeout(regions, 350)).observe(card, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
 

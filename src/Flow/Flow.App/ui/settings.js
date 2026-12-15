@@ -20,8 +20,7 @@
     page = id;
     $$('.nav').forEach(n => n.classList.toggle('on', n.dataset.go === id));
     $$('.page').forEach(p => p.classList.toggle('on', p.dataset.page === id));
-    setTimeout(regions, 30);
-    setTimeout(regions, 300);
+    requestAnimationFrame(regions);
   };
   flow.on('page', m => go(m.value));
 
@@ -366,14 +365,19 @@
     const drag = [[side.left, side.top, side.width, Math.min(56, $('#nav').getBoundingClientRect().top - side.top)]];
     // After scrolling, settings controls move through the old title drag area.
     const active = $('.page.on');
-    if (!active?.scrollTop) drag.push([main.left, main.top, main.width, 64]);
-    const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
-    const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
-    const nodrag = $$('button, input, .tog, .slider, .pills').filter(visible).map(rect);
-    flow.send('regions', { drag, nodrag });
+    if (active && !active.scrollTop && !active.getAnimations().some(a => a.transitionProperty === 'transform')) {
+      // On narrow screens the first controls can begin inside the usual 64 px title area.
+      const heading = active.querySelector(':scope > h1, :scope > .h1row');
+      const height = heading ? Math.min(64, heading.getBoundingClientRect().bottom - main.top) : 64;
+      drag.push([main.left, main.top, main.width, height]);
+    }
+    P.regions(drag, $$('button, input, .tog, .slider, .pills, .src .hd'));
   }
   window.addEventListener('resize', regions);
   $$('.page').forEach(el => {
+    el.addEventListener('transitionend', e => {
+      if (e.target === el && e.propertyName === 'transform' && el.classList.contains('on')) regions();
+    });
     let atTop = true;
     el.addEventListener('scroll', () => {
       const top = el.scrollTop === 0;

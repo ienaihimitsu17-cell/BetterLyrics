@@ -146,9 +146,13 @@
     document.body.classList.toggle('up', level === 1);
     document.body.classList.toggle('wide', width >= (drag?.horizontal ? (wide ? 514 : 526) : 520));
     (level ? three : one).relayout();
+    reportRegions();
+  }
+  function reportRegions() {
     // Capture keeps delivering moves. Only the final hit targets need to cross the bridge.
     if (!drag?.horizontal) P.regions([strip], [$('hl'), $('hr'), $('ht'), ...document.querySelectorAll('.seek')]);
   }
+  P.watchSeekLabels(reportRegions);
   function schedule() {
     if (!layoutFrame) layoutFrame = requestAnimationFrame(layout);
   }

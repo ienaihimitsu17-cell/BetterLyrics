@@ -585,9 +585,13 @@
   });
   pan.addEventListener('animationend', e => { if (e.target === pan) regions(); });
   function regions() {
-    const r = $('ph').getBoundingClientRect();
-    flow.send('regions', { drag: [[r.left, r.top, r.width, r.height]], nodrag: [...document.querySelectorAll('.ph button, .ph .sbox')].map(el => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }) });
+    // Search expansion moves both adjacent buttons. Don't send a new layout every frame.
+    const moving = $('sbox').getAnimations().some(a => a.transitionProperty === 'width');
+    P.regions(moving ? [] : [$('ph')], [...document.querySelectorAll('.ph button, .ph .sbox')]);
   }
+  for (const event of ['transitionrun', 'transitionend', 'transitioncancel'])
+    $('sbox').addEventListener(event, e => { if (e.propertyName === 'width') regions(); });
+  new ResizeObserver(regions).observe($('sleepLeft'));
   window.addEventListener('resize', regions);
 
   if (flow.demo) {

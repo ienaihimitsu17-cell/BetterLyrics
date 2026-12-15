@@ -70,17 +70,15 @@
   P.on('theme', (t, prev) => { if (t.textSize !== prev.textSize) fitLyrics(); });
 
   // ---------- song ----------
-  P.on('song', (m, changed) => {
+  P.on('song', (m, changed, prev) => {
     flow.applyPalette(card, m.palette);
     const bgImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     document.querySelectorAll('.cover').forEach(c => c.style.backgroundImage = bgImage);
     $('title').textContent = m.title || '재생 중인 곡 없음';
     $('artist').textContent = m.artist || '';
     $('subSmall').textContent = [m.title, m.artist].filter(Boolean).join(' · ') || '재생 중인 곡 없음';
-    if (changed) {
-      $('upnext').classList.remove('on');
-      setTimeout(reportRegions, 50);
-    }
+    if (changed) $('upnext').classList.remove('on');
+    if (changed || m.isPear !== prev?.isPear) requestAnimationFrame(reportRegions);
   });
 
   // ---------- look ----------
@@ -296,6 +294,8 @@
       h: Math.max(h, card.offsetHeight, envelope?.h || 0), until,
     };
     sendShape();
+    // The old card's caption would intercept controls sliding through it.
+    P.regions([], []);
     clearTimeout(shapeTimer);
     shapeTimer = setTimeout(() => {
       envelope = null;
@@ -327,10 +327,12 @@
 
   function reportRegions() {
     sendShape();
+    if (envelope || sizing || card.classList.contains('intro')) return;
     const buttons = [...document.querySelectorAll('button, .seek, .volbar, .cover, .edge, .lyr-hit')];
     const drag = look.locked || look.modeC ? [] : [card];
     P.regions(drag, look.locked ? [card, $('bartop')] : [...buttons, $('bartop')]);
   }
+  P.watchSeekLabels(reportRegions);
   window.addEventListener('resize', () => { if (!sizing) { fitLyrics(); reportRegions(); } });
 
   // For the tour: where things are.

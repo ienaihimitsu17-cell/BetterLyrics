@@ -463,10 +463,42 @@
   };
 
   // ---- grab areas ----
-  /** Tells Flow which parts move the window (drag) and which are buttons (nodrag). Rects in CSS px. */
+  // The time labels can gain or lose a digit without resizing the window.
+  // Watch those labels, not the animated or user-resized track itself.
+  P.watchSeekLabels = report => {
+    const observer = new ResizeObserver(() => { if (P.visible) report(); });
+    document.querySelectorAll('.pcur, .pdur').forEach(el => observer.observe(el));
+  };
+
+  // WM_NCHITTEST runs before the browser sees the press. Include the hit
+  // surfaces outside the layout box, even before the first hover.
+  function hitRect(el) {
+    const r = el.getBoundingClientRect();
+    const grow = (parseFloat(getComputedStyle(el).getPropertyValue('--hover-scale')) - 1) / 2 || 0;
+    let x = grow * r.width, y = grow * r.height;
+    if (el.matches('.seek, .volbar')) {
+      // The track grows by 1 px on each side on hover. Keep the full pseudo-element too.
+      const pad = -parseFloat(getComputedStyle(el, '::before').top);
+      y = (pad + Math.max(0, (6 - el.offsetHeight) / 2)) * (el.currentCSSZoom || 1);
+    } else if (el.matches('.slider')) {
+      x = 9; // 14 px knob, scaled to 115% at the endpoints
+    }
+    const left = Math.floor(r.left - x), top = Math.floor(r.top - y);
+    return [left, top, Math.ceil(r.right + x) - left, Math.ceil(r.bottom + y) - top];
+  }
   P.regions = (drag, nodrag) => {
-    const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
-    const shown = el => { if (!el || !el.getClientRects().length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.pointerEvents !== 'none' && cs.display !== 'none'; };
-    flow.send('regions', { drag: drag.filter(shown).map(rect), nodrag: nodrag.filter(shown).map(rect) });
+    const rect = el => {
+      if (Array.isArray(el)) return el; // partial title bars
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height];
+    };
+    const shown = el => {
+      if (Array.isArray(el)) return true;
+      if (!el?.getClientRects().length) return false;
+      const cs = getComputedStyle(el);
+      return cs.visibility !== 'hidden' && cs.pointerEvents !== 'none';
+    };
+    const areas = drag.filter(shown).map(rect);
+    flow.send('regions', { drag: areas, nodrag: areas.length ? nodrag.filter(shown).map(hitRect) : [] });
   };
 })();

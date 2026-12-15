@@ -147,19 +147,34 @@
     isl.style.left = Math.round((innerWidth - w) / 2) + 'px';
     isl.classList.toggle('big', v === 'player');
     sendShape(v ? 500 : 0);
-    clearTimeout(regT); regT = setTimeout(sendRegions, 650);
+    // Stale pill coordinates can cover the player's controls during expansion.
+    const motion = isl.getAnimations();
+    if (motion.length) {
+      P.regions([], []);
+      pending = motion;
+      Promise.allSettled(motion.map(a => a.finished)).then(() => {
+        if (pending === motion) sendRegions();
+      });
+    } else sendRegions();
     if (!v) { clearTimeout(idleT); idleT = setTimeout(() => { if (!view()) flow.send('idle'); }, 420); }
   }
-  let idleT = 0, regT = 0;
+  let idleT = 0, pending = null;
   // grab the island anywhere but its buttons and bars to move it (Flow snaps it to the nearest resting spot)
   function sendRegions() {
+    pending = null;
     const v = view();
     if (!v) { P.regions([], []); return; }
     // Refit once at the final width, including when returning from a flash.
     if (P.visible && (v === 'pill' || v === 'player')) (v === 'pill' ? pill : big).relayout();
-    P.regions([isl], [...isl.querySelectorAll('.part.on button, .part.on .bar, .part.on .cv, #player .stack')]);
+    P.regions([isl], [...isl.querySelectorAll('.part.on button, .part.on .bar, .part.on .cv, .part.on .stack')]);
   }
-  flow.on('anchor', m => { document.body.classList.toggle('bottom', !!m.bottom); sendShape(500); }); 
+  flow.on('anchor', m => {
+    document.body.classList.toggle('bottom', !!m.bottom);
+    sendShape(500);
+    if (!pending) sendRegions();
+  });
+  window.addEventListener('resize', () => { if (view()) render(); });
+  P.watchSeekLabels(() => { if (!pending && view() === 'player') sendRegions(); });
 
   // Measure the rendered words (including duets and word spacing) or the actual title span.
   // Allow for 22 px padding, a 24 px cover, two 10 px gaps, a 13 px equalizer and 4 px of slack.
@@ -179,7 +194,8 @@
   document.fonts.addEventListener('loadingdone', fitPill);
 
   // ---------- song ----------
-  P.on('song', (m, changed) => {
+  P.on('song', (m, changed, prev) => {
+    if (!pending && view() === 'player' && m.isPear !== prev?.isPear) sendRegions();
     flow.applyPalette(document.body, m.palette);
     const bg = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('pcv').style.backgroundImage = $('cv').style.backgroundImage = bg;

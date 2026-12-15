@@ -331,13 +331,13 @@
   $('#hcover').addEventListener('dblclick', () => flow.send('toggle'));
 
   // ---- grab area: the header, except the search box and buttons ----
-  const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
   function regions() {
     if (win.classList.contains('intro') || win.classList.contains('showing')) return; // wait for animationend
-    const nodrag = [...$$('.top button, .top .search'), ...(results.hidden ? [] : [results])].map(rect);
-    flow.send('regions', { drag: [rect($('#top'))], nodrag });
+    P.regions([$('#top')], $$('.top button, .top .search, #results'));
   }
-  new ResizeObserver(regions).observe(win);
+  const headerSize = new ResizeObserver(regions);
+  headerSize.observe(win);
+  headerSize.observe($('#pearStatus')); // moves the search field when the player changes
   // A proportional resize can change zoom without changing the layout box.
   window.addEventListener('resize', regions);
 

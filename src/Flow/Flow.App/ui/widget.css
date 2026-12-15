@@ -58,12 +58,13 @@
 
 /* ---------- shared pieces ---------- */
 .cover {
+  --hover-scale: 1.04;
   flex: none; border-radius: var(--cover-r); cursor: pointer;
   background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover;
   box-shadow: 0 6px 16px rgba(0,0,0,.3);
   transition: border-radius .3s ease, transform .4s var(--spring);
 }
-.cover:hover { transform: scale(1.04); }
+.cover:hover { transform: scale(var(--hover-scale)); }
 .card[data-style="minimal"] .cover { box-shadow: none; }
 .title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .artist { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -73,8 +74,8 @@
 .tools .heart.liked svg { fill: #FF5A7A; }
 .tools .modes { color: var(--sub); }
 .tools button:hover { opacity: .8; }
-.play { flex: none; border-radius: var(--btn-r); background: var(--accent); color: var(--accent-text); }
-.play:hover { transform: scale(1.06); }
+.play { --hover-scale: 1.06; flex: none; border-radius: var(--btn-r); background: var(--accent); color: var(--accent-text); }
+.play:hover { transform: scale(var(--hover-scale)); }
 
 .progress { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
 .bottom { display: flex; align-items: center; justify-content: space-between; }
