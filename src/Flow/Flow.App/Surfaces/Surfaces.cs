@@ -537,7 +537,7 @@ internal sealed class IslandSurface : WebSurface
     // Where it may rest. Left–right: it snaps to tenths of the monitor's width (½ is the original spot), but only
     // when dropped close to one; anywhere else it stays where it was put. Up–down: free, a little magnet to the
     // top and bottom edges. The half of the screen it is in decides whether it grows downward or upward.
-    const double SnapDrag = 10, SnapDrop = 26; // how close (CSS px) counts as "near" while dragging / when dropped
+    const double SnapDrop = 64; // how close (CSS px) to a spot or an edge counts as "near" when it is let go
 
     (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom, double offY)
     {
@@ -576,15 +576,11 @@ internal sealed class IslandSurface : WebSurface
         return (screen, Math.Clamp(fx, 0, 1), bottom, Math.Max(0, offY));
     }
 
-    // ---- dragging: it follows the pointer, with only a light pull near the resting spots ----
+    // ---- dragging: it follows the pointer exactly (no jumps); the magnet acts when it is let go ----
     protected override bool OnMoving(ref Native.RECT rect)
     {
         _glideId++; // a new drag stops any glide
-        var (screen, fx, bottom, offY) = Read(rect, SnapDrag);
-        var (x, y, w, h) = Spot(screen, fx, bottom, offY);
-        if (Math.Abs(x - rect.Left) <= 1 && Math.Abs(y - rect.Top) <= 1) return false; // nothing pulls: follow the pointer as is
-        rect = new Native.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
-        return true;
+        return false;
     }
 
     protected override void OnMoved() // dropped: settle on the nearest spot if it is close, else stay
@@ -612,13 +608,14 @@ internal sealed class IslandSurface : WebSurface
         new Thread(() =>
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            const double ms = 220;
+            var dist = Math.Sqrt(Math.Pow(toX - fromX, 2) + Math.Pow(toY - fromY, 2));
+            var ms = Math.Clamp(160 + dist * 1.2, 180, 340); // a longer way takes a little longer
             while (id == _glideId)
             {
                 var t = Math.Min(1, sw.Elapsed.TotalMilliseconds / ms);
-                var e = 1 - Math.Pow(1 - t, 3); // ease out
+                var e = 1 - Math.Pow(1 - t, 4); // ease out, soft landing
                 Native.SetWindowPos(hwnd, 0, (int)Math.Round(fromX + (toX - fromX) * e), (int)Math.Round(fromY + (toY - fromY) * e), 0, 0,
-                    Native.SWP_NOSIZE | 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE | 0x4000 /* ASYNCWINDOWPOS */);
+                    Native.SWP_NOSIZE | 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE);
                 if (t >= 1) break;
                 if (DwmFlush() != 0) Thread.Sleep(4); // waits for the next frame of the screen
             }
