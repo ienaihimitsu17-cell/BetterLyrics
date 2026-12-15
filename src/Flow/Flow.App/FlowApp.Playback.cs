@@ -17,6 +17,7 @@ internal sealed partial class FlowApp
         public readonly CancellationTokenSource Lifetime = new();
         public int Probe, LikeRequest, QueueRequest, RelatedRequest;
         public bool UpNextBusy, UpNextShown;
+        public NextBanner? Banner;
         public PearClient.SongRef? Info;
         public Artwork? Sharp;
     }
@@ -41,6 +42,7 @@ internal sealed partial class FlowApp
             {
                 Info = identified,
                 UpNextShown = refining && old.UpNextShown,
+                Banner = refining ? old.Banner : null,
             };
             // Seeking to the start also re-arms up-next, but shouldn't fire the sleep timer.
             if (replay && _sleepEndOfSong && _sleepPlayback == old.Playback) _sleepPlayback = _track.Playback;

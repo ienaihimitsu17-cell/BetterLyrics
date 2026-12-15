@@ -25,7 +25,7 @@
   flow.on('upnext', m => {
     $('unT').textContent = [m.title, m.artist].filter(Boolean).join(' · ');
     $('unCv').style.backgroundImage = m.image ? `url("${String(m.image).replace(/"/g, '%22')}")` : '';
-    $('upnext').classList.add('on'); clearTimeout(upT); upT = setTimeout(() => $('upnext').classList.remove('on'), 6000);
+    $('upnext').classList.add('on'); clearTimeout(upT); upT = setTimeout(() => $('upnext').classList.remove('on'), m.ms ?? 6000);
   });
 
   // ---------- lyrics ----------
@@ -77,7 +77,10 @@
     $('title').textContent = m.title || '재생 중인 곡 없음';
     $('artist').textContent = m.artist || '';
     $('subSmall').textContent = [m.title, m.artist].filter(Boolean).join(' · ') || '재생 중인 곡 없음';
-    if (changed) setTimeout(reportRegions, 50);
+    if (changed) {
+      $('upnext').classList.remove('on');
+      setTimeout(reportRegions, 50);
+    }
   });
 
   // ---------- look ----------

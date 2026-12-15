@@ -8,6 +8,19 @@ namespace Flow;
 internal sealed partial class FlowApp
 {
     bool _refreshPending, _forceRefresh;
+    int _identityRetries;
+    bool _identityPending;
+
+    async void RetryMissingTargets()
+    {
+        if (!Screens.Incomplete) { _identityRetries = 0; return; }
+        // A remote desktop may never publish target paths. Bound the retries.
+        if (_identityPending || _identityRetries >= 4) return;
+        _identityPending = true;
+        await Task.Delay(TimeSpan.FromSeconds(1 << _identityRetries++));
+        _identityPending = false;
+        if (Screens.Incomplete) QueueDisplayRefresh(force: false);
+    }
 
     void CheckDisplayScale() => QueueDisplayRefresh(force: false);
 
@@ -26,6 +39,7 @@ internal sealed partial class FlowApp
         var changed = Screens.Refresh(_forceRefresh);
         if (!Screens.Available) return; // ModeTick retries, including a cold start without a desktop
         _forceRefresh = false;
+        RetryMissingTargets();
         if (!changed)
         {
             // Taskbar alignment/visibility can change without changing any work area.
@@ -62,6 +76,11 @@ internal sealed partial class FlowApp
         S.GameMonitor = Resolve(S.GameMonitor);
         S.IslandMonitor = Resolve(S.IslandMonitor);
         foreach (var mode in S.ModeMonitors.Keys.ToArray()) S.ModeMonitors[mode] = Resolve(S.ModeMonitors[mode]);
+        if (S.WidgetAnchor is { } anchor && Screens.ByDevice(anchor.Monitor) is { } target && target.Id != anchor.Monitor)
+        {
+            S.WidgetAnchor = anchor with { Monitor = target.Id };
+            FlowSettings.Save();
+        }
         if (S.WidgetAnchor == null && S.WidgetRight is int r && S.WidgetBottom is int b &&
             Screens.All().FirstOrDefault(x => r > x.Bounds.Left && r <= x.Bounds.Right && b > x.Bounds.Top && b <= x.Bounds.Bottom) is { } screen)
             S.SaveAnchor(screen, r, b);

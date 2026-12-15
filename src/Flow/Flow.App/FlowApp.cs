@@ -92,6 +92,7 @@ internal sealed partial class FlowApp
         Log.Write($"--- Flow {typeof(FlowApp).Assembly.GetName().Version} starting{(_autostart ? " (with Windows)" : "")}");
         FlowSettings.Load();
         Screens.Refresh();
+        RetryMissingTargets();
         BindMonitors();
         _covered = Screens.Fullscreen();
         _continueFrom = S.LastSong;
@@ -120,6 +121,7 @@ internal sealed partial class FlowApp
         Media.Changed += now => OnSongChanged(now);
         Media.ArtworkChanged += SendSong;
         Media.MetadataChanged += () => _ = IdentifyAsync(_track, recheck: true);
+        WebSurface.EnvironmentFailed += EnvironmentFailed;
         WebSurface.LostSurface += OnSurfaceLost;
         WebSurface.Reshown += Replay;
         WebSurface.DisplayScaleChanged += CheckDisplayScale;
@@ -162,6 +164,17 @@ internal sealed partial class FlowApp
         LogDisplays();
     }
 
+    bool _environmentWarning;
+    void EnvironmentFailed()
+    {
+        if (_quitting || _environmentWarning) return;
+        _environmentWarning = true;
+        UiThread.Run(() =>
+        {
+            if (!_quitting) MessageBox("Flow 화면을 열지 못했어요. WebView2 설치 상태와 로그를 확인해 주세요.\n" + FlowPaths.Logs, "Flow");
+        });
+    }
+
     public async void Quit()
     {
         if (_quitting) return;
@@ -173,6 +186,7 @@ internal sealed partial class FlowApp
         Lyrics.ForgetNext();
         WebSurface.Reshown -= Replay;
         WebSurface.DisplayScaleChanged -= CheckDisplayScale;
+        WebSurface.EnvironmentFailed -= EnvironmentFailed;
         WebSurface.LostSurface -= OnSurfaceLost;
         try { MediaKeys.Stop(); _beat?.Dispose(); } catch (Exception) { }
         Log.Write("quit");

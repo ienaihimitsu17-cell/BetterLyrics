@@ -27,6 +27,7 @@ internal sealed partial class FlowApp
         surface.Post(ThemeMessage());
         surface.Post(ModesMessage());
         if (_lastSongMessage != null) surface.Post(_lastSongMessage);
+        if (surface is WidgetSurface or StripSurface) SendBanner(surface, _track);
         if (_lyrics != null && UsesLyrics(surface) && surface.LyricsVersion != _lyricsVersion)
         {
             surface.Post(_lastLyricsMessage ??= LyricsMessage(_lyrics));

@@ -225,7 +225,7 @@ internal sealed class ToastSurface : WebSurface
     void SendCorner() => Post(new { type = "corner", value = _corner, warning = _warning });
     protected override void OnHidden() => ++_version;
 
-    public async void Pop(Screen screen, ToastCorner corner, bool warning = false)
+    public void Pop(Screen screen, ToastCorner corner, bool warning = false)
     {
         if (_warning && IsShown && !warning) return; // don't replace the action with a song change
         _warning = warning;
@@ -242,9 +242,19 @@ internal sealed class ToastSurface : WebSurface
         };
         SetBounds(Placement.Fit(wa, x, y, w, h));
         _corner = corner;
+        if (!IsShown) { Show(); return; }
+        SendCorner();
+        if (!Presented) return; // OnVisible starts the full interval after a cold open.
+        Post(new { type = "pulse" });
+        StartExpiry();
+    }
+
+    protected override void OnVisible() => StartExpiry();
+
+    async void StartExpiry()
+    {
         var v = ++_version;
-        if (IsShown) { SendCorner(); Post(new { type = "pulse" }); } else Show();
-        await Task.Delay(warning ? 12000 : 4200);
+        await Task.Delay(_warning ? 12000 : 4200);
         if (v == _version) Hide();
     }
 

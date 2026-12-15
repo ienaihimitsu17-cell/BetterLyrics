@@ -45,6 +45,11 @@ internal sealed partial class FlowApp
     bool OnHostMessage(uint msg, nint wParam, nint lParam)
     {
         if (msg == Program.WM_SHOW_HOME) { ShowHome(); return true; }
+        if (msg == 0x02B1 /* WM_WTSSESSION_CHANGE */ && wParam == 8 /* unlock */)
+        {
+            _identityRetries = 0;
+            QueueDisplayRefresh(force: false);
+        }
         if (msg == 0x001A /* WM_SETTINGCHANGE */) QueueDisplayRefresh(force: false);
         if (msg == 0x007E /* WM_DISPLAYCHANGE */ ||
             msg == 0x0218 /* WM_POWERBROADCAST */ && wParam is 7 or 18 /* resume */)

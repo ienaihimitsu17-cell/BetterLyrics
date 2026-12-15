@@ -186,7 +186,7 @@ internal sealed partial class FlowApp
     {
         var generation = Screens.Generation;
         var menu = await ReadyAsync(() => _menu is { IsClosed: false } ? _menu : _menu = new ModeMenuSurface(this));
-        if (generation == Screens.Generation) menu?.Open(anchor);
+        if (Screens.All().Count != 0) menu?.Open(generation == Screens.Generation ? anchor : null);
     }
 
     public async void ShowLyricsFix(Native.RECT? anchor, JsonElement request = default)
@@ -196,10 +196,10 @@ internal sealed partial class FlowApp
         int? line = request.ValueKind == JsonValueKind.Object && request.TryGetProperty("revision", out var rev) &&
             rev.GetInt32() == revision && request.TryGetProperty("line", out var index) ? index.GetInt32() : null;
         var fix = await ReadyAsync(Fix);
-        if (fix == null || generation != Screens.Generation) return;
+        if (fix == null || Screens.All().Count == 0) return;
         fix.Selection = revision == _lyricsRevision ? line : null;
         if (fix.IsShown) _ = LoadCandidatesAsync(fix);
-        fix.Open(anchor);
+        fix.Open(generation == Screens.Generation ? anchor : null);
     }
 
     public async void OpenSettings(string page)

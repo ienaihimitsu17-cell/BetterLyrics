@@ -39,11 +39,18 @@ internal abstract partial class WebSurface
 {
     // ---------------------------------------------------------------- shared browser engine
     static Task<CoreWebView2Environment>? _environment;
+    public static event Action? EnvironmentFailed;
 
     public static CoreWebView2Environment? LoadedEnvironment => _environment is { IsCompletedSuccessfully: true } ? _environment.Result : null;
     public static Task<CoreWebView2Environment> Environment =>
         _environment is { IsFaulted: false, IsCanceled: false } ? _environment :
-        _environment = CreateEnvironment().WaitAsync(TimeSpan.FromSeconds(25));
+        _environment = StartEnvironmentAsync();
+
+    static async Task<CoreWebView2Environment> StartEnvironmentAsync()
+    {
+        try { return await CreateEnvironment().WaitAsync(TimeSpan.FromSeconds(25)); }
+        catch { EnvironmentFailed?.Invoke(); throw; }
+    }
 
     static Task<CoreWebView2Environment> CreateEnvironment() => CoreWebView2Environment.CreateAsync(
         null, FlowPaths.WebData, new CoreWebView2EnvironmentOptions

@@ -40,6 +40,7 @@ internal sealed class MediaService
     GlobalSystemMediaTransportControlsSession? _session;
     CancellationTokenSource? _cover;
     IRandomAccessStreamReference? _thumbnail;
+    string? _retiredArt;
     bool _stopped;
     readonly SemaphoreSlim _refreshGate = new(1, 1);
     int _refreshQueued, _metadataQueued;
@@ -55,8 +56,9 @@ internal sealed class MediaService
         // known id invalidates Windows artwork even if all displayed tags match.
         if (Current.VideoId != null && videoId != Current.VideoId)
         {
+            _retiredArt = Current.Art ?? _retiredArt ?? ""; // an old read may still be in flight
+            LoadCover(null);
             Current = Current with { Art = null, SmallArt = null, Palette = NowPlaying.DefaultPalette };
-            LoadCover(_thumbnail);
         }
         return Current = Current with { VideoId = videoId };
     }
@@ -71,8 +73,12 @@ internal sealed class MediaService
             now = now with { PositionMs = pos, PositionAt = at };
         }
         var same = now.MetadataKey == Current.MetadataKey;
-        var load = !same || (_thumbnail == null && thumb != null);
-        if (!same || metadata || thumb != null) _thumbnail = thumb;
+        if (!same) _retiredArt = null;
+        // MediaPropertiesChanged may replace an existing placeholder. Avoid opening
+        // Pear's stream on every timeline event just because WinRT wrapped it again.
+        var replacement = thumb != null && (metadata || _thumbnail == null ||
+            (!now.IsPear || _retiredArt != null) && !ReferenceEquals(thumb, _thumbnail));
+        if (!same || replacement) _thumbnail = thumb;
         if (same) now = now with
         {
             VideoId = Current.VideoId, Art = Current.Art, SmallArt = Current.SmallArt, Palette = Current.Palette,
@@ -82,7 +88,7 @@ internal sealed class MediaService
             Current = now;
             Changed?.Invoke(now);
         }
-        if (load) LoadCover(thumb);
+        if (!same || replacement) LoadCover(thumb);
         // Two recordings may have identical displayed metadata.
         if (metadata && same && now.IsPear) MetadataChanged?.Invoke();
     }
@@ -103,7 +109,8 @@ internal sealed class MediaService
                 if (art == null || token.IsCancellationRequested) return;
                 UiThread.Run(() =>
                 {
-                    if (token.IsCancellationRequested) return;
+                    if (token.IsCancellationRequested || art.Full == _retiredArt || art.Full == Current.Art) return;
+                    _retiredArt = null;
                     // Merge into the latest sample, preserving seeks, pause and resolved video id.
                     Current = Current with { Art = art.Full, SmallArt = art.Small, Palette = art.Palette };
                     Log.Trace($"media: cover {Stopwatch.GetElapsedTime(started).TotalMilliseconds:0}ms");

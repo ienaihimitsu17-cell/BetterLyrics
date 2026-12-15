@@ -104,11 +104,14 @@
   // 다음 곡 (Flow sends it about 10 s before the end of a song)
   (() => {
     let t = 0;
+    flow.player.on('song', (_, changed) => {
+      if (changed) document.getElementById('upnext').classList.remove('on');
+    });
     flow.on('upnext', m => {
       const el = document.getElementById('upnext');
       document.getElementById('unT').textContent = [m.title, m.artist].filter(Boolean).join(' · ');
       document.getElementById('unCv').style.backgroundImage = m.image ? `url("${String(m.image).replace(/"/g, '%22')}")` : '';
-      el.classList.add('on'); clearTimeout(t); t = setTimeout(() => el.classList.remove('on'), 6000);
+      el.classList.add('on'); clearTimeout(t); t = setTimeout(() => el.classList.remove('on'), m.ms ?? 6000);
     });
   })();
 </script>

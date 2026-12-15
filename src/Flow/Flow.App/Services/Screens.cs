@@ -7,6 +7,7 @@ namespace Flow.Services;
 /// <summary>Physical desktop pixels. Device is the current shell name, Id survives display renumbering.</summary>
 internal sealed record Screen(string Device, string Name, Native.RECT Bounds, Native.RECT Work, bool Primary, nint Handle)
 {
+    public bool MissingTarget { get; init; }
     public string Id { get; init; } = Device;
     public double Scale { get; init; } = ReadScale(Handle);
 
@@ -22,6 +23,7 @@ internal static partial class Screens
     static readonly Screen Fallback = new("", "", new() { Right = 1, Bottom = 1 }, new() { Right = 1, Bottom = 1 }, true, 0);
     static IReadOnlyList<Screen> _screens = [];
     public static int Generation { get; private set; }
+    public static bool Incomplete { get; private set; }
     public static bool Available { get; private set; }
 
     public static bool Refresh(bool force = false)
@@ -30,6 +32,17 @@ internal static partial class Screens
         force |= !Available;
         var next = Enumerate();
         Available = next.Count > 0;
+        Incomplete = next.Any(s => s.MissingTarget);
+        // During unlock GDI may enumerate before QueryDisplayConfig works.
+        // Reuse identity only for the same geometry and never steal a resolved id.
+        for (var i = 0; i < next.Count; i++)
+        {
+            var s = next[i];
+            if (!s.MissingTarget) continue;
+            var old = _screens.FirstOrDefault(o => o.Device == s.Device && o.Bounds.Equals(s.Bounds));
+            if (old != null && old.Id != old.Device && !next.Any(o => o.Id == old.Id))
+                next[i] = s with { Name = old.Name, Id = old.Id, MissingTarget = false };
+        }
         if (!Available || !force && _screens.SequenceEqual(next)) return false;
         _screens = next.AsReadOnly();
         Generation++;
@@ -53,10 +66,11 @@ internal static partial class Screens
             if (GetMonitorInfoEx(h, ref info) && info.rcMonitor.Width > 0 && info.rcMonitor.Height > 0)
             {
                 var device = info.szDevice;
-                var (name, id) = names.GetValueOrDefault(device);
+                var found = names.TryGetValue(device, out var target);
+                var (name, id) = target;
                 var work = info.rcWork.Width > 0 && info.rcWork.Height > 0 ? info.rcWork : info.rcMonitor;
                 list.Add(new Screen(device, string.IsNullOrEmpty(name) ? device.Replace(@"\\.\", "") : name,
-                    info.rcMonitor, work, (info.dwFlags & 1) != 0, h) { Id = id ?? device });
+                    info.rcMonitor, work, (info.dwFlags & 1) != 0, h) { Id = id ?? device, MissingTarget = !found });
             }
             return true;
         }, 0)) return [];

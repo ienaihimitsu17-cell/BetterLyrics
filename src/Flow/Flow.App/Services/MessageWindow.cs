@@ -30,6 +30,9 @@ internal sealed partial class MessageWindow : IDisposable
     [DllImport("user32.dll")] static extern bool DestroyWindow(nint hWnd);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern nint GetModuleHandle(string? name);
 
+    [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(nint hwnd, uint flags);
+    [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(nint hwnd);
+    readonly bool _sessions;
     readonly WndProc _proc; // kept alive for as long as the window exists
     public nint Handle { get; }
 
@@ -50,6 +53,7 @@ internal sealed partial class MessageWindow : IDisposable
         // A real (never shown) top-level window, not HWND_MESSAGE: it must hear "TaskbarCreated"
         // so the tray icon comes back after Explorer restarts.
         Handle = CreateWindowEx((uint)Native.WS_EX_TOOLWINDOW,"FlowHost", "Flow", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, 0);
+        _sessions = OperatingSystem.IsWindows() && WTSRegisterSessionNotification(Handle, 0 /* this session */);
     }
 
     nint Proc(nint hWnd, uint msg, nint wParam, nint lParam)
@@ -62,5 +66,9 @@ internal sealed partial class MessageWindow : IDisposable
         return DefWindowProc(hWnd, msg, wParam, lParam);
     }
 
-    public void Dispose() => DestroyWindow(Handle);
+    public void Dispose()
+    {
+        if (_sessions) WTSUnRegisterSessionNotification(Handle);
+        DestroyWindow(Handle);
+    }
 }

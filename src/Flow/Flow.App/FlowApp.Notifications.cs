@@ -43,6 +43,20 @@ internal sealed partial class FlowApp
         return now.DurationMs - Media.PositionNow() is > 0 and <= 11000;
     }
 
+    sealed record NextBanner(PearClient.SongRef Song, long Until);
+
+    // A cold or recovering widget can miss the first post. Never extend the
+    // banner past its original expiry or into a different playback.
+    void SendBanner(WebSurface surface, TrackContext track)
+    {
+        if (track.Banner is not { } banner || !CanShowNext(track)) return;
+        var ms = Math.Min(banner.Until - Environment.TickCount64, Media.Current.DurationMs - Media.PositionNow());
+        if (ms <= 0) return;
+        var n = banner.Song;
+        surface.Post(new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image, ms });
+        track.UpNextShown |= surface.IsShown;
+    }
+
     void UpNextTick()
     {
         var track = _track;
@@ -67,12 +81,11 @@ internal sealed partial class FlowApp
             if (n == null || n.VideoId == Media.Current.VideoId || (Media.Current.VideoId == null && Matches(Media.Current, n))) return;
             if (n.Image is { Length: > 0 } small) n = n with { Image = BiggerThumb(small) };
             PrefetchLyrics(n);
-            var up = new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image };
+            track.Banner = new(n, Environment.TickCount64 + 6000);
             foreach (var screen in new WebSurface?[] { _widget, _strip })
             {
                 if (screen is not { IsShown: true, IsReady: true }) continue;
-                screen.Post(up);
-                track.UpNextShown |= screen.IsShown;
+                SendBanner(screen, track);
             }
             if (_island is { Persistent: true, IsShown: true } || !track.UpNextShown)
             {
