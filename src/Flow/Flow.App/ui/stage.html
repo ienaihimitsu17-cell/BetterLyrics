@@ -34,6 +34,24 @@
   .stack.big { flex: 1; --glow: 0 0 28px rgba(255,255,255,.35); }
   body[data-cover="hidden"] .right { flex: 0 1 70vw; }
   .ln .sub { color: rgba(255,255,255,.7); }
+  @media (aspect-ratio < 1/1) {
+    .stage { --cover: min(42vw, 24vh); flex-direction: column; gap: 0; padding: 8.33vh 8vw 5vh; text-align: center; }
+    .left { width: 100%; max-width: none; align-items: center; gap: 0; }
+    .art { width: var(--cover); border-radius: min(4vw, 2.25vh); }
+    body[data-cover="framed"] .art { width: calc(var(--cover) - 28px); }
+    .clock { height: var(--cover); justify-content: center; }
+    .clock b { font-size: min(15vw, 9vh); }
+    .meta { width: 100%; margin-top: 2.75vh; }
+    .meta b { font-size: min(5.4vw, 3.1vh); }
+    .meta span { font-size: min(3.2vw, 1.8vh); margin-top: .3vh; }
+    .progress { width: 49vw; margin-top: 2vh; }
+    .progress .bar { height: clamp(3px, .4vh, 8px); }
+    .progress span { display: none; }
+    .right, body[data-cover="hidden"] .right { flex: 1; min-height: 0; width: 100%; text-align: left; }
+    /* Reserve translation space through the glide so rows don't jump as the active line changes. */
+    .stack:not(.plain) .ln:not(.on) .sub { opacity: 0; }
+    .ln .sub { transition: opacity .3s ease; }
+  }
   /* the background breathes with the music (Flow listens to what the speakers play) */
   .pulse { position: absolute; inset: -10%; z-index: 0; pointer-events: none; opacity: 0;
     background: radial-gradient(ellipse 60% 55% at 30% 55%, color-mix(in srgb, var(--p0) 70%, transparent), transparent 70%),
@@ -124,6 +142,12 @@
   const SIZES = { small: 34, normal: 44, large: 56 };
   const cfg = () => {
     const t = P.theme || {};
+    if (innerHeight > innerWidth) {
+      const size = Math.round(Math.min(innerWidth / 15, innerHeight * .0375) * (SIZES[t.textSize] || 44) / 44);
+      return { size, before: 1, after: 2, dim: .63, above: [.38], below: [.54, .36], blur: [],
+        align: 'center', centerAt: t.cover === 'hidden' ? .48 : .4, hAlign: t.align === 'left' ? 'left' : 'center',
+        gap: Math.round(size * .44), minFit: .55, extra: true, wrap: true };
+    }
     const vh = innerHeight / 1080;
     const size = Math.round((SIZES[t.textSize] || 44) * Math.max(.7, Math.min(1.4, vh)));
     const center = t.align !== 'left'; // 자동: 배경화면은 가운데

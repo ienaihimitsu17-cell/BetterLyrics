@@ -75,10 +75,38 @@
   body.down .h.top { top: auto; bottom: 0; }
   body.down .h.top::after { top: auto; bottom: 1px; }
   body.dragging .strip { box-shadow: inset 0 0 0 1.5px rgba(255,180,150,.8); }
+
+  /* A vertical taskbar has room for the cover only. Mirror the anchor, never the text. */
+  .vertical .strip { inset: 0 0 auto; height: 36px; padding: 0 12px 0 5px; gap: 8px;
+    background: rgba(20,16,26,.95); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+  .vertical.right .strip { padding: 0 5px 0 12px; }
+  .vertical.right :is(.strip, .lines, .upnext) { flex-direction: row-reverse; }
+  .vertical.right .one .ln:not(.duet-r) { left: auto; right: 0; transform-origin: right top; }
+  .vertical.right .interlude { justify-content: flex-end; }
+  .vertical .cover { width: 26px; height: 26px; border-radius: 6px; }
+  .vertical .lines { gap: 8px; }
+  .vertical .time { display: block; font-size: 0; color: rgba(255,255,255,.55); }
+  .vertical .time .pcur { font-size: 10.5px; }
+  .vertical .h, .vertical .time .pdur, .vertical:not(.open) :is(.lines, .upnext) { display: none; }
+  .vertical:not(.open) .strip { width: 36px; padding: 5px; background: rgba(255,255,255,.1); cursor: pointer; }
+  .vertical.right:not(.open) .strip { left: auto; }
+  #bars { display: none; position: absolute; left: 11px; top: 39px; width: 14px; height: 9px; justify-content: center; align-items: end; gap: 2px; }
+  .right #bars { left: auto; right: 11px; }
+  .vertical.playing:not(.open) #bars { display: flex; }
+  #bars i { width: 3px; height: 6px; border-radius: 2px; background: #FFB199; }
+  #bars i:nth-child(2) { height: 9px; }
+  #bars i:last-child { height: 5px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .vertical.open .strip { animation: unfold .24s var(--spring); }
+    .vertical.right.open .strip { animation-name: unfoldRight; }
+  }
+  @keyframes unfold { from { clip-path: inset(0 calc(100% - 36px) 0 0 round 10px); } to { clip-path: inset(0 round 10px); } }
+  @keyframes unfoldRight { from { clip-path: inset(0 0 0 calc(100% - 36px) round 10px); } to { clip-path: inset(0 round 10px); } }
 </style>
 </head>
 <body>
 <div id="slot">
+<div id="bars" aria-hidden="true"><i></i><i></i><i></i></div>
 <div class="strip" id="strip">
   <div class="upnext" id="upnext"><i id="unCv"></i><em>다음 곡</em><span id="unT"></span></div>
   <div class="row1">
@@ -120,13 +148,14 @@
   const $ = id => document.getElementById(id);
   const P = flow.player;
   const strip = $('strip');
-  let level = 0, width = 420, down = false;
+  let level = 0, width = 420, down = false, side = null, expanded = false, hoverTimer = 0;
   P.bind(document);
 
   const one = P.addEngine(new flow.Lyrics($('one'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: .8, extra: false }));
   const three = P.addEngine(new flow.Lyrics($('three'), { size: 15, before: 1, after: 1, dim: .82, above: [.5], below: [.45], blur: [0], align: 'center', centerAt: .5, gap: 5, minFit: .7, extra: false }));
 
-  P.on('song', m => {
+  P.on('song', (m, _, prev) => {
+    if (side && m.playing !== prev?.playing) reportTile();
     flow.applyPalette(document.body, m.palette);
     $('cover').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('title').textContent = m.title || '재생 중인 곡 없음';
@@ -141,22 +170,35 @@
   function layout() {
     layoutFrame = 0;
     slot.style.left = left + 'px';
-    slot.style.width = (width + 16) + 'px';
+    slot.style.width = (side ? width : width + 16) + 'px';
     const wide = document.body.classList.contains('wide');
     document.body.classList.toggle('up', level === 1);
-    document.body.classList.toggle('wide', width >= (drag?.horizontal ? (wide ? 514 : 526) : 520));
-    (level ? three : one).relayout();
+    document.body.classList.toggle('wide', !side && width >= (drag?.horizontal ? (wide ? 514 : 526) : 520));
+    if (!side || expanded) (level ? three : one).relayout();
     reportRegions();
   }
   function reportRegions() {
     // Capture keeps delivering moves. Only the final hit targets need to cross the bridge.
-    if (!drag?.horizontal) P.regions([strip], [$('hl'), $('hr'), $('ht'), ...document.querySelectorAll('.seek')]);
+    if (side) P.regions([], []);
+    else if (!drag?.horizontal) P.regions([strip], [$('hl'), $('hr'), $('ht'), ...document.querySelectorAll('.seek')]);
   }
   P.watchSeekLabels(reportRegions);
   function schedule() {
     if (!layoutFrame) layoutFrame = requestAnimationFrame(layout);
   }
   flow.on('geometry', m => {
+    if (side !== (m.side || null)) {
+      drag?.cancel();
+      clearTimeout(hoverTimer);
+      side = m.side || null;
+      expanded = false;
+      document.body.classList.remove('hover', 'open', 'playing');
+      document.body.classList.toggle('vertical', !!side);
+      document.body.classList.toggle('right', side === 'right');
+      one.configure(side ? { size: 12.5, align: 'center', centerAt: .5, minFit: .62 } : { size: 14, align: 'top', minFit: .8 });
+      reportTile();
+      schedule();
+    }
     if (down !== !!m.down) {
       down = !!m.down;
       document.body.classList.toggle('down', down);
@@ -169,20 +211,51 @@
   });
   P.on('visible', m => {
     strip.classList.toggle('ready', m.value);
+    if (!m.value) {
+      clearTimeout(hoverTimer);
+      expanded = false;
+      document.body.classList.remove('hover', 'open', 'playing');
+    } else if (side) reportTile();
     if (m.value) schedule(); else drag?.cancel();
   });
   window.addEventListener('resize', schedule);
 
   // hover
-  let hoverTimer = 0;
-  document.addEventListener('mouseover', () => { clearTimeout(hoverTimer); document.body.classList.add('hover'); });
-  document.documentElement.addEventListener('mouseleave', () => { hoverTimer = setTimeout(() => document.body.classList.remove('hover'), 300); });
+  function reportTile() {
+    if (!side || !P.visible) return;
+    const playing = !!P.song?.playing;
+    document.body.classList.toggle('playing', playing);
+    flow.send('stripTile', { side, expanded, playing });
+  }
+  function expand(value) {
+    if (!side || expanded === value) return;
+    expanded = value;
+    document.body.classList.toggle('open', value);
+    reportTile();
+    if (value) schedule();
+  }
+  document.addEventListener('mouseover', e => {
+    // Chromium can dispatch an initial hover over the empty reserve before the first mouse move.
+    if (side && !expanded && !strip.contains(e.target) && !$('bars').contains(e.target)) return;
+    clearTimeout(hoverTimer);
+    if (side) expand(true);
+    else document.body.classList.add('hover');
+  });
+  strip.addEventListener('click', () => expand(true));
+  strip.addEventListener('contextmenu', () => { if (side) flow.send('menu'); });
+  document.documentElement.addEventListener('mouseleave', () => {
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => {
+      document.body.classList.remove('hover');
+      expand(false);
+    }, side ? 600 : 300);
+  });
 
   // The reserve stays put. Keep the opposite edge anchored until it meets the taskbar boundary.
   flow.on('resizeCancel', () => drag?.cancel());
   for (const [el, edge] of [[$('hl'), 'left'], [$('hr'), 'right'], [$('ht'), 'top']]) {
     el.addEventListener('mousedown', e => {
-      if (e.button !== 0 || drag) return;
+      if (e.button !== 0 || drag || side) return;
       e.preventDefault();
       const start = { left, width, level };
       const horizontal = edge !== 'top';

@@ -73,6 +73,7 @@ internal sealed partial class FlowApp
                 widget = rects,
                 widgetZoom = widget.CssScale / screen.Scale,
                 stripDown = _strip?.ExpandsDown == true,
+                stripVertical = _strip?.Vertical == true,
                 strip = strip is { } sr && Screens.At(sr.Left, sr.Top).Device == screen.Device ? Rel(sr) : null,
             };
             tour.Start(screen, targets);

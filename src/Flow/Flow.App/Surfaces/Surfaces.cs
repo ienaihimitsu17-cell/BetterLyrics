@@ -16,9 +16,11 @@ internal sealed class StripSurface : WebSurface
     int _left, _width, _level, _top, _height;
     double _scale;
     bool _moving, _placing, _down;
-    string? _edge;
+    string? _edge, _side;
+    bool _expanded, _bars;
 
     public bool ExpandsDown => _down;
+    public bool Vertical => _side != null;
 
     public StripSurface(FlowApp app) : base("strip.html", new SurfaceOptions { Topmost = true, TopmostCheckMs = 500 }) => _app = app;
 
@@ -26,26 +28,42 @@ internal sealed class StripSurface : WebSurface
 
     protected override void OnShowing()
     {
+        _expanded = _bars = false;
         if (_scale > 0) { Shape(); SendGeometry(); }
     }
 
-    // Keep the existing horizontal strip on B's monitor even without a
-    // horizontal taskbar. Never borrow the taskbar from another monitor.
+    // Never borrow the taskbar from another monitor.
     Native.RECT Rail(Screen screen)
     {
         var b = screen.Bounds;
         var bar = Screens.Taskbars().FirstOrDefault(t => t.Screen.Device == screen.Device).Rect;
         var edge = Placement.Edge(b, bar);
         _down = edge == TaskbarEdge.Top;
-        if (edge is TaskbarEdge.Top or TaskbarEdge.Bottom)
+        bar.Left = Math.Max(b.Left, bar.Left);
+        bar.Right = Math.Min(b.Right, bar.Right);
+        bar.Top = Math.Max(b.Top, bar.Top);
+        bar.Bottom = Math.Min(b.Bottom, bar.Bottom);
+        if (edge is TaskbarEdge.Left or TaskbarEdge.Right && bar.Width >= 24 * _scale && bar.Height >= 48 * _scale)
         {
-            bar.Left = Math.Max(b.Left, bar.Left);
-            bar.Right = Math.Min(b.Right, bar.Right);
-            bar.Top = Math.Max(b.Top, bar.Top);
-            bar.Bottom = Math.Min(b.Bottom, bar.Bottom);
-            if (bar.Width >= 176 * _scale && bar.Height >= 32 * _scale) return bar;
+            // Keep the cover pinned. Only the input region changes when the row opens inward.
+            var right = edge == TaskbarEdge.Right;
+            var inset = Math.Max(0, (bar.Width - (int)Math.Round(36 * _scale)) / 2);
+            var anchor = right ? bar.Right - inset : bar.Left + inset;
+            var room = right ? anchor - b.Left : b.Right - anchor;
+            var width = Math.Min(S.StripWidth, (int)(room / _scale));
+            if (width >= 100)
+            {
+                _side = right ? "right" : "left";
+                _width = width;
+                var pixels = (int)Math.Round(width * _scale);
+                var top = Math.Max(bar.Top, bar.Bottom - (int)Math.Round(96 * _scale));
+                return new Native.RECT { Left = right ? anchor - pixels : anchor, Right = right ? anchor : anchor + pixels,
+                    Top = top, Bottom = top + (int)Math.Round(48 * _scale) };
+            }
         }
-        // Vertical, missing or retracted auto-hide bar: use one row inside the work area.
+        _side = null;
+        if (edge is TaskbarEdge.Top or TaskbarEdge.Bottom && bar.Width >= 176 * _scale && bar.Height >= 32 * _scale) return bar;
+        // Missing or retracted auto-hide bar: use one row inside the work area.
         var rail = screen.Work;
         var h = Math.Min(rail.Height, (int)Math.Round(48 * _scale));
         if (_down) rail.Bottom = rail.Top + h;
@@ -67,7 +85,18 @@ internal sealed class StripSurface : WebSurface
         if (!Screens.Available) return false;
         var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
         _scale = screen.Scale;
+        var previous = _side;
         _bar = Rail(screen);
+        if (_side != previous) _expanded = _bars = false;
+        if (Vertical)
+        {
+            // Leave the horizontal offset and raised preference intact for the next horizontal taskbar.
+            _left = _level = 0;
+            _top = _bar.Top;
+            _height = _bar.Height;
+            Position();
+            return true;
+        }
         if (_bar.Width < 17 * _scale || _bar.Height < 1) return false;
         _level = S.StripLevel;
         _height = _level == 0 ? _bar.Height : Math.Min(screen.Bounds.Height, (int)Math.Round(178 * _scale));
@@ -104,11 +133,19 @@ internal sealed class StripSurface : WebSurface
 
     void SendGeometry() => Post(new
     {
-        type = "geometry", down = _down, level = _level, width = _width, left = _left / _scale, area = _bar.Width / _scale,
+        type = "geometry", side = _side, down = _down, level = _level, width = _width, left = _left / _scale, area = _bar.Width / _scale,
     });
 
     void Shape()
     {
+        if (Vertical)
+        {
+            var size = _expanded ? _width : 36;
+            float start = _side == "right" ? _width - size : 0;
+            if (_bars) SetShape([(start, 0, size, 36, 10), (start + 11, 39, 14, 9, 2)]);
+            else SetShape([(start, 0, size, 36, 10)]);
+            return;
+        }
         var w = _edge == null ? _width : MaxWidth;
         var x = _edge == "left" ? _left + Pixels(_width) - Pixels(w) : _left;
         x = Math.Clamp(x, 0, _bar.Width - Pixels(w));
@@ -118,6 +155,15 @@ internal sealed class StripSurface : WebSurface
     public override Native.RECT ContentRect()
     {
         var r = WindowRect();
+        if (Vertical)
+        {
+            r.Bottom = r.Top + (int)Math.Round((_bars ? 48 : 36) * _scale);
+            if (_expanded) return r;
+            var tile = (int)Math.Round(36 * _scale);
+            if (_side == "right") r.Left = r.Right - tile;
+            else r.Right = r.Left + tile;
+            return r;
+        }
         r.Left += _left;
         r.Right = r.Left + Pixels(_width);
         return r;
@@ -125,6 +171,8 @@ internal sealed class StripSurface : WebSurface
 
     protected override bool CursorInside()
     {
+        // No caption/client hand-off on the tile. Trust WM_MOUSELEAVE even in the rounded corners.
+        if (Vertical) return false;
         var r = ContentRect();
         return Native.GetCursorPos(out var p) && p.X >= r.Left && p.X < r.Right && p.Y >= r.Top && p.Y < r.Bottom;
     }
@@ -133,6 +181,7 @@ internal sealed class StripSurface : WebSurface
 
     protected override bool OnMoving(ref Native.RECT rect)
     {
+        if (Vertical) { rect = _bar; return true; }
         var x = Math.Clamp(rect.Left + _left, _bar.Left, _bar.Right - Pixels(_width)) - _left;
         rect = new Native.RECT { Left = x, Top = _top, Right = x + _bar.Width, Bottom = _top + _height };
         return true;
@@ -141,6 +190,7 @@ internal sealed class StripSurface : WebSurface
     protected override void OnMoved()
     {
         _moving = false;
+        if (Vertical) { Place(); return; }
         _left = Math.Clamp(ContentRect().Left - _bar.Left, 0, _bar.Width - Pixels(_width));
         S.SetStripOffset(_left / _scale);
         FlowSettings.Save();
@@ -173,8 +223,18 @@ internal sealed class StripSurface : WebSurface
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (_app.HandlePlayback(type, msg)) return;
+        if (Vertical && type is "resizeStart" or "resizeEnd" or "resizeCancel" or "level") return;
         switch (type)
         {
+            case "stripTile":
+                if (!IsShown || !Vertical || msg.GetProperty("side").GetString() != _side) break;
+                var expanded = msg.GetProperty("expanded").GetBoolean();
+                var bars = !expanded && msg.GetProperty("playing").GetBoolean();
+                if (expanded == _expanded && bars == _bars) break;
+                _expanded = expanded;
+                _bars = bars;
+                Shape();
+                break;
             case "resizeStart":
                 if (!IsShown || _scale <= 0 || LeftCaptureLost) { CancelDrag(); break; }
                 _edge = msg.GetProperty("edge").GetString() == "left" ? "left" : "right";
