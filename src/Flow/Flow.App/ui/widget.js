@@ -254,9 +254,10 @@
   // ---------- show / hide motion ----------
   let first = true;
   const animateCard = P.entrance(card, reportRegions);
+  let entrance;
   const restart = cls => {
     holdShape(card.offsetWidth, card.offsetHeight, cls === 'intro' ? 740 : cls === 'showing' ? 420 : 250);
-    animateCard(cls);
+    entrance = animateCard(cls);
   };
   flow.on('visible', m => {
     if (!m.value) {
@@ -330,11 +331,19 @@
   window.addEventListener('resize', () => { if (!sizing) { fitLyrics(); reportRegions(); } });
 
   // For the tour: where things are.
-  flow.on('reportRects', () => flow.send('rects', {
-    card: rectOf(card), cover: rectOf(card.querySelector(card.dataset.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
-    modes: rectOf($('modesBtn')), edge: rectOf($('edgeTop')), volume: rectOf($('vol')),
-    lyrics: rectOf(stack),
-  }));
+  flow.on('reportRects', async m => {
+    // Measure after the real entrance and any preset transition, including a cold renderer.
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+    await Promise.allSettled([entrance, ...card.getAnimations().map(a => a.finished)]);
+    if (!P.visible) return;
+    flow.send('rects', {
+      request: m.request, card: rectOf(card),
+      cover: rectOf(card.querySelector(card.dataset.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
+      modes: rectOf($('modesBtn')), edge: rectOf($('edgeTop')), volume: rectOf($('vol')),
+      lyrics: rectOf(stack),
+    });
+  });
 
   applyLook();
 

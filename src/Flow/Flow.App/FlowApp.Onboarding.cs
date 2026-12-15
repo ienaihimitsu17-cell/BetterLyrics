@@ -57,27 +57,24 @@ internal sealed partial class FlowApp
             _beforeTour = (_applied, S.AutoMode);
             if (_applied != "B" || S.HiddenAll || S.WidgetClosed) ApplyMode("B", auto: false);
             else Arrange();
-            if (_widget is { IsShown: true } widget) await widget.InitAsync();
-            await Task.Delay(700);
-            if (!_touring || generation != Screens.Generation) return;
-            _widget?.Post(new { type = "reportRects" });
-            await Task.Delay(250);
-            if (_quitting || !_touring || generation != Screens.Generation) return;
-            if (_widget is not { IsShown: true }) { Log.Write("tour: the widget is not on screen"); TourEnded(); return; }
-            var screen = _widget.AnchorScreen;
-            var win = _widget.WindowRect(); // origin only: reportRects is relative to the reserve
-            var strip = _strip is { IsShown: true } ? _strip.ContentRect() : (Native.RECT?)null;
+            if (_widget is not { IsShown: true } widget) { Log.Write("tour: the widget is not on screen"); TourEnded(); return; }
+            var tour = _tour = new TourSurface(this);
+            await tour.InitAsync();
+            if (_quitting || !_touring || generation != Screens.Generation || tour != _tour) return;
+            var rects = await widget.MeasureForTourAsync();
+            if (_quitting || !_touring || generation != Screens.Generation || tour != _tour) return;
+            var screen = widget.AnchorScreen;
+            var win = widget.WindowRect(); // reportRects is relative to the reserve
+            var strip = _strip is { Presented: true } ? _strip.ContentRect() : (Native.RECT?)null;
             object Rel(Native.RECT r) => new[] { r.Left - screen.Bounds.Left, r.Top - screen.Bounds.Top, r.Width, r.Height };
             var targets = new
             {
                 widgetWindow = Rel(win),
-                widget = _widget.TourRects,
-                widgetZoom = _widget.CssScale / screen.Scale,
+                widget = rects,
+                widgetZoom = widget.CssScale / screen.Scale,
+                stripDown = _strip?.ExpandsDown == true,
                 strip = strip is { } sr && Screens.At(sr.Left, sr.Top).Device == screen.Device ? Rel(sr) : null,
             };
-            var tour = _tour = new TourSurface(this);
-            await tour.InitAsync();
-            if (_quitting || tour != _tour || !tour.IsReady) return;
             tour.Start(screen, targets);
             Log.Write($"tour: shown on {screen.Name}");
             // only now that the tour is really up: the windows it would cover step aside

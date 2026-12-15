@@ -72,6 +72,8 @@
   .h.top { left: 40%; right: 40%; top: 0; height: 10px; cursor: ns-resize; }
   .h.top::after { left: calc(50% - 14px); width: 28px; height: 3px; top: 1px; }
   body.up .h.top::after { top: 2px; }
+  body.down .h.top { top: auto; bottom: 0; }
+  body.down .h.top::after { top: auto; bottom: 1px; }
   body.dragging .strip { box-shadow: inset 0 0 0 1.5px rgba(255,180,150,.8); }
 </style>
 </head>
@@ -115,7 +117,7 @@
   const $ = id => document.getElementById(id);
   const P = flow.player;
   const strip = $('strip');
-  let level = 0, width = 420;
+  let level = 0, width = 420, down = false;
   P.bind(document);
 
   const one = P.addEngine(new flow.Lyrics($('one'), { size: 14, before: 0, after: 0, dim: .9, above: [], below: [], align: 'top', gap: 4, minFit: .8, extra: false }));
@@ -148,6 +150,12 @@
     if (!layoutFrame) layoutFrame = requestAnimationFrame(layout);
   }
   flow.on('geometry', m => {
+    if (down !== !!m.down) {
+      down = !!m.down;
+      document.body.classList.toggle('down', down);
+      $('ht').setAttribute('aria-label', down ? '아래로 끌면 크게, 위로 끌면 다시 한 줄' : '위로 끌면 크게, 아래로 끌면 다시 한 줄');
+      schedule();
+    }
     if (left === m.left && width === m.width && area === m.area && level === m.level) return;
     ({ left, width, area, level } = m);
     schedule();
@@ -175,7 +183,7 @@
       let sent = false;
       const move = ev => {
         if (!horizontal) {
-          const dy = ev.screenY - e.screenY;
+          const dy = (ev.screenY - e.screenY) * (down ? -1 : 1);
           if (!sent && (start.level ? dy > 14 : dy < -14)) {
             sent = true;
             flow.send('level', { value: 1 - start.level });
@@ -218,7 +226,7 @@
     document.body.style.background = '#202020';
     const q = new URLSearchParams(location.search);
     window.__sent = [];
-    flow.demoCommand = (type, d) => { window.__sent.push({ type, ...d }); if (type === 'level') flow.emit({ type: 'geometry', level: d.value, width, left, area }); };
+    flow.demoCommand = (type, d) => { window.__sent.push({ type, ...d }); if (type === 'level') flow.emit({ type: 'geometry', level: d.value, width, left, area, down }); };
     flow.emit({ type: 'theme', translation: true });
     flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', duration: 146000, position: 20000, at: Date.now(), playing: true, isPear: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
     flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [

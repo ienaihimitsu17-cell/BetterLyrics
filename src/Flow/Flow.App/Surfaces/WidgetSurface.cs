@@ -247,7 +247,10 @@ internal sealed class WidgetSurface : WebSurface
                 }
                 break;
             case "sizeEnd": EndSizing(msg); break;
-            case "rects": TourRects = msg.Clone(); break;
+            case "rects":
+                if (msg.TryGetProperty("request", out var id) && id.TryGetInt32(out var n) && n == _rectRequest)
+                    _rects?.TrySetResult(msg.Clone());
+                break;
             case "fps": _fps?.TrySetResult(msg.GetProperty("value").GetInt32()); break;
         }
     }
@@ -267,8 +270,26 @@ internal sealed class WidgetSurface : WebSurface
         };
     }
 
-    /// <summary>Where the card, cover, mode button and edge are (for the tour), as the page last reported.</summary>
-    public JsonElement? TourRects { get; private set; }
+    int _rectRequest;
+    TaskCompletionSource<JsonElement>? _rects;
+
+    public async Task<JsonElement> MeasureForTourAsync()
+    {
+        await InitAsync();
+        if (!IsShown || IsClosed) throw new OperationCanceledException();
+        _rects?.TrySetCanceled();
+        var source = _rects = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ++_rectRequest;
+        if (Presented) RequestRects();
+        try { return await source.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { if (_rects == source) _rects = null; }
+    }
+
+    void RequestRects() => Post(new { type = "reportRects", request = _rectRequest });
+    protected override void OnVisible()
+    {
+        if (_rects != null) RequestRects();
+    }
 
     // Windows may constrain the top of a title bar. Here the title bar is inside the
     // card, potentially hundreds of pixels below the top of the reserve.
@@ -322,6 +343,7 @@ internal sealed class WidgetSurface : WebSurface
         _grab = null;
         OnCaptureLost();
         _expanded = false;
+        _rects?.TrySetCanceled();
         _fps?.TrySetCanceled();
         _fps = null;
     }

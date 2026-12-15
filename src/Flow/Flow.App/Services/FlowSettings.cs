@@ -125,9 +125,17 @@ internal sealed class FlowSettings
     public TextSize LyricsTextSize { get; set; } = TextSize.Normal;
 
     // ---- 작업표시줄 가사
-    /// <summary>Left edge of the strip from the taskbar's left edge, in physical px; null = default spot.</summary>
+    // Relative to the taskbar's left edge in CSS px. Old files saved physical
+    // pixels, sometimes without a scale. Migrate once on the selected display.
+    public double? StripOffset { get; set; }
     public double? StripScale { get; set; }
     public int? StripLeft { get; set; }
+    public void SetStripOffset(double? offset)
+    {
+        StripOffset = offset;
+        StripLeft = null;
+        StripScale = null;
+    }
     public int StripWidth { get; set; } = 420;     // CSS px
     public int StripLevel { get; set; } = 0;       // 0 = one line in the taskbar, 1 = three lines above it
 

@@ -629,7 +629,12 @@ internal abstract partial class WebSurface
         if (_parent != 0)
         {
             var point = new Native.POINT { X = x, Y = y };
-            if (!ScreenToClient(_parent, ref point)) return;
+            if (!ScreenToClient(_parent, ref point))
+            {
+                // WorkerW can disappear between the parent check and placement.
+                if (!EmbedInWallpaper(false)) return;
+                point = new Native.POINT { X = x, Y = y };
+            }
             x = point.X; y = point.Y;
         }
         // SetWindowPos can synchronously send DPI, move and size messages.
@@ -665,6 +670,8 @@ internal abstract partial class WebSurface
         SetBounds(work.Left + (work.Width - w) / 2, work.Top + (work.Height - h) / 2, w, h);
     }
 
+    protected bool WallpaperAttached => _parent != 0 && GetParent(Hwnd) == _parent;
+
     /// <summary>Puts the window inside the wallpaper layer (behind the desktop icons), or back on top.</summary>
     protected bool EmbedInWallpaper(bool embed)
     {
@@ -672,7 +679,7 @@ internal abstract partial class WebSurface
         {
             var host = Screens.WallpaperHost();
             if (host != 0 && _parent == host && GetParent(Hwnd) == host) return true;
-            if (_parent != 0) EmbedInWallpaper(false);
+            if (_parent != 0 && !EmbedInWallpaper(false)) return false;
             if (host == 0) return false;
             var style = (uint)GetWindowLong(Hwnd, -16);
             SetWindowLong(Hwnd, -16, (int)((style & ~WS_POPUP) | WS_CHILD));
@@ -687,6 +694,8 @@ internal abstract partial class WebSurface
         }
         if (_parent == 0) return true;
         SetParent(Hwnd, 0);
+        // A failed detach is still a child. Never position it as a top-level popup.
+        if (GetParent(Hwnd) != 0) return false;
         var s = (uint)GetWindowLong(Hwnd, -16);
         SetWindowLong(Hwnd, -16, (int)((s & ~WS_CHILD) | WS_POPUP));
         _parent = 0;

@@ -79,7 +79,8 @@
     $('ic').innerHTML = flow.icon(s.icon, 16, 2.2);
     $('bt').textContent = s.title;
     const hint = s.target === 'modes' && flow.player.modeHint();
-    $('bp').textContent = s.text + (hint ? ' 단축키 ' + hint : '');
+    const text = s.target === 'strip' && T.stripDown ? s.text.replace('위쪽을 끌어 올리면', '아래쪽을 끌어 내리면') : s.text;
+    $('bp').textContent = text + (hint ? ' 단축키 ' + hint : '');
     $('next').textContent = i === STEPS.length - 1 ? '끝' : '다음';
     [...$('dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
     const b = $('bubble'), hole = $('hole');

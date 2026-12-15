@@ -1,5 +1,7 @@
 namespace Flow.Surfaces;
 
+internal enum TaskbarEdge { None, Bottom, Top, Left, Right }
+
 // Work area and requested outer bounds are both in signed, physical desktop pixels.
 internal static class Placement
 {
@@ -28,5 +30,13 @@ internal static class Placement
         var pair = Fit(work, right ? lyrics.Left : lyrics.Left - gap - pw, lyrics.Top, lw + gap + pw, h);
         return (Fit(work, right ? pair.Left : pair.Right - lw, pair.Top, lw, h),
             Fit(work, right ? pair.Right - pw : pair.Left, pair.Top, pw, h));
+    }
+
+    internal static TaskbarEdge Edge(Native.RECT screen, Native.RECT bar)
+    {
+        if (bar.Width <= 0 || bar.Height <= 0) return TaskbarEdge.None;
+        if (bar.Height > bar.Width)
+            return bar.Left - screen.Left < screen.Right - bar.Right ? TaskbarEdge.Left : TaskbarEdge.Right;
+        return bar.Top - screen.Top < screen.Bottom - bar.Bottom ? TaskbarEdge.Top : TaskbarEdge.Bottom;
     }
 }

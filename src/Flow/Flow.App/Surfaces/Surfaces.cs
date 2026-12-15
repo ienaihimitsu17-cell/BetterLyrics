@@ -15,8 +15,10 @@ internal sealed class StripSurface : WebSurface
     Native.RECT _bar;
     int _left, _width, _level, _top, _height;
     double _scale;
-    bool _moving, _placing;
+    bool _moving, _placing, _down;
     string? _edge;
+
+    public bool ExpandsDown => _down;
 
     public StripSurface(FlowApp app) : base("strip.html", new SurfaceOptions { Topmost = true, TopmostCheckMs = 500 }) => _app = app;
 
@@ -27,19 +29,34 @@ internal sealed class StripSurface : WebSurface
         if (_scale > 0) { Shape(); SendGeometry(); }
     }
 
-    /// <summary>B's monitor when one was picked, otherwise the work monitor's taskbar.</summary>
-    (nint Hwnd, Native.RECT Rect, Screen Screen)? Taskbar()
+    // Keep the existing horizontal strip on B's monitor even without a
+    // horizontal taskbar. Never borrow the taskbar from another monitor.
+    Native.RECT Rail(Screen screen)
     {
-        var bars = Screens.Taskbars();
-        if (bars.Count == 0) return null;
-        var want = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
-        return bars.FirstOrDefault(b => b.Screen.Device == want.Device) is { Hwnd: not 0 } g ? g : bars[0];
+        var b = screen.Bounds;
+        var bar = Screens.Taskbars().FirstOrDefault(t => t.Screen.Device == screen.Device).Rect;
+        var edge = Placement.Edge(b, bar);
+        _down = edge == TaskbarEdge.Top;
+        if (edge is TaskbarEdge.Top or TaskbarEdge.Bottom)
+        {
+            bar.Left = Math.Max(b.Left, bar.Left);
+            bar.Right = Math.Min(b.Right, bar.Right);
+            bar.Top = Math.Max(b.Top, bar.Top);
+            bar.Bottom = Math.Min(b.Bottom, bar.Bottom);
+            if (bar.Width >= 176 * _scale && bar.Height >= 32 * _scale) return bar;
+        }
+        // Vertical, missing or retracted auto-hide bar: use one row inside the work area.
+        var rail = screen.Work;
+        var h = Math.Min(rail.Height, (int)Math.Round(48 * _scale));
+        if (_down) rail.Bottom = rail.Top + h;
+        else rail.Top = rail.Bottom - h;
+        return rail;
     }
 
     // A taskbar-width reserve lets either edge grow to the limit without ever moving the
     // browser under the pointer. Only the strip and its two 8 px grab margins take clicks.
     // Sliding the reserve can put most of it on a neighbouring display for a moment.
-    public override double CssScale => _moving && _scale > 0 ? _scale : base.CssScale;
+    public override double CssScale => _scale > 0 ? _scale : base.CssScale;
     // Round down before adding the two grips, so every horizontal clamp has room for Pixels(width).
     int MaxWidth => Math.Min(900, (int)(_bar.Width / _scale) - 16);
     int Pixels(int width) => (int)Math.Round((width + 16) * _scale);
@@ -47,16 +64,23 @@ internal sealed class StripSurface : WebSurface
     public bool Place()
     {
         if (_placing || _moving || _edge != null) return true;
-        if (Taskbar() is not { } bar || bar.Rect.Width < bar.Rect.Height) return false;
-        var scale = bar.Screen.Scale;
-        if (bar.Rect.Width < 17 * scale) return false;
-        _bar = bar.Rect;
-        _scale = scale;
+        if (!Screens.Available) return false;
+        var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
+        _scale = screen.Scale;
+        _bar = Rail(screen);
+        if (_bar.Width < 17 * _scale || _bar.Height < 1) return false;
         _level = S.StripLevel;
-        _height = _level == 0 ? _bar.Height : (int)Math.Round(178 * _scale);
-        _top = _level == 0 ? _bar.Top : _bar.Bottom - _height - (int)Math.Round(4 * _scale);
+        _height = _level == 0 ? _bar.Height : Math.Min(screen.Bounds.Height, (int)Math.Round(178 * _scale));
+        var gap = (int)Math.Round(4 * _scale);
+        var top = _down ? _bar.Top + gap : _bar.Bottom - _height - gap;
+        _top = _level == 0 ? _bar.Top : Math.Clamp(top, screen.Bounds.Top, screen.Bounds.Bottom - _height);
         _width = Math.Min(S.StripWidth, MaxWidth);
-        var left = S.StripLeft is int saved ? (int)Math.Round(saved * _scale / (S.StripScale is > 0 ? S.StripScale.Value : _scale))
+        if (S.StripOffset == null && S.StripLeft is int saved)
+        {
+            S.SetStripOffset(saved / (S.StripScale is > 0 ? S.StripScale.Value : _scale));
+            FlowSettings.Save();
+        }
+        var left = S.StripOffset is double offset ? (int)Math.Round(Math.Clamp(offset * _scale, 0, _bar.Width))
             : (Screens.TaskbarCentered() ? (int)Math.Round(12 * _scale) : (int)(_bar.Width * .3));
         _left = Math.Clamp(left, 0, _bar.Width - Pixels(_width));
         Position();
@@ -71,6 +95,7 @@ internal sealed class StripSurface : WebSurface
             var r = WindowRect();
             if (r.Left != _bar.Left || r.Top != _top || r.Width != _bar.Width || r.Height != _height)
                 SetBounds(_bar.Left, _top, _bar.Width, _height);
+            else ResizeBrowser();
             Shape();
             if (IsShown && IsReady) SendGeometry();
         }
@@ -79,7 +104,7 @@ internal sealed class StripSurface : WebSurface
 
     void SendGeometry() => Post(new
     {
-        type = "geometry", level = _level, width = _width, left = _left / _scale, area = _bar.Width / _scale,
+        type = "geometry", down = _down, level = _level, width = _width, left = _left / _scale, area = _bar.Width / _scale,
     });
 
     void Shape()
@@ -117,16 +142,16 @@ internal sealed class StripSurface : WebSurface
     {
         _moving = false;
         _left = Math.Clamp(ContentRect().Left - _bar.Left, 0, _bar.Width - Pixels(_width));
-        S.StripLeft = _left; S.StripScale = _scale;
+        S.SetStripOffset(_left / _scale);
         FlowSettings.Save();
-        Position();
+        Place();
     }
 
     protected override void OnDpiChanged()
     {
         if (_placing || _moving) return;
-        CancelDrag();
-        Place();
+        if (_edge != null) CancelDrag();
+        else Place();
     }
 
     protected override void OnCaptureLost() => CancelDrag();
@@ -139,12 +164,10 @@ internal sealed class StripSurface : WebSurface
 
     void CancelDrag(bool notifyPage = true)
     {
-        if (_edge != null) { _edge = null; Shape(); }
-        // An echo of a browser cancellation could arrive during the next drag.
-        if (!notifyPage) return;
-        Post(new { type = "resizeCancel" });
-        // Mouseup may already have finished in the renderer when capture was denied or lost.
-        if (_scale > 0) SendGeometry();
+        _edge = null;
+        // The release can race a work-area change that Place deferred during capture.
+        if (notifyPage) Post(new { type = "resizeCancel" });
+        if (IsShown && !_moving && _scale > 0) Place();
     }
 
     protected override void OnMessage(string type, JsonElement msg)
@@ -165,14 +188,13 @@ internal sealed class StripSurface : WebSurface
                 _edge = null;
                 var changed = width != _width;
                 _width = width;
-                Shape();
-                SendGeometry();
                 if (changed)
                 {
                     S.StripWidth = _width;
-                    S.StripLeft = _left; S.StripScale = _scale;
+                    S.SetStripOffset(_left / _scale);
                     FlowSettings.Save();
                 }
+                Place();
                 break;
             case "resizeCancel": CancelDrag(notifyPage: false); break;
             case "level":
@@ -473,8 +495,12 @@ internal sealed class CaptionSurface : WebSurface
         var sc = screen.Scale;
         var b = screen.Bounds;
         var w = (int)Math.Min(b.Width * .86, 1500 * sc);
-        var h = (int)Math.Round(230 * sc);
-        SetBounds(b.Left + (b.Width - w) / 2, b.Bottom - h - (int)(b.Height * .06), w, h);
+        var bottom = b.Bottom - (int)(b.Height * .06);
+        // Leave space for wrapped lyrics on narrow screens, without scaling
+        // caption height in proportion to a portrait desktop.
+        var extra = Math.Clamp((1100 - w / sc) * .18, 0, 90);
+        var h = Math.Min(bottom - b.Top, (int)Math.Round((230 + extra) * sc));
+        SetBounds(b.Left + (b.Width - w) / 2, bottom - h, Math.Max(1, w), h);
         if (!IsShown) Show();
     }
 }
@@ -786,21 +812,27 @@ internal sealed class StageSurface : WebSurface
 
     Screen? _placed;
     int _generation;
+    public override double CssScale => _placed?.Scale ?? base.CssScale;
 
     public StageSurface(FlowApp app) : base("stage.html", new SurfaceOptions { NoActivate = true }) => _app = app;
 
     public void ShowOn(Screen screen)
     {
-        if (IsShown && _placed == screen && _generation == Screens.Generation) return;
+        if (IsShown && _placed == screen && _generation == Screens.Generation &&
+            WallpaperAttached && WindowRect().Equals(screen.Bounds)) return;
         _generation = Screens.Generation;
         _placed = screen;
         var embedded = EmbedInWallpaper(true);
-        if (!embedded) Log.Write("A: wallpaper layer missing, showing behind every window instead");
+
         var b = screen.Bounds;
         SetBounds(b.Left, b.Top, b.Width, b.Height);
         if (!IsShown) Show(new { type = "intro" });
         // Without the wallpaper layer it must still never cover the apps in use: keep it at the very bottom.
-        if (!embedded) Native.SetWindowPos(Hwnd, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        if (!embedded || !WallpaperAttached)
+        {
+            Log.Write("A: wallpaper layer missing, showing behind every window instead");
+            Native.SetWindowPos(Hwnd, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        }
     }
 
     protected override void OnMessage(string type, JsonElement msg) => _app.HandlePlayback(type, msg);

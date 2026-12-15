@@ -105,7 +105,7 @@ internal sealed partial class FlowApp
         {
             // The card may have been dragged to a different monitor since the last pick.
             if (WidgetScreen.Id != device || S.WidgetAnchor?.Monitor != device) { S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null; }
-            if (before != device) S.StripLeft = null;
+            if (before != device) S.SetStripOffset(null);
         }
         FlowSettings.Save();
         if (_applied == mode) { Arrange(); PushModes(); } else ApplyMode(mode, auto: false);
