@@ -112,9 +112,11 @@
     });
   };
   flow.on('volume', m => {
-    P.volume = m.value;
+    const known = typeof m.value === 'number' && m.value >= 0;
+    P.volume = known ? m.value : null;
     if (typeof m.muted === 'boolean') P.muted = m.muted;
-    if (!volDragging) document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${m.value / 100})`);
+    document.body.classList.toggle('volunknown', !known);
+    if (!volDragging) document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${known ? m.value / 100 : 0})`);
     showMute();
     fire('volume', m);
   });
@@ -245,10 +247,14 @@
   }, true);
 
   P.volumeBy = d => {
-    const v = Math.max(0, Math.min(100, Math.round((P.volume ?? 50) + d)));
-    P.volume = v;
-    document.querySelectorAll('.vfill').forEach(x => x.style.transform = `scaleX(${v / 100})`);
-    flow.send('volume', { value: v });
+    // Flow counts the step from its own value (a screen may have been asleep and missed a change); this only
+    // moves the bar at once, Flow's answer follows.
+    if (P.volume != null) {
+      const v = Math.max(0, Math.min(100, Math.round(P.volume + d)));
+      P.volume = v;
+      document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${v / 100})`);
+    }
+    flow.send('volumeStep', { d });
   };
 
   /**

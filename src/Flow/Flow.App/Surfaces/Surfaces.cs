@@ -198,32 +198,147 @@ internal sealed class ToastSurface : WebSurface
 
 // ====================================================================== music panel
 /// <summary>
-/// The music panel (mockup "음악 패널"): a tall flyout at the right edge with three tabs — 지금 (now playing, the
-/// queue, related radio), 둘러보기 (YouTube Music home, search) and 내 음악 (liked songs, playlists, albums).
-/// Opened from the widget's cover; closes when you click elsewhere.
+/// The music panel (mockup "음악 패널"): 지금 (the queue, related radio), 둘러보기 (YouTube Music, search) and
+/// 내 음악 (liked songs, playlists, albums). A normal window that stays until closed. When the lyrics window is open
+/// it sits right against it, moves and resizes with it, and snaps back to it like a magnet when dragged close.
 /// </summary>
 internal sealed class PanelSurface : WebSurface
 {
-    public const double W = 440, H = 800, Pad = 24;
+    public const double W = 400, H = 760, Gap = 8, Snap = 36;
     readonly FlowApp _app;
     static FlowSettings S => FlowSettings.Current;
+    LyricsWindowSurface? _dockedTo;
+    Native.RECT? _free;      // where it was dragged to (while not against the lyrics window)
+    bool _snapping;          // during a drag: close enough to the lyrics window to snap
+    bool _placing;           // moving it ourselves (no snapping logic then)
 
-    public PanelSurface(FlowApp app) : base("panel.html", new SurfaceOptions { Popup = true, NoActivate = false }) => _app = app;
+    public PanelSurface(FlowApp app) : base("panel.html", new SurfaceOptions { NoActivate = false, Resizable = true, MinWidth = 340, MinHeight = 420 }) => _app = app;
+
+    public bool IsDocked => _dockedTo != null;
 
     protected override void OnPageReady() => _app.Replay(this);
 
-    public void Open(string? tab)
+    protected override void OnCloseRequested() => Hide();
+
+    protected override void OnHidden() => _app.PanelHidden();
+
+    public void Open(string? tab, LyricsWindowSurface? lyrics)
     {
-        var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
-        var sc = screen.Scale;
-        var work = screen.Work;
-        var h = Math.Min(H, work.Height / sc - 2 * Pad - 8);
-        var wpx = (int)Math.Round((W + 2 * Pad) * sc);
-        var hpx = (int)Math.Round((h + 2 * Pad) * sc);
-        SetBounds(work.Right - wpx, work.Bottom - hpx, wpx, hpx);
+        if (lyrics is { IsShown: true } && S.PanelDocked) DockTo(lyrics);
+        else if (!IsShown) PlaceFree();
         if (tab != null) Post(new { type = "tab", value = tab });
         Show();
         _app.RefreshPanel(this);
+    }
+
+    void PlaceFree()
+    {
+        Undock();
+        if (_free is { } f && Screens.At((f.Left + f.Right) / 2, (f.Top + f.Bottom) / 2) is { } on && Overlaps(f, on.Work))
+        {
+            Move(f.Left, f.Top, f.Right - f.Left, f.Bottom - f.Top);
+            return;
+        }
+        var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
+        var sc = screen.Scale;
+        var work = screen.Work;
+        var w = (int)Math.Round(W * sc);
+        var h = Math.Min((int)Math.Round(H * sc), work.Height - (int)(24 * sc));
+        var m = (int)Math.Round(16 * sc);
+        Move(work.Right - w - m, work.Bottom - h - m, w, h);
+    }
+
+    static bool Overlaps(Native.RECT r, Native.RECT work) => r.Left < work.Right - 40 && r.Right > work.Left + 40 && r.Top < work.Bottom - 40 && r.Top >= work.Top - 10;
+
+    /// <summary>Where the panel goes against the lyrics window: its right side if there is room, else its left side.</summary>
+    Native.RECT DockRect(LyricsWindowSurface lyrics, int width)
+    {
+        var lr = lyrics.WindowRect();
+        var screen = Screens.At((lr.Left + lr.Right) / 2, (lr.Top + lr.Bottom) / 2);
+        var sc = screen.Scale;
+        var gap = (int)Math.Round(Gap * sc);
+        var h = Math.Max(lr.Bottom - lr.Top, (int)Math.Round(420 * sc));
+        var right = lr.Right + gap + width <= screen.Work.Right || lr.Left - gap - width < screen.Work.Left;
+        var x = right ? lr.Right + gap : lr.Left - gap - width;
+        return new Native.RECT { Left = x, Top = lr.Top, Right = x + width, Bottom = lr.Top + h };
+    }
+
+    int Width() { var r = WindowRect(); var w = r.Right - r.Left; return w > 100 ? w : (int)Math.Round(W * Scale); }
+
+    public void DockTo(LyricsWindowSurface lyrics)
+    {
+        var r = DockRect(lyrics, Width());
+        Move(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+        if (_dockedTo == lyrics) return;
+        SetOwner(lyrics.Hwnd); // stays just above the lyrics window, like one window
+        _dockedTo = lyrics;
+        Post(new { type = "docked", value = true });
+    }
+
+    void Undock()
+    {
+        if (_dockedTo == null) return;
+        _dockedTo = null;
+        SetOwner(0);
+        Post(new { type = "docked", value = false });
+    }
+
+    void Move(int x, int y, int w, int h) { _placing = true; try { SetBounds(x, y, w, h); } finally { _placing = false; } }
+
+    /// <summary>The lyrics window moved or changed size: a docked panel goes along.</summary>
+    public void Follow(LyricsWindowSurface lyrics)
+    {
+        if (_dockedTo == lyrics && IsShown) DockTo(lyrics);
+    }
+
+    /// <summary>The lyrics window closed: a docked panel closes with it.</summary>
+    public void LyricsClosed(LyricsWindowSurface lyrics)
+    {
+        if (_dockedTo == lyrics && IsShown) Hide();
+    }
+
+    protected override bool OnMoving(ref Native.RECT rect)
+    {
+        if (_placing) return false;
+        var lyrics = _app.LyricsWindowShown;
+        _snapping = false;
+        if (lyrics == null) return false;
+        var w = rect.Right - rect.Left;
+        var target = DockRect(lyrics, w);
+        var snap = (int)Math.Round(Snap * Scale);
+        if (Math.Abs(rect.Left - target.Left) < snap && Math.Abs(rect.Top - target.Top) < snap * 3)
+        {
+            var h = rect.Bottom - rect.Top;
+            rect = new Native.RECT { Left = target.Left, Top = target.Top, Right = target.Left + w, Bottom = target.Top + h };
+            _snapping = true;
+            return true;
+        }
+        return false;
+    }
+
+    protected override void OnMoved() // a drag (or an edge resize) ended
+    {
+        var lyrics = _app.LyricsWindowShown;
+        if (_snapping && lyrics != null || IsDocked && lyrics != null && Near(lyrics))
+        {
+            _snapping = false;
+            DockTo(lyrics);
+            if (!S.PanelDocked) { S.PanelDocked = true; FlowSettings.Save(); }
+            return;
+        }
+        _snapping = false;
+        Undock();
+        _free = WindowRect();
+        if (S.PanelDocked && lyrics != null) { S.PanelDocked = false; FlowSettings.Save(); }
+    }
+
+    /// <summary>Still where a docked panel belongs (only its width was changed).</summary>
+    bool Near(LyricsWindowSurface lyrics)
+    {
+        var r = WindowRect();
+        var t = DockRect(lyrics, r.Right - r.Left);
+        var snap = (int)Math.Round(Snap * Scale);
+        return Math.Abs(r.Left - t.Left) < snap && Math.Abs(r.Top - t.Top) < snap;
     }
 
     protected override void OnMessage(string type, JsonElement msg)
@@ -245,7 +360,7 @@ internal sealed class PanelSurface : WebSurface
             case "refreshFeed": _ = _app.LoadFeedAsync(); return;
         }
         if (_app.HandlePlayback(type, msg)) return;
-        if (_app.HandleCommon(type, msg) && type is "openHome" or "openSettings" or "openLyricsWindow" or "openFix") Hide();
+        _app.HandleCommon(type, msg);
     }
 }
 
@@ -394,6 +509,7 @@ internal sealed class ModeMenuSurface : WebSurface
 
     protected override void OnMessage(string type, JsonElement msg)
     {
+        if (_app.HandlePlayback(type, msg)) return; // Space, arrows, M, L work here too
         if (_app.HandleCommon(type, msg)) { if (type is "mode" or "auto" or "openSettings" or "openLyricsWindow" or "openHome") HideNow(); return; }
         if (type == "close") Hide();
     }
@@ -436,6 +552,7 @@ internal sealed class FixSurface : WebSurface
             case "none": _app.PickLyrics("none", ""); Hide(); break;
             case "research": _app.ResearchLyrics(); Hide(); break;
             case "close": Hide(); break;
+            default: _app.HandlePlayback(type, msg); break; // Space, arrows, M, L work here too
         }
     }
 }
@@ -555,7 +672,7 @@ internal sealed class FirstRunSurface : WebSurface
 internal sealed class LyricsWindowSurface : WebSurface
 {
     readonly FlowApp _app;
-    public LyricsWindowSurface(FlowApp app) : base("lyricswin.html", new SurfaceOptions { NoActivate = false, Resizable = true }) => _app = app;
+    public LyricsWindowSurface(FlowApp app) : base("lyricswin.html", new SurfaceOptions { NoActivate = false, Resizable = true, MinWidth = 420, MinHeight = 300 }) => _app = app;
 
     protected override void OnPageReady()
     {
@@ -569,6 +686,9 @@ internal sealed class LyricsWindowSurface : WebSurface
     bool _pinned, _placed;
 
     protected override void OnCloseRequested() => Hide();
+    protected override void OnBoundsChanged() { if (IsShown) _app.LyricsWindowMoved(this); }
+    protected override void OnHidden() => _app.LyricsWindowHidden(this);
+    public void PanelShown(bool on) => Post(new { type = "panel", value = on });
 
     protected override void OnMessage(string type, JsonElement msg)
     {
@@ -582,6 +702,7 @@ internal sealed class LyricsWindowSurface : WebSurface
                 Post(new { type = "pin", value = _pinned });
                 break;
             case "fix": _app.ShowLyricsFix(null); break;
+            case "panel": _app.TogglePanel(null, fromLyrics: true); break;
         }
     }
 }

@@ -11,10 +11,12 @@
 
   // ---------- icons ----------
   $('homeBtn').innerHTML = flow.icon('home', 12, 2.4, '메인 메뉴') + '메인 메뉴';
+  $('panelBtn').innerHTML = flow.icon('layers', 12, 2.4, '음악 패널') + '음악';
   $('menuBtn').innerHTML = flow.icon('dots', 14, 2.6, '메뉴');
   $('hideBtn').innerHTML = flow.icon('close', 12, 2.4, '숨기기');
   $('modesBtn').innerHTML = flow.icon('layers', 18, 2, '모드');
   P.bind(document);
+  P.enableKeys(); // after a click on the widget: Space, arrows, M, L
 
   // ---------- lyrics ----------
   // Lyrics size follows the card: measured from the room the lyrics get, times 설정 → 화면 → 글자 크기.
@@ -124,6 +126,7 @@
   document.documentElement.addEventListener('mouseleave', () => { setHover(false); scheduleCollapse(); });
 
   $('homeBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('home'); });
+  $('panelBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('cover'); });
   $('menuBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('menu'); });
   $('hideBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('hide'); });
   const rectOf = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };

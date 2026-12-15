@@ -19,10 +19,8 @@ internal sealed class PearClient
 
     string BaseUrl => $"http://127.0.0.1:{FlowSettings.Current.PearPort}";
 
-    public int? LastVolume { get; private set; }
-
-    /// <summary>Pear's volume (0–100); the mute switch is separate (<see cref="LastMuted"/>).</summary>
-    public async Task<int?> GetVolumeAsync()
+    /// <summary>Pear's volume (0–100) and its mute switch, as Pear last heard from its player. Null: not known.</summary>
+    public async Task<(int Value, bool Muted)?> GetVolumeAsync()
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/volume", null);
         if (r is not { IsSuccessStatusCode: true }) return null;
@@ -30,14 +28,12 @@ internal sealed class PearClient
         {
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
             if (!doc.RootElement.TryGetProperty("state", out var st) || !st.TryGetDouble(out var v)) return null;
-            LastMuted = doc.RootElement.TryGetProperty("isMuted", out var m) && m.ValueKind == JsonValueKind.True;
-            if (v <= 0 && !LastMuted) return null; // Pear says 0 until its player reported a volume once
-            return LastVolume = (int)Math.Round(Math.Clamp(v, 0, 100));
+            var muted = doc.RootElement.TryGetProperty("isMuted", out var m) && m.ValueKind == JsonValueKind.True;
+            if (v <= 0 && !muted) return null; // Pear says 0 until its player reported a volume once
+            return ((int)Math.Round(Math.Clamp(v, 0, 100)), muted);
         }
         catch (JsonException) { return null; }
     }
-
-    public bool LastMuted { get; private set; }
 
     public async Task<bool> ToggleMuteAsync()
     {
@@ -49,8 +45,7 @@ internal sealed class PearClient
     {
         volume = Math.Clamp(volume, 0, 100);
         using var r = await SendAsync(HttpMethod.Post, "/api/v1/volume", JsonSerializer.Serialize(new { volume }));
-        if (r is { IsSuccessStatusCode: true }) { LastVolume = volume; return true; }
-        return false;
+        return r is { IsSuccessStatusCode: true };
     }
 
     public async Task<bool?> GetLikedAsync()

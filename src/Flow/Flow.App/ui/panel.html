@@ -5,28 +5,29 @@
 <title>Flow 음악 패널</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  :root { --pad: 24px; }
-  .pan { position: absolute; inset: var(--pad); border-radius: 22px; overflow: hidden; display: flex; flex-direction: column;
-    background: #1A1220; box-shadow: 0 8px 26px rgba(0,0,0,.32), inset 0 0 0 1px rgba(255,255,255,.12); opacity: 0; isolation: isolate; }
+  /* the same frame as the lyrics window, so the two read as one window when they sit side by side */
+  .pan { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column;
+    background: #1A1220; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); opacity: 0; isolation: isolate; }
   .pan.ready { opacity: 1; }
-  .pan.showing { animation: pin .42s var(--spring) both; }
+  .pan.showing { animation: pin .4s var(--spring) both; }
   .pan.hiding { animation: pout .2s ease-in both; }
-  @keyframes pin { from { opacity: 0; transform: translateX(26px) scale(.98); } to { opacity: 1; transform: none; } }
-  @keyframes pout { to { opacity: 0; transform: translateX(16px); } }
+  @keyframes pin { from { opacity: 0; transform: scale(.97); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes pout { to { opacity: 0; transform: scale(.98); } }
   #bg { z-index: -1; }
-  #bg .shade { background: linear-gradient(rgba(16,10,22,.18) 0, rgba(16,10,22,.72) 46%, rgba(16,10,22,.92)); }
+  #bg .shade { background: linear-gradient(rgba(16,10,22,.30) 0, rgba(16,10,22,.70) 40%, rgba(16,10,22,.86)); }
 
-  /* header */
-  .ph { display: flex; align-items: center; gap: 8px; padding: 18px 18px 6px 20px; flex: none; }
-  .ph .kicker { flex: 1; font-size: 12px; font-weight: 800; letter-spacing: .06em; color: rgba(255,255,255,.75); }
-  .sbox { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 12px; border-radius: 999px; background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); color: var(--sub); width: 118px; transition: width .4s var(--spring), background .2s ease; cursor: text; }
-  .sbox.open, .sbox:focus-within { width: 260px; background: rgba(255,255,255,.16); }
+  /* header = the window's title bar (drag it; near the lyrics window it snaps on) */
+  .ph { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 10px 0 16px; flex: none; }
+  .ph .kicker { flex: 1; align-self: stretch; display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 900; color: var(--text); }
+  .ph .kicker .ic { color: var(--sub); }
+  .sbox { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px 0 11px; border-radius: 999px; background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); color: var(--sub); width: 112px; transition: width .4s var(--spring), background .2s ease; cursor: text; }
+  .sbox.open, .sbox:focus-within { width: 220px; background: rgba(255,255,255,.16); }
   .sbox input { all: unset; flex: 1; min-width: 0; font: 500 13px 'Noto Sans KR', sans-serif; color: #fff; }
   .sbox input::placeholder { color: var(--sub); }
   .sbox kbd { font: 700 10px 'Noto Sans KR', sans-serif; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.12); color: var(--sub); }
   .sbox.open kbd, .sbox:focus-within kbd { display: none; }
-  .x { width: 34px; height: 34px; border-radius: 17px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.85); }
-  .x:hover { background: rgba(255,255,255,.2); }
+  .x { width: 30px; height: 30px; border-radius: 9px; color: rgba(255,255,255,.85); }
+  .x:hover { background: #E5484D; color: #fff; }
 
   /* tabs and the sub view share the middle */
   .mid { flex: 1; min-height: 0; position: relative; }
@@ -127,11 +128,27 @@
   .toast { position: absolute; left: 50%; bottom: 120px; transform: translate(-50%, 12px); opacity: 0; padding: 9px 14px; border-radius: 12px; background: rgba(20,14,26,.95); font-size: 12.5px; font-weight: 700; pointer-events: none; transition: opacity .25s ease, transform .4s var(--spring); z-index: 9; white-space: nowrap; }
   .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+  /* next to the lyrics window: it already shows the song and the controls, so the queue comes first */
+  body.docked .np, body.docked .prog, body.docked .ctl, body.docked .mini { display: none !important; }
+  body.docked .tab[data-tab="now"] h3:first-of-type { margin-top: 8px; }
+  .only-docked { display: none !important; }
+  body.docked .only-docked { display: inline-flex !important; }
+
   /* light (밝기 테마) */
-  body.light .pan { background: #FBF6F2; box-shadow: 0 8px 26px rgba(60,30,50,.18), inset 0 0 0 1px rgba(36,22,31,.1); --text: #24161F; --sub: rgba(36,22,31,.64); --dim: rgba(36,22,31,.42); color: var(--text); }
-  body.light #bg .shade { background: linear-gradient(rgba(251,246,242,.1) 0, rgba(251,246,242,.82) 46%, rgba(251,246,242,.96)); }
-  body.light .ph .kicker { color: var(--sub); }
-  body.light .sbox, body.light .x, body.light .back, body.light .mini, body.light .tabs, body.light .chip { background: rgba(36,22,31,.06); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); color: var(--text); }
+  body.light { --text: #24161F; --sub: rgba(36,22,31,.64); --dim: rgba(36,22,31,.42); --track: rgba(36,22,31,.16); --fill: #24161F; }
+  body.light .pan { background: #FBF6F2; box-shadow: inset 0 0 0 1px rgba(36,22,31,.12); color: var(--text); }
+  body.light #bg .shade { background: linear-gradient(rgba(251,246,242,.62) 0, rgba(251,246,242,.86) 40%, rgba(251,246,242,.95)); }
+  body.light .sbox, body.light .back, body.light .mini, body.light .tabs, body.light .chip { background: rgba(36,22,31,.06); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); color: var(--text); }
+  body.light .x { color: var(--text); } body.light .x:hover { color: #fff; }
+  body.light h3 button:hover, body.light .mini button:hover, body.light .row .rm:hover { background: rgba(36,22,31,.08); color: var(--text); }
+  body.light .row .hd { color: rgba(36,22,31,.35); }
+  body.light .row.cur { background: rgba(255,122,89,.16); }
+  body.light .row.dragging { background: #fff; box-shadow: 0 10px 24px rgba(60,30,50,.18); }
+  body.light .it .im { box-shadow: 0 6px 14px rgba(60,30,50,.16); }
+  body.light .kind { background: rgba(36,22,31,.07); }
+  body.light .toast { background: rgba(36,22,31,.92); color: #fff; }
+  body.light .liked { box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
+  body.light .tab::-webkit-scrollbar-thumb, body.light .view::-webkit-scrollbar-thumb, body.light .hrow::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
   body.light .sbox input { color: var(--text); }
   body.light .ctl button { color: var(--text); }
   body.light .ctl .play { background: #24161F; color: #fff; }
@@ -148,7 +165,7 @@
 <div class="pan" id="pan" data-tab="now">
   <div id="bg"></div>
   <header class="ph" id="ph">
-    <span class="kicker" id="kicker">지금 재생 중</span>
+    <span class="kicker"><span class="ic" id="kIc"></span><span id="kicker">지금 재생 중</span></span>
     <label class="sbox" id="sbox"><span id="sIc"></span><input id="q" placeholder="검색" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
     <button class="x" id="close" title="닫기 (Esc)"></button>
   </header>
@@ -168,7 +185,7 @@
         <button data-next data-size="22"></button>
         <button class="heart" data-like data-size="20"></button>
       </div>
-      <h3>이어서 재생 <button id="allQueue">전체 보기</button></h3>
+      <h3>이어서 재생 <span><button id="shuffle2" class="only-docked" title="대기열 섞기">섞기</button><button id="allQueue">전체 보기</button></span></h3>
       <div id="upnext"><div class="msg">대기열을 불러오는 중…</div></div>
       <h3>이 곡에서 이어지는</h3>
       <div class="chips" id="chips"></div>
@@ -226,6 +243,7 @@
   P.followAppearance();
   P.enableKeys(() => document.activeElement !== $('q'));
   $('sIc').innerHTML = flow.icon('search', 14, 2.2);
+  $('kIc').innerHTML = flow.icon('layers', 15, 2.2);
   $('close').innerHTML = flow.icon('close', 14, 2.4, '닫기');
   $('back').innerHTML = `<span style="display:inline-flex;transform:scaleX(-1)">${flow.icon('chev', 16, 2.4, '뒤로')}</span>`;
   $('shuffle').innerHTML = flow.icon('shuffle', 18, 2, '섞기');
@@ -264,12 +282,15 @@
     $('a').textContent = $('ma').textContent = m.artist || '';
   });
   $('shuffle').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
-  let queue = [];
+  $('shuffle2').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
+  let queue = [], docked = false, lastQueue = null;
+  flow.on('docked', m => { docked = !!m.value; document.body.classList.toggle('docked', docked); if (lastQueue) flow.emit(lastQueue); });
   const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" title="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" title="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
   flow.on('queue', m => {
+    lastQueue = m;
     queue = m.items || [];
     const cur = queue.findIndex(x => x.current);
-    const next = queue.slice(cur + 1, cur + 4);
+    const next = queue.slice(cur + 1, cur + 1 + (docked ? 12 : 3));
     $('upnext').innerHTML = m.error ? '<div class="msg">Pear에서 대기열을 받지 못했어요.</div>'
       : next.length ? next.map(it => qRow(it, queue.indexOf(it), false)).join('') : '<div class="msg">다음 곡이 없어요.</div>';
     if (view === 'queue') renderQueue();

@@ -114,6 +114,12 @@ internal sealed class FlowApp
 
         await Media.StartAsync();
         _ = RefreshVolumeAsync();
+        StartVolumePolling();
+        WebSurface.Reshown += s =>
+        {
+            if (_lastVolumeMessage != null) s.Post(_lastVolumeMessage);
+            if (_lastLikedMessage != null) s.Post(_lastLikedMessage);
+        };
 
         _ = PrewarmAsync();
         _syncTimer = UiThread.Every(TimeSpan.FromSeconds(20), () => _ = CheckDriftAsync());
@@ -434,65 +440,123 @@ internal sealed class FlowApp
         if (await Pear.LikeAsync()) await RefreshLikedAsync();
     }
 
-    /// <summary>Asks Pear for its volume; until Pear answers (it may still be starting) it asks again.</summary>
+    // ---------------------------------------------------------------- volume
+    // Flow keeps its own idea of Pear's volume and mute switch (_vol, _muted) and changes it only by what it does
+    // itself or by a real change in what Pear reports. Pear's report can lag or never come (it only updates when
+    // its player says so), so Flow never takes an unchanged old report over what it just set, and every step
+    // (keys, wheel, ↑/↓ in any screen) is counted from Flow's value, not from whatever a screen last showed.
+    int? _vol;
+    bool _muted;
+    int? _reportVol;
+    bool? _reportMuted;
+    DateTime _ownVolumeUntil;
+    bool _volumePolling;
+
+    void ShowVolume(bool show = false)
+    {
+        var value = _vol ?? -1; // -1: not known yet (the screens then don't pretend it is 0)
+        _lastVolumeMessage = new { type = "volume", value, muted = _muted };
+        if (show && _vol != null) Broadcast(new { type = "volume", value, muted = _muted, show = true });
+        else Broadcast(_lastVolumeMessage);
+    }
+
+    /// <summary>Asks Pear for its volume. Until Pear answers (it may still be starting) it asks again.</summary>
     async Task RefreshVolumeAsync(int tries = 12)
     {
-        var v = await Pear.GetVolumeAsync();
-        if (v == null)
+        var r = await Pear.GetVolumeAsync();
+        if (r is not { } report)
         {
             if (tries > 0) UiThread.After(TimeSpan.FromSeconds(5), () => _ = RefreshVolumeAsync(tries - 1));
+            else if (_vol == null && S.LastVolume is int saved and >= 0 and <= 100 && Media.Current.IsPear)
+            {
+                // Pear never says its volume: use the one from last time, so the bar is right from now on
+                _vol = saved;
+                ShowVolume();
+                await SendVolumeAsync(saved);
+            }
             return;
         }
-        _lastVolumeMessage = new { type = "volume", value = v.Value, muted = Pear.LastMuted };
-        Broadcast(_lastVolumeMessage);
+        var changed = report.Value != _reportVol || report.Muted != _reportMuted;
+        _reportVol = report.Value;
+        _reportMuted = report.Muted;
+        if (DateTime.UtcNow < _ownVolumeUntil) return; // Flow just changed it: Pear's answer may still be the old one
+        if (_vol == null || changed)
+        {
+            if (_vol == report.Value && _muted == report.Muted) return;
+            _vol = report.Value;
+            _muted = report.Muted;
+            ShowVolume();
+        }
     }
+
+    /// <summary>Every few seconds while Flow is on screen: picks up a volume changed inside Pear itself.</summary>
+    void StartVolumePolling()
+    {
+        if (_volumePolling) return;
+        _volumePolling = true;
+        UiThread.Every(TimeSpan.FromSeconds(4), () =>
+        {
+            if (_quitting || !Media.Current.IsPear || !Live.Any(x => x.IsShown)) return;
+            _ = RefreshVolumeAsync(0);
+        });
+    }
+
+    void OwnVolumeChange()
+    {
+        _ownVolumeUntil = DateTime.UtcNow.AddSeconds(2.5);
+        var version = ++_volumeSaveVersion;
+        UiThread.After(TimeSpan.FromSeconds(2), () => { if (version == _volumeSaveVersion && _vol is int v && S.LastVolume != v) { S.LastVolume = v; FlowSettings.Save(); } });
+    }
+    int _volumeSaveVersion;
+
+    bool PearVolume => Media.Current.IsPear || _vol != null;
 
     /// <summary>음소거 (M key, the speaker icon): Pear's own mute switch, so the volume level is kept.</summary>
     public async Task ToggleMuteAsync()
     {
-        if (!Media.Current.IsPear && Pear.LastVolume == null)
+        if (!PearVolume)
         {
             Native.keybd_event(0xAD, 0, 0, 0); // VK_VOLUME_MUTE for other players
             Native.keybd_event(0xAD, 0, 2, 0);
             return;
         }
-        var muted = !Pear.LastMuted;
-        Broadcast(new { type = "volume", value = Pear.LastVolume ?? 50, muted }); // show it at once
-        if (await Pear.ToggleMuteAsync()) await Task.Delay(250);
-        await RefreshVolumeAsync(0);
+        await SetMutedAsync(!_muted);
     }
 
-    /// <summary>Mouse wheel: Pear's volume in steps of 4; other players get the system volume keys.</summary>
-    public async Task NudgeVolumeAsync(int direction)
+    async Task SetMutedAsync(bool muted)
     {
-        if (Media.Current.IsPear)
+        if (_muted == muted) return;
+        _muted = muted;
+        OwnVolumeChange();
+        ShowVolume();
+        if (!await Pear.ToggleMuteAsync()) Log.Write("mute: Pear did not take it");
+    }
+
+    /// <summary>Wheel, ↑/↓, Ctrl+Alt+↑/↓: Pear's volume in steps; other players get the system volume keys.</summary>
+    public async Task NudgeVolumeAsync(int step)
+    {
+        if (PearVolume)
         {
-            var current = Pear.LastVolume ?? await Pear.GetVolumeAsync();
-            if (current != null)
-            {
-                var next = Math.Clamp((_volumeTarget ?? current.Value) + direction * 4, 0, 100);
-                _lastVolumeMessage = new { type = "volume", value = next, muted = false };
-                Broadcast(new { type = "volume", value = next, show = true, muted = false });
-                if (Pear.LastMuted) await Pear.ToggleMuteAsync(); // turning it up or down also unmutes
-                await SendVolumeAsync(next);
-                return;
-            }
+            if (_vol == null) await RefreshVolumeAsync(0);
+            var from = _vol ?? 50;
+            await ChangeVolumeAsync(Math.Clamp(from + step, 0, 100), show: true, final: true);
+            return;
         }
-        byte key = direction > 0 ? (byte)0xAF : (byte)0xAE; // VK_VOLUME_UP / DOWN
+        byte key = step > 0 ? (byte)0xAF : (byte)0xAE; // VK_VOLUME_UP / DOWN
         Native.keybd_event(key, 0, 0, 0);
         Native.keybd_event(key, 0, 2 /* KEYUP */, 0);
     }
 
-    public async Task SetVolumeAsync(int value, bool final)
+    public Task SetVolumeAsync(int value, bool final) => ChangeVolumeAsync(Math.Clamp(value, 0, 100), show: !final, final);
+
+    async Task ChangeVolumeAsync(int value, bool show, bool final)
     {
-        value = Math.Clamp(value, 0, 100);
-        _lastVolumeMessage = new { type = "volume", value, muted = false };
-        Broadcast(new { type = "volume", value, show = !final, muted = false });
-        if (Media.Current.IsPear || Pear.LastVolume != null)
-        {
-            if (final && Pear.LastMuted) { await Pear.ToggleMuteAsync(); _ = RefreshVolumeAsync(0); } // moving the bar unmutes
-            await SendVolumeAsync(value);
-        }
+        _vol = value;
+        OwnVolumeChange();
+        ShowVolume(show);
+        if (!PearVolume) return;
+        if (final && _muted) await SetMutedAsync(false); // turning it up or down also unmutes
+        await SendVolumeAsync(value);
     }
 
     int? _volumeTarget;
@@ -512,7 +576,7 @@ internal sealed class FlowApp
             int sent = -1;
             while (_volumeTarget is int want && want != sent)
             {
-                await Pear.SetVolumeAsync(want);
+                if (!await Pear.SetVolumeAsync(want)) Log.Write($"volume: Pear did not take {want}");
                 sent = want;
             }
         }
@@ -535,7 +599,8 @@ internal sealed class FlowApp
                 _ = Media.SeekAsync(msg.GetProperty("ms").GetDouble());
                 UiThread.After(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
                 return true;
-            case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +1 : -1); return true;
+            case "wheel": _ = NudgeVolumeAsync(msg.GetProperty("dy").GetDouble() < 0 ? +4 : -4); return true;
+            case "volumeStep" when msg.TryGetProperty("d", out var d) && d.TryGetInt32(out var step): _ = NudgeVolumeAsync(step); return true;
             case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean()); return true;
             case "like": _ = LikeAsync(); return true;
             case "mute": _ = ToggleMuteAsync(); return true;
@@ -652,7 +717,8 @@ internal sealed class FlowApp
 
     // ================================================================ music panel
 
-    public async void TogglePanel(string? tab = null)
+    /// <summary>Opens the music panel (against the lyrics window when that is open); with no tab, a second press closes it.</summary>
+    public async void TogglePanel(string? tab = null, bool fromLyrics = false)
     {
         try
         {
@@ -662,11 +728,21 @@ internal sealed class FlowApp
                 await _panel.InitAsync();
             }
             else if (!_panel.IsReady) await _panel.Ready;
-            if (_panel.IsShown && tab == null) { _panel.Hide(); return; }
-            _panel.Open(tab);
+            if (_panel.IsShown && tab == null && !(fromLyrics && !_panel.IsDocked)) { _panel.Hide(); return; }
+            if (fromLyrics && !S.PanelDocked) { S.PanelDocked = true; FlowSettings.Save(); } // its button puts it back against it
+            _panel.Open(tab, LyricsWindowShown);
+            LyricsWindowShown?.PanelShown(true);
         }
         catch (Exception ex) { Log.Write($"panel failed: {ex.Message}"); }
     }
+
+    public LyricsWindowSurface? LyricsWindowShown => _lyricsWindow is { IsShown: true, IsClosed: false } lw ? lw : null;
+
+    public void LyricsWindowMoved(LyricsWindowSurface lw) => _panel?.Follow(lw);
+
+    public void LyricsWindowHidden(LyricsWindowSurface lw) => _panel?.LyricsClosed(lw);
+
+    public void PanelHidden() => _lyricsWindow?.PanelShown(false);
 
     /// <summary>Panel opened: queue, related and (if not loaded yet) YouTube Music home.</summary>
     public void RefreshPanel(PanelSurface p)
@@ -1176,6 +1252,9 @@ internal sealed class FlowApp
         }
         else if (!_lyricsWindow.IsReady) { try { await _lyricsWindow.Ready; } catch (Exception) { return; } }
         _lyricsWindow.BringToFront();
+        // an open music panel joins it
+        if (_panel is { IsShown: true, IsDocked: false } p && S.PanelDocked) p.DockTo(_lyricsWindow);
+        _lyricsWindow.PanelShown(_panel is { IsShown: true });
     }
 
     // ================================================================ settings window
@@ -1359,8 +1438,8 @@ internal sealed class FlowApp
             case "toggle": _ = Media.TogglePlayAsync(); break;
             case "next": _ = Media.NextAsync(); break;
             case "prev": _ = Media.PreviousAsync(); break;
-            case "volUp": _ = NudgeVolumeAsync(+1); break;
-            case "volDown": _ = NudgeVolumeAsync(-1); break;
+            case "volUp": _ = NudgeVolumeAsync(+5); break;
+            case "volDown": _ = NudgeVolumeAsync(-5); break;
             case "lyricsSooner": NudgeOffset(+100); break;
             case "lyricsLater": NudgeOffset(-100); break;
         }

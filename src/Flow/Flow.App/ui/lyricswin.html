@@ -24,6 +24,28 @@
   .seg button:hover { background: rgba(255,255,255,.12); }
   .seg button.on { background: #fff; color: #1A1020; }
   .tb .grow { flex: 1; align-self: stretch; }
+  .tb .b.pb { width: auto; padding: 0 11px 0 9px; gap: 6px; font-size: 12.5px; font-weight: 800; background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+  .tb .b.pb.on { background: #fff; color: #1A1020; box-shadow: none; }
+
+  /* light (밝기 테마) */
+  body.light { --text: #24161F; --sub: rgba(36,22,31,.64); --dim: rgba(36,22,31,.36); --track: rgba(36,22,31,.16); --fill: #24161F; }
+  body.light .win { box-shadow: inset 0 0 0 1px rgba(36,22,31,.12); color: var(--text); background: #FBF6F2; }
+  body.light #bg .shade { background: linear-gradient(rgba(251,246,242,.66), rgba(251,246,242,.84)); }
+  body.light .stack.big { --glow: none; }
+  body.light .tb .b { color: rgba(36,22,31,.8); }
+  body.light .tb .b:hover, body.light .tb .b.on { background: rgba(36,22,31,.08); color: var(--text); }
+  body.light .tb .b.x:hover { background: #E5484D; color: #fff; }
+  body.light .tb .b.pb { background: rgba(36,22,31,.06); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
+  body.light .tb .b.pb.on { background: #24161F; color: #fff; }
+  body.light .tb .sep { background: rgba(36,22,31,.14); }
+  body.light .seg { background: rgba(36,22,31,.06); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
+  body.light .seg button { color: rgba(36,22,31,.7); }
+  body.light .seg button:hover { background: rgba(36,22,31,.08); }
+  body.light .seg button.on { background: #24161F; color: #fff; }
+  body.light .player { background: linear-gradient(transparent, rgba(251,246,242,.5)); }
+  body.light .ctl .play { background: #24161F; color: #fff; }
+  body.light .side .art { box-shadow: 0 24px 50px rgba(60,30,50,.25), 0 0 0 1px rgba(36,22,31,.06); }
+  body.light .cv { box-shadow: 0 3px 10px rgba(60,30,50,.2); }
   .content { flex: 1; min-height: 0; display: flex; }
   .lyr { flex: 1; min-height: 0; min-width: 0; padding: 0 30px; display: flex; }
   /* wide window: big cover on the left, like the 감상형 screen but in a normal window */
@@ -60,6 +82,8 @@
     <span class="sep"></span>
     <div class="seg" id="seg"><button data-mode="A" title="A 감상형">A</button><button data-mode="B" title="B 작업형">B</button><button data-mode="C" title="C 게임형">C</button><button data-mode="D" title="D 숨김">D</button></div>
     <div class="grow" id="grab"></div>
+    <button class="b pb" id="panelBtn" title="음악 패널 (대기열 · 둘러보기 · 내 음악)"></button>
+    <span class="sep"></span>
     <button class="b" id="lock" title="위치 잠금"></button>
     <button class="b" id="pin" title="항상 위에"></button>
     <button class="b x" id="close" title="닫기"></button>
@@ -92,7 +116,11 @@
   const win = $('win');
   flow.mood($('bg'));
   P.bind(document);
-  $('home').innerHTML = flow.icon('music', 16, 2);
+  $('home').innerHTML = flow.icon('home', 16, 2);
+  $('panelBtn').innerHTML = flow.icon('layers', 14, 2.2) + '<span>음악</span>';
+  $('panelBtn').addEventListener('click', () => flow.send('panel'));
+  flow.on('panel', m => { $('panelBtn').classList.toggle('on', !!m.value); $('panelBtn').title = m.value ? '음악 패널 닫기' : '음악 패널 (대기열 · 둘러보기 · 내 음악)'; });
+  P.followAppearance();
   $('gear').innerHTML = flow.icon('gear', 16, 2);
   $('pin').innerHTML = flow.icon('pin', 16, 2);
   $('close').innerHTML = flow.icon('close', 15, 2.2);

@@ -179,6 +179,8 @@ internal sealed class WidgetSurface : WebSurface
 
     // ---------------------------------------------------------------- page messages
 
+    protected override bool TakesKeysOnClick => true;
+
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (_app.HandlePlayback(type, msg)) return;

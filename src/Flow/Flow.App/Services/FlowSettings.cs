@@ -42,6 +42,10 @@ internal sealed class FlowSettings
     public bool StartWithWindows { get; set; }
     /// <summary>The user has set 윈도우를 켜면 Flow 시작 themselves (older builds turned it on by default).</summary>
     public bool StartupChosen { get; set; }
+    /// <summary>Pear's volume as Flow last set it (used if Pear never says its own).</summary>
+    public int? LastVolume { get; set; }
+    /// <summary>The music panel sits against the lyrics window (true) or where it was dragged.</summary>
+    public bool PanelDocked { get; set; } = true;
     public bool HideWhenPaused { get; set; } = true;
     public bool SongToast { get; set; } = true;
     public ToastCorner ToastPosition { get; set; } = ToastCorner.TopRight;

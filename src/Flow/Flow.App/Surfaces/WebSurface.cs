@@ -20,6 +20,9 @@ internal sealed record SurfaceOptions
     public bool Popup { get; init; }
     /// <summary>The window edges can be dragged to resize it.</summary>
     public bool Resizable { get; init; }
+    /// <summary>Smallest size (CSS px) a resizable window can be dragged to.</summary>
+    public int MinWidth { get; init; } = 320;
+    public int MinHeight { get; init; } = 260;
 }
 
 /// <summary>
@@ -181,6 +184,10 @@ internal abstract partial class WebSurface
     /// <summary>After a crash-reload the page starts empty; surfaces send their state again.</summary>
     protected virtual void OnReloaded() => OnPageReady();
     protected virtual void OnMoved() { }
+    /// <summary>The window moved or changed size (also while being dragged).</summary>
+    protected virtual void OnBoundsChanged() { }
+    /// <summary>The window went off screen (Hide or HideNow).</summary>
+    protected virtual void OnHidden() { }
     protected virtual void OnCaptionRightClick() { }
     protected virtual void OnCloseRequested() => Hide();
     protected virtual void OnDeactivated() { if (_opt.Popup) Hide(); }
@@ -213,6 +220,9 @@ internal abstract partial class WebSurface
         }
     }
 
+    /// <summary>Raised when a hidden screen comes back, so it can be given what changed while it slept.</summary>
+    public static event Action<WebSurface>? Reshown;
+
     async Task ShowCore(object? firstMessage)
     {
         if (IsClosed) return;
@@ -220,6 +230,7 @@ internal abstract partial class WebSurface
         var wasShown = IsShown;
         IsShown = true;
         if (Core is { IsSuspended: true } core) core.Resume();
+        if (!wasShown && IsReady) Reshown?.Invoke(this);
         SetMemoryLow(false);
         if (_cc != null) _cc.IsVisible = true;
         Composition.Commit();
@@ -266,6 +277,7 @@ internal abstract partial class WebSurface
         if (!IsShown || IsClosed) return;
         var version = ++_visibilityVersion;
         IsShown = false;
+        OnHidden();
         Post(new { type = "visible", value = false, animate = true });
         await Task.Delay(230);
         if (version != _visibilityVersion || IsClosed) return; // shown again meanwhile
@@ -283,7 +295,9 @@ internal abstract partial class WebSurface
     {
         if (IsClosed) return;
         ++_visibilityVersion;
+        var was = IsShown;
         IsShown = false;
+        if (was) OnHidden();
         ShowWindow(Hwnd, Native.SW_HIDE);
         if (_cc != null) _cc.IsVisible = false;
         SetMemoryLow(true);
@@ -451,9 +465,11 @@ internal abstract partial class WebSurface
         {
             case 0x0005: // WM_SIZE
                 ResizeBrowser();
+                OnBoundsChanged();
                 return false;
             case 0x0003: // WM_MOVE
                 try { _cc?.NotifyParentWindowPositionChanged(); } catch (Exception) { }
+                OnBoundsChanged();
                 return false;
             case 0x02E0: // WM_DPICHANGED: we place our windows ourselves
                 ResizeBrowser();
@@ -472,6 +488,10 @@ internal abstract partial class WebSurface
                 return false;
             case 0x0084: // WM_NCHITTEST
                 result = HitTest(lParam);
+                return true;
+            case 0x0024 when _opt.Resizable: // WM_GETMINMAXINFO: not smaller than the page can be
+                Marshal.WriteInt32(lParam, 24, (int)Math.Round(_opt.MinWidth * Scale));
+                Marshal.WriteInt32(lParam, 28, (int)Math.Round(_opt.MinHeight * Scale));
                 return true;
             case 0x00A3: // WM_NCLBUTTONDBLCLK: no maximize
                 return true;
@@ -517,6 +537,11 @@ internal abstract partial class WebSurface
                 pt = new Point((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
             }
             if (msg is 0x0201 or 0x0204 or 0x0207 or 0x020B) SetCapture(Hwnd);
+            if (msg == 0x0201 && NoActivate && TakesKeysOnClick && GetForegroundWindow() != Hwnd && Screens.FullscreenScreen() == null)
+            {
+                ForceForeground(); // clicked: the keys (Space, arrows, M…) now go to this screen; never over a game
+                FocusPage();
+            }
             if (msg is 0x0202 or 0x0205 or 0x0208 or 0x020C && (wParam & 0x73) == 0) ReleaseCapture();
             if (msg == 0x0200) TrackLeave(nonClient: false);
             SendMouse((CoreWebView2MouseEventKind)msg, keys, data, pt);
@@ -526,6 +551,8 @@ internal abstract partial class WebSurface
     }
 
     protected virtual void OnDpiChanged() { }
+    /// <summary>A screen that never takes focus by itself (the widget) may take the keyboard when clicked.</summary>
+    protected virtual bool TakesKeysOnClick => false;
     /// <summary>Return true after changing <paramref name="rect"/> to constrain a drag.</summary>
     protected virtual bool OnMoving(ref Native.RECT rect) => false;
 
@@ -635,6 +662,13 @@ internal abstract partial class WebSurface
     [DllImport("user32.dll")] static extern nint LoadCursor(nint inst, nint name);
     [DllImport("user32.dll")] static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT e);
     [DllImport("user32.dll")] static extern nint SetParent(nint child, nint parent);
+    /// <summary>
+    /// Makes this window belong to <paramref name="owner"/> (0 = to nobody): it then always stays just above it, like
+    /// one window made of two parts.
+    /// </summary>
+    protected void SetOwner(nint owner) => SetWindowLongPtr(Hwnd, -8 /* GWLP_HWNDPARENT */, owner);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern nint SetWindowLongPtr(nint hWnd, int index, nint value);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(nint hWnd, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLong(nint hWnd, int index, int value);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
