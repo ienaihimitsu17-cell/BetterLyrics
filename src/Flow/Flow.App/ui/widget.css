@@ -122,7 +122,7 @@
 
 /* ---------- hover bar above the card ---------- */
 .bar-top {
-  position: absolute; right: calc(var(--pad) + 10px); top: 2px;
+  position: absolute; right: calc(var(--pad) + 10px); bottom: calc(var(--pad) + 240px);
   height: 22px; padding: 0 3px;
   display: flex; align-items: center; gap: 2px;
   border-radius: 999px;
@@ -130,9 +130,10 @@
   box-shadow: 0 4px 14px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.12);
   color: rgba(255,255,255,.88);
   opacity: 0; transform: translateY(6px) scale(.96);
-  transition: opacity .22s ease, transform .32s var(--spring);
+  transition: bottom .34s var(--spring), opacity .22s ease, transform .32s var(--spring);
   pointer-events: none;
 }
+.bar-top.sizing { transition-property: opacity, transform; }
 body.hover .bar-top { opacity: 1; transform: none; pointer-events: auto; }
 body.small-closed .bar-top { opacity: 0 !important; pointer-events: none !important; }
 .bar-top .tb { width: 20px; height: 20px; border-radius: 10px; }

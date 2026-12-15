@@ -66,7 +66,7 @@ internal abstract partial class WebSurface
     CoreWebView2CompositionController? _cc;
     Composition.IDCompositionTarget? _target;
     Composition.IDCompositionVisual? _visual;
-    bool _tracking;
+    bool _tracking, _releasing;
     RectangleF[] _drag = [], _noDrag = [];
     int _visibilityVersion;
     bool _shownOnce;
@@ -81,7 +81,7 @@ internal abstract partial class WebSurface
     /// <summary>Extra zoom of the whole page (the widget can be resized freely, keeping its proportions).</summary>
     protected virtual double Zoom => 1;
     /// <summary>Physical pixels per CSS pixel of this page.</summary>
-    public double CssScale => Scale * Zoom;
+    public virtual double CssScale => Scale * Zoom;
     protected CoreWebView2? Core => _cc?.CoreWebView2;
     protected SurfaceOptions Options => _opt;
 
@@ -190,6 +190,8 @@ internal abstract partial class WebSurface
     protected virtual void OnPageReady() { }
     /// <summary>After a crash-reload the page starts empty; surfaces send their state again.</summary>
     protected virtual void OnReloaded() => OnPageReady();
+    protected virtual void OnMoveStarted() { }
+    protected virtual void OnCaptureLost() { }
     protected virtual void OnMoved() { }
     /// <summary>The window moved or changed size (also while being dragged).</summary>
     protected virtual void OnBoundsChanged() { }
@@ -568,6 +570,12 @@ internal abstract partial class WebSurface
             case 0x00A5: // WM_NCRBUTTONUP on a grab area
                 OnCaptionRightClick();
                 return true;
+            case 0x0215: // WM_CAPTURECHANGED: a normal release is already forwarded as mouseup
+                if (!_releasing) OnCaptureLost();
+                return false;
+            case 0x0231: // WM_ENTERSIZEMOVE
+                OnMoveStarted();
+                return false;
             case 0x0232: // WM_EXITSIZEMOVE
                 OnMoved();
                 return false;
@@ -610,7 +618,12 @@ internal abstract partial class WebSurface
                 ForceForeground(); // clicked: the keys (Space, arrows, M…) now go to this screen; never over a game
                 FocusPage();
             }
-            if (msg is 0x0202 or 0x0205 or 0x0208 or 0x020C && (wParam & 0x73) == 0) ReleaseCapture();
+            if (msg is 0x0202 or 0x0205 or 0x0208 or 0x020C && (wParam & 0x73) == 0)
+            {
+                _releasing = true;
+                try { ReleaseCapture(); }
+                finally { _releasing = false; }
+            }
             if (msg == 0x0200) TrackLeave(nonClient: false);
             SendMouse((CoreWebView2MouseEventKind)msg, keys, data, pt);
             return true;
@@ -663,7 +676,7 @@ internal abstract partial class WebSurface
         _tracking = TrackMouseEvent(ref t);
     }
 
-    bool CursorInside()
+    protected virtual bool CursorInside()
     {
         Native.GetCursorPos(out var p);
         Native.GetWindowRect(Hwnd, out var r);

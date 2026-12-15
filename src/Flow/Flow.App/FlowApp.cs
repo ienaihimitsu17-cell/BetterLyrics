@@ -695,7 +695,7 @@ internal sealed class FlowApp
     void ShowVolumeWarning()
     {
         if (!_warningPending || _quitting || S.HiddenAll || _touring || _toast is not { IsReady: true, IsClosed: false }) return;
-        var screen = Screens.Roles().Work;
+        var screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
         if (_fullscreen?.Device == screen.Device)
         {
             var free = Screens.All().FirstOrDefault(s => s.Device != screen.Device);
@@ -1043,7 +1043,7 @@ internal sealed class FlowApp
             }
             if (_picking != mode) return;
             var (work, game) = Screens.Roles();
-            var current = S.ModeMonitors.GetValueOrDefault(mode) ?? (mode == "C" ? game.Device : work.Device);
+            var current = mode == "B" ? WidgetScreen.Device : S.ModeMonitors.GetValueOrDefault(mode) ?? (mode == "C" ? game.Device : work.Device);
             var (name, what) = mode switch
             {
                 "A" => ("A 감상형", "바탕화면에 큰 가사"),
@@ -1081,11 +1081,11 @@ internal sealed class FlowApp
         if (mode == null || device == null) return;
         var before = S.ModeMonitors.GetValueOrDefault(mode);
         S.ModeMonitors[mode] = device;
-        if (mode == "B" && before != device)
+        if (mode == "B")
         {
-            // the widget and taskbar lyrics move to the picked monitor's corner / taskbar
-            S.WidgetRight = S.WidgetBottom = null;
-            S.StripLeft = null;
+            // The card may have been dragged to a different monitor since the last pick.
+            if (WidgetScreen.Device != device) S.WidgetRight = S.WidgetBottom = null;
+            if (before != device) S.StripLeft = null;
         }
         FlowSettings.Save();
         if (_applied == mode) { Arrange(); PushModes(); } else ApplyMode(mode, auto: false);
@@ -1112,7 +1112,7 @@ internal sealed class FlowApp
         Screen? Picked(string m) => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(m) ?? "");
 
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
-        var islandScreen = Screens.ByDevice(S.IslandMonitor) ?? Picked("B") ?? work;
+        var islandScreen = FlyoutScreen();
         var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !(fs != null && fs.Device == islandScreen.Device);
         if (islandOn) _ = ShowIslandAsync(islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
@@ -1122,7 +1122,7 @@ internal sealed class FlowApp
         if (widgetOn && _widget != null)
         {
             _widget.PlaceFor(null);
-            var onFsScreen = fs != null && Screens.Of(_widget.Hwnd).Device == fs.Device;
+            var onFsScreen = fs != null && _widget.AnchorScreen.Device == fs.Device;
             if (onFsScreen) _widget.HideNow();
             else if (!_widget.IsShown)
             {
@@ -1231,7 +1231,14 @@ internal sealed class FlowApp
         if (S.IslandOn && !S.HiddenAll && !_touring) isl.SetPersistent(true, screen);
     }
 
-    Screen FlyoutScreen() => Screens.ByDevice(S.IslandMonitor) ?? Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
+    Screen WidgetScreen => _widget?.AnchorScreen ?? Screens.Roles().Work;
+    Screen FlyoutScreen() => Screens.ByDevice(S.IslandMonitor) ?? WidgetScreen;
+
+    public void WidgetMoved()
+    {
+        // A drop can change the default island monitor or put the card over a game.
+        if (_fullscreen != null || (S.IslandOn && string.IsNullOrEmpty(S.IslandMonitor))) Arrange();
+    }
 
     /// <summary>Shows a flyout on the island (volume, media, next song, a recognized song) for a moment.</summary>
     async void Flash(object message)
@@ -1412,7 +1419,7 @@ internal sealed class FlowApp
             screen = Screens.All().FirstOrDefault(s => s.Device != _fullscreen.Device) ?? Screens.Roles().Work;
             corner = ToastCorner.BottomLeft; // mockup C: bottom-left of the free monitor
         }
-        else screen = Screens.Roles().Work;
+        else screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
         _toast.Pop(screen, corner);
     }
 
@@ -1546,15 +1553,15 @@ internal sealed class FlowApp
             _strip?.Post(new { type = "reportRects" });
             await Task.Delay(250);
             if (_widget is not { IsShown: true }) { Log.Write("tour: the widget is not on screen"); TourEnded(); return; }
-            var screen = Screens.Of(_widget.Hwnd);
-            var win = _widget.WindowRect();
+            var screen = _widget.AnchorScreen;
+            var win = _widget.WindowRect(); // origin only: reportRects is relative to the reserve
             var strip = _strip is { IsShown: true } ? _strip.WindowRect() : (Native.RECT?)null;
             object Rel(Native.RECT r) => new[] { r.Left - screen.Bounds.Left, r.Top - screen.Bounds.Top, r.Width, r.Height };
             var targets = new
             {
                 widgetWindow = Rel(win),
                 widget = _widget.TourRects,
-                widgetZoom = 1,
+                widgetZoom = _widget.CssScale / screen.Scale,
                 strip = strip is { } sr && Screens.At(sr.Left, sr.Top).Device == screen.Device ? Rel(sr) : null,
             };
             var tour = _tour = new TourSurface(this);

@@ -719,7 +719,7 @@ internal sealed class ModeMenuSurface : WebSurface
     public void Open(Native.RECT? anchor)
     {
         Native.GetCursorPos(out var cur);
-        var screen = anchor is { } a ? Screens.At(a.Left, a.Top) : Screens.At(cur.X, cur.Y);
+        var screen = anchor is { } a ? _app.Widget?.AnchorScreen ?? Screens.At(a.Left, a.Top) : Screens.At(cur.X, cur.Y);
         var sc = screen.Scale;
         var w = (int)Math.Round((W + Pad * 2) * sc);
         var h = (int)Math.Round((H + Pad * 2) * sc);
@@ -760,7 +760,7 @@ internal sealed class FixSurface : WebSurface
     public void Open(Native.RECT? anchor)
     {
         Native.GetCursorPos(out var cur);
-        var screen = anchor is { } a ? Screens.At(a.Left, a.Top) : Screens.At(cur.X, cur.Y);
+        var screen = anchor is { } a ? _app.Widget?.AnchorScreen ?? Screens.At(a.Left, a.Top) : Screens.At(cur.X, cur.Y);
         var sc = screen.Scale;
         var w = (int)Math.Round((W + Pad * 2) * sc);
         var h = (int)Math.Round((H + Pad * 2) * sc);

@@ -20,22 +20,23 @@ internal sealed class WidgetSurface : WebSurface
         _ => (400, 236),
     };
 
-    /// <summary>The card's size now, in CSS px: what the user dragged it to, or the chosen size's default.</summary>
     (double W, double H) Card()
     {
-        if (_expanded) return CardSize(WidgetSize.Normal);
         if (_cScreen != null) return CardSize(WidgetSize.Large);
         var p = CardSize(S.WidgetSize);
         return (S.WidgetWidth ?? p.W, S.WidgetHeight ?? p.H);
     }
 
-    /// <summary>One-row layout (작게): hovering opens it to the normal card.</summary>
-    bool Compact => !_expanded && Card().H <= 110;
-
     static string Layout(double h) => h <= 110 ? "small" : h >= 380 ? "large" : "normal";
 
     readonly FlowApp _app;
-    bool _expanded;
+    bool _expanded, _sizing, _placing;
+    (int X, int Y)? _grab;
+    (double W, double H) _area = (1100, 1000);
+    double _scale;
+    // Windows assigns DPI by the largest intersection with the HWND. Most of the reserve can
+    // be on a different display from the card, so the browser, input and region use its anchor.
+    public override double CssScale => _scale > 0 ? _scale : base.CssScale;
     Screen? _cScreen; // set while placed for mode C
 
     public WidgetSurface(FlowApp app) : base("widget.html", new SurfaceOptions { Topmost = true }) => _app = app;
@@ -47,127 +48,134 @@ internal sealed class WidgetSurface : WebSurface
 
     protected override void OnPageReady()
     {
-        PushLook();
+        _sizing = _expanded = false;
         Place();
         _app.Replay(this);
     }
 
     // ---------------------------------------------------------------- placement
 
-    /// <summary>B: where the user put it. C: large, right-middle of <paramref name="cScreen"/>.</summary>
     public void PlaceFor(Screen? cScreen)
     {
+        if (_cScreen != cScreen) _expanded = false;
         _cScreen = cScreen;
-        _expanded = false;
-        PushLook();
         Place();
     }
 
-    /// <summary>Bottom-right corner of the card in physical px (saved, or 28 px in from the work monitor's corner).</summary>
-    (int Right, int Bottom, double Scale) Anchor()
+    public Screen AnchorScreen => Anchor().Screen;
+
+    /// <summary>Bottom-right of the card, in physical screen pixels.</summary>
+    (int Right, int Bottom, Screen Screen) Anchor()
     {
         if (_cScreen is { } c)
         {
             var sc = c.Scale;
-            var (w, h) = CardSize(WidgetSize.Large);
-            return (c.Work.Right - (int)Math.Round(40 * sc), c.Work.Top + (c.Work.Height + (int)Math.Round(h * sc)) / 2, sc);
+            var h = CardSize(WidgetSize.Large).H;
+            return (c.Work.Right - (int)Math.Round(40 * sc), c.Work.Top + (c.Work.Height + (int)Math.Round(h * sc)) / 2, c);
         }
         if (S.WidgetRight is int r && S.WidgetBottom is int b)
         {
-            var at = Screens.All().FirstOrDefault(x => r - 10 >= x.Bounds.Left && r - 10 < x.Bounds.Right && b - 10 >= x.Bounds.Top && b - 10 < x.Bounds.Bottom);
-            if (at != null) return (r, b, at.Scale); // still on a monitor that exists
+            var at = Screens.All().FirstOrDefault(x => r > x.Bounds.Left && r <= x.Bounds.Right && b > x.Bounds.Top && b <= x.Bounds.Bottom);
+            if (at != null) return (r, b, at);
         }
         var work = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
-        var s = work.Scale;
-        var inset = (int)Math.Round(28 * s);
-        return (work.Work.Right - inset, work.Work.Bottom - inset, s);
+        var inset = (int)Math.Round(Pad * work.Scale);
+        return (work.Work.Right - inset, work.Work.Bottom - inset, work);
     }
 
-    (double W, double H)? _sizing; // while an edge is dragged: the window is as big as the card may get
-
-    public void Place()
+    // Shrink unused space near the upper/left edges, but leave room for a preset or a
+    // customised card. The transparent portion can extend past the monitor.
+    static (double W, double H) Reserve(int r, int b, Native.RECT work, double sc, (double W, double H) card)
     {
-        var (w, h) = _sizing is { } area ? area : Card();
-        Place(w, h);
+        static double Limit(double room, double extent, double minimum, double cap) =>
+            Math.Floor(Math.Max(1, Math.Min(Math.Min(extent - 2 * Pad, cap), Math.Max(minimum, room - Pad - 8))));
+        var large = CardSize(WidgetSize.Large);
+        return (Limit((r - work.Left) / sc, work.Width / sc, Math.Max(card.W, large.W), 1100),
+                Limit((b - work.Top) / sc, work.Height / sc, Math.Max(card.H, large.H), 1000));
     }
 
-    /// <summary>
-    /// An edge was pressed: make the window as big as the card may get (up and left from its corner), so the page
-    /// can resize the card smoothly itself, without the window changing size on every mouse move.
-    /// </summary>
-    void StartSizing()
+    void Place()
     {
-        if (S.WidgetLocked) return;
-        var (r, b, sc) = Anchor();
-        var work = Screens.Of(Hwnd).Work;
-        var maxW = Math.Clamp((r - work.Left) / sc - Pad - 8, 300, 1100);
-        var maxH = Math.Clamp((b - work.Top) / sc - Pad - 8, 84, 1000);
-        _sizing = (maxW, maxH);
-        Place();
-        Post(new { type = "sizeArea", maxW, maxH });
+        if (_placing || _grab != null || IsClosed) return;
+        _placing = true;
+        try
+        {
+            var (r, b, screen) = Anchor();
+            var sc = screen.Scale;
+            var card = Card();
+            _area = _cScreen == null ? Reserve(r, b, screen.Work, sc, card) : card;
+            var pad = (int)Math.Round(Pad * sc);
+            var rect = WindowRect();
+            var w = (int)Math.Round((_area.W + 2 * Pad) * sc);
+            var h = (int)Math.Round((_area.H + 2 * Pad) * sc);
+            var resized = rect.Width != w || rect.Height != h || _scale != sc;
+            _scale = sc;
+            if (resized || rect.Right != r + pad || rect.Bottom != b + pad)
+                SetBounds(r + pad - w, b + pad - h, w, h);
+            // Keep input bounded even before the first page layout or after a DPI change.
+            if (resized && !_sizing) BoundCard();
+            Post(new { type = "sizeArea", maxW = _area.W, maxH = _area.H });
+            PushLook();
+        }
+        finally { _placing = false; }
     }
 
-    /// <summary>The drag ended: keep that size and shrink the window back around the card.</summary>
+    void BoundCard()
+    {
+        var card = _expanded ? CardSize(WidgetSize.Normal) : Card();
+        var w = (float)Math.Min(_area.W, card.W);
+        var h = (float)Math.Min(_area.H, card.H);
+        SetShape([((float)(_area.W + Pad) - w - 10, (float)_area.H - h, w + 20, h + (float)Pad + 10, 0f)]);
+    }
+
     void EndSizing(JsonElement msg)
     {
-        _sizing = null;
+        _sizing = false;
+        if (_cScreen != null || S.WidgetLocked || (msg.TryGetProperty("moved", out var moved) && !moved.GetBoolean())) return;
         if (msg.TryGetProperty("w", out var w) && msg.TryGetProperty("h", out var h) && w.TryGetDouble(out var cw) && h.TryGetDouble(out var ch))
         {
-            var changed = Math.Abs(cw - Card().W) > .5 || Math.Abs(ch - Card().H) > .5;
-            if (changed)
+            var old = Card();
+            if (_expanded || Math.Abs(cw - old.W) > .5 || Math.Abs(ch - old.H) > .5)
             {
                 _expanded = false;
-                S.WidgetWidth = Math.Round(Math.Clamp(cw, 300, 1100));
-                S.WidgetHeight = Math.Round(Math.Clamp(ch, 84, 1000));
+                S.WidgetWidth = Math.Min(_area.W, Math.Round(Math.Max(cw, 300)));
+                S.WidgetHeight = Math.Min(_area.H, Math.Round(Math.Max(ch, 84)));
                 S.WidgetSize = S.WidgetHeight <= 110 ? WidgetSize.Small : S.WidgetHeight >= 380 ? WidgetSize.Large : WidgetSize.Normal;
                 FlowSettings.Save();
                 _app.PushLook();
             }
         }
-        PushLook();
-        Place();
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
     protected override void OnDpiChanged() => Place();
 
-    public void PushLook() => Post(new
+    public void PushLook()
     {
-        type = "look",
-        size = Layout(Card().H),
-        w = Card().W,
-        h = Card().H,
-        style = S.WidgetStyle,
-        locked = S.WidgetLocked,
-        modeC = _cScreen != null,
-        blur = S.BlurPercent,
-        opacity = S.OpacityPercent,
-        radius = S.CornerRadius,
-        mood = S.Mood,
-    });
+        var card = Card();
+        var w = Math.Min(card.W, _area.W);
+        var h = Math.Min(card.H, _area.H);
+        Post(new
+        {
+            type = "look", size = Layout(h), w, h,
+            style = S.WidgetStyle,
+            locked = S.WidgetLocked,
+            modeC = _cScreen != null,
+            blur = S.BlurPercent,
+            opacity = S.OpacityPercent,
+            radius = S.CornerRadius,
+            mood = S.Mood,
+        });
+    }
 
     /// <summary>작게 · 보통 · 크게: back to that size's default card.</summary>
     public void SetSize(WidgetSize size)
     {
         if (size == S.WidgetSize && S.WidgetWidth == null && S.WidgetHeight == null) return;
-        var before = Card();
         S.WidgetSize = size;
         S.WidgetWidth = S.WidgetHeight = null;
         FlowSettings.Save();
         _expanded = false;
-        if (_cScreen != null) { PushLook(); return; }
-        // Grow the window first (so nothing is clipped), or shrink it after the page's animation.
-        var after = Card();
-        if (after.H >= before.H && after.W >= before.W) { Place(); PushLook(); }
-        else { Place(Math.Max(before.W, after.W), Math.Max(before.H, after.H)); PushLook(); UiThread.After(TimeSpan.FromMilliseconds(380), () => Place()); }
-    }
-
-    void Place(double w, double h)
-    {
-        var (r, b, sc) = Anchor();
-        var pad = (int)Math.Round(Pad * sc);
-        PlaceBottomRight(r + pad, b + pad, w + Pad * 2, h + Pad * 2, sc);
+        PushLook();
     }
 
     public void SetStyle(WidgetStyle style)
@@ -188,9 +196,8 @@ internal sealed class WidgetSurface : WebSurface
         {
             case "expand": // small size: hover opens it like a dynamic island
                 var on = msg.GetProperty("on").GetBoolean();
-                if (on == _expanded || (on && !Compact)) break;
+                if (_cScreen != null || (on && Card().H > 110)) break;
                 _expanded = on;
-                Place();
                 if (on) Post(new { type = "expanded", value = true });
                 break;
             case "menu": _app.ShowWidgetMenu(); break;
@@ -200,11 +207,19 @@ internal sealed class WidgetSurface : WebSurface
             case "cover": _app.TogglePanel(); break; // the cover opens the music panel (mockup)
             case "home": _app.ShowHome(); break;
             case "shape": // where the card is: the transparent margin around it lets clicks through
-                if (!msg.TryGetProperty("rects", out var rs) || rs.ValueKind != JsonValueKind.Array) { SetShape(null); break; }
-                SetShape(rs.EnumerateArray().Where(r => r.GetArrayLength() == 5)
-                    .Select(r => (r[0].GetSingle(), r[1].GetSingle(), r[2].GetSingle(), r[3].GetSingle(), r[4].GetSingle())).ToList());
+                if (!msg.TryGetProperty("rects", out var rs) || rs.ValueKind != JsonValueKind.Array) break;
+                var rects = rs.EnumerateArray().Where(r => r.GetArrayLength() == 5)
+                    .Select(r => (r[0].GetSingle(), r[1].GetSingle(), r[2].GetSingle(), r[3].GetSingle(), r[4].GetSingle())).ToList();
+                if (rects.Count > 0) SetShape(rects);
                 break;
-            case "sizeStart": SetShape(null); StartSizing(); break; // an edge was pressed
+            case "sizeStart":
+                if (!S.WidgetLocked && _cScreen == null && GetCapture() == Hwnd && (GetAsyncKeyState(1) & 0x8000) != 0)
+                {
+                    _sizing = true;
+                    SetShape(null);
+                }
+                else Post(new { type = "sizeCancel" });
+                break;
             case "sizeEnd": EndSizing(msg); break;
             case "rects": TourRects = msg.Clone(); break;
             case "fps": _fps?.TrySetResult(msg.GetProperty("value").GetInt32()); break;
@@ -216,7 +231,7 @@ internal sealed class WidgetSurface : WebSurface
     {
         if (!msg.TryGetProperty("rect", out var r) || r.GetArrayLength() != 4) return null;
         var win = WindowRect();
-        var sc = Scale;
+        var sc = CssScale;
         return new Native.RECT
         {
             Left = win.Left + (int)Math.Round(r[0].GetDouble() * sc),
@@ -229,16 +244,67 @@ internal sealed class WidgetSurface : WebSurface
     /// <summary>Where the card, cover, mode button and edge are (for the tour), as the page last reported.</summary>
     public JsonElement? TourRects { get; private set; }
 
+    // Windows may constrain the top of a title bar. Here the title bar is inside the
+    // card, potentially hundreds of pixels below the top of the reserve.
+    protected override void OnMoveStarted()
+    {
+        if (_cScreen != null || !Native.GetCursorPos(out var p)) return;
+        var win = WindowRect();
+        _grab = (win.Right - p.X, win.Bottom - p.Y);
+    }
+
+    protected override bool OnMoving(ref Native.RECT rect)
+    {
+        if (_grab is not { } grab || !Native.GetCursorPos(out var p)) return false;
+        var w = rect.Width;
+        var h = rect.Height;
+        rect.Right = p.X + grab.X;
+        rect.Bottom = p.Y + grab.Y;
+        rect.Left = rect.Right - w;
+        rect.Top = rect.Bottom - h;
+        return true;
+    }
+
     protected override void OnMoved()
     {
-        if (_cScreen != null) return; // C's spot is automatic
-        if (_sizing != null) return;
+        _grab = null;
+        if (_cScreen != null || _sizing) return;
         var rect = WindowRect();
-        var pad = (int)Math.Round(Pad * Scale);
-        S.WidgetRight = rect.Right - pad;
-        S.WidgetBottom = rect.Bottom - pad;
+        var pad = (int)Math.Round(Pad * CssScale);
+        var r = rect.Right - pad;
+        var b = rect.Bottom - pad;
+        var handle = Native.MonitorFromPoint(new Native.POINT { X = r - 1, Y = b - 1 }, 2 /* nearest */);
+        var screen = Screens.All().FirstOrDefault(x => x.Handle == handle) ?? AnchorScreen;
+        var work = screen.Work;
+        var sc = screen.Scale;
+        var card = _expanded ? CardSize(WidgetSize.Normal) : Card();
+        // Clamp the visible card and leave space above it for the hover bar.
+        S.WidgetRight = Math.Clamp(r, Math.Min(work.Right, work.Left + (int)Math.Ceiling(card.W * sc)), work.Right);
+        S.WidgetBottom = Math.Clamp(b, Math.Min(work.Bottom, work.Top + (int)Math.Ceiling((card.H + Pad) * sc)), work.Bottom);
         FlowSettings.Save();
+        Place();
+        _app.WidgetMoved();
     }
+
+    protected override void OnCaptureLost()
+    {
+        if (!_sizing) return;
+        _sizing = false;
+        BoundCard();
+        Post(new { type = "sizeCancel" });
+    }
+
+    protected override void OnHidden()
+    {
+        OnCaptureLost();
+        _expanded = false;
+    }
+
+    protected override bool CursorInside() => Native.GetCursorPos(out var p) && WindowFromPoint(p) == Hwnd;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint WindowFromPoint(Native.POINT point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
     protected override void OnCaptionRightClick() => _app.ShowWidgetMenu();
 
