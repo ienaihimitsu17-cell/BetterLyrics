@@ -59,6 +59,8 @@ internal sealed class FlowSettings
     /// <summary>Where the island sits: its centre as a share of the monitor's width, at the top or the bottom.</summary>
     public double IslandX { get; set; } = 0.5;
     public bool IslandBottom { get; set; }
+    /// <summary>How far (CSS px) the island sits from that top or bottom edge.</summary>
+    public double IslandY { get; set; }
     /// <summary>The monitor the island was dragged to ("" = the B monitor).</summary>
     public string IslandMonitor { get; set; } = "";
     /// <summary>작업표시줄 가사 (B).</summary>
@@ -181,6 +183,7 @@ internal sealed class FlowSettings
         PreferredPlayer ??= "";
         IslandMonitor ??= "";
         if (IslandX is < 0 or > 1 || double.IsNaN(IslandX)) IslandX = 0.5;
+        if (IslandY is < 0 or > 4000 || double.IsNaN(IslandY)) IslandY = 0;
         RecentSongs ??= [];
         LyricsEnabled ??= [];
         Hotkeys ??= [];

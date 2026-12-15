@@ -534,83 +534,98 @@ internal sealed class IslandSurface : WebSurface
 
     static FlowSettings S => FlowSettings.Current;
 
-    // Where it may rest: shares of the monitor's width, at the top or the bottom (just above the taskbar).
-    static readonly double[] Stops = [0.12, 0.25, 1.0 / 3, 0.5, 2.0 / 3, 0.75, 0.88];
+    // Where it may rest. Left–right: it snaps to tenths of the monitor's width (½ is the original spot), but only
+    // when dropped close to one; anywhere else it stays where it was put. Up–down: free, a little magnet to the
+    // top and bottom edges. The half of the screen it is in decides whether it grows downward or upward.
+    const double SnapDrag = 10, SnapDrop = 26; // how close (CSS px) counts as "near" while dragging / when dropped
 
-    (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom)
+    (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom, double offY)
     {
         var sc = screen.Scale;
         var w = (int)Math.Round(W * sc);
         var h = (int)Math.Round(H * sc);
         var work = screen.Work;
-        var x = Math.Clamp(work.Left + (int)Math.Round(fx * work.Width) - w / 2, work.Left, work.Right - w);
-        var y = bottom ? work.Bottom - h : work.Top;
+        var x = Math.Clamp(work.Left + (int)Math.Round(fx * work.Width) - w / 2, work.Left - w / 3, work.Right - w + w / 3);
+        var off = (int)Math.Round(Math.Clamp(offY, 0, Math.Max(0, work.Height / sc - H)) * sc);
+        var y = bottom ? work.Bottom - h - off : work.Top + off;
         return (x, y, w, h);
     }
 
     void PlaceOn(Screen screen)
     {
         _on = screen;
-        var (x, y, w, h) = Spot(screen, S.IslandX, S.IslandBottom);
+        var (x, y, w, h) = Spot(screen, S.IslandX, S.IslandBottom, S.IslandY);
         SetBounds(x, y, w, h);
         Post(new { type = "anchor", bottom = S.IslandBottom });
     }
 
-    // ---- dragging: it follows the pointer, pulled like a magnet to the nearby resting spots ----
-    protected override bool OnMoving(ref Native.RECT rect)
+    /// <summary>Where a window rectangle puts the island: its centre (share of the width), edge and distance from it.</summary>
+    (Screen Screen, double Fx, bool Bottom, double OffY) Read(Native.RECT rect, double snap)
     {
         var screen = Screens.At((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
-        var (fx, bottom, dist) = Nearest(screen, rect);
-        var snap = (int)Math.Round(48 * screen.Scale);
-        if (dist > snap) return false;
-        var (x, y, w, h) = Spot(screen, fx, bottom);
+        var sc = screen.Scale;
+        var work = screen.Work;
+        var cx = (rect.Left + rect.Right) / 2.0;
+        var fx = (cx - work.Left) / Math.Max(1, work.Width);
+        var nearest = Math.Round(fx * 10) / 10;                 // tenths of the width
+        nearest = Math.Clamp(nearest, 0.1, 0.9);
+        if (Math.Abs((nearest - fx) * work.Width) <= snap * sc) fx = nearest;
+        var bottom = (rect.Top + rect.Bottom) / 2.0 > (work.Top + work.Bottom) / 2.0;
+        var offY = (bottom ? work.Bottom - rect.Bottom : rect.Top - work.Top) / sc;
+        if (offY <= snap) offY = 0;                              // the edge pulls a little
+        return (screen, Math.Clamp(fx, 0, 1), bottom, Math.Max(0, offY));
+    }
+
+    // ---- dragging: it follows the pointer, with only a light pull near the resting spots ----
+    protected override bool OnMoving(ref Native.RECT rect)
+    {
+        _glideId++; // a new drag stops any glide
+        var (screen, fx, bottom, offY) = Read(rect, SnapDrag);
+        var (x, y, w, h) = Spot(screen, fx, bottom, offY);
+        if (Math.Abs(x - rect.Left) <= 1 && Math.Abs(y - rect.Top) <= 1) return false; // nothing pulls: follow the pointer as is
         rect = new Native.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
         return true;
     }
 
-    /// <summary>The resting spot nearest to where the window is (and how far, in pixels).</summary>
-    (double Fx, bool Bottom, double Dist) Nearest(Screen screen, Native.RECT rect)
-    {
-        var best = (Fx: 0.5, Bottom: false, Dist: double.MaxValue);
-        foreach (var bottom in new[] { false, true })
-            foreach (var fx in Stops)
-            {
-                var (x, y, _, _) = Spot(screen, fx, bottom);
-                var d = Math.Sqrt(Math.Pow(x - rect.Left, 2) + Math.Pow(y - rect.Top, 2));
-                if (d < best.Dist) best = (fx, bottom, d);
-            }
-        return best;
-    }
-
-    protected override void OnMoved() // dropped: glide to the nearest resting spot
+    protected override void OnMoved() // dropped: settle on the nearest spot if it is close, else stay
     {
         var rect = WindowRect();
-        var screen = Screens.At((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
-        var (fx, bottom, _) = Nearest(screen, rect);
+        var (screen, fx, bottom, offY) = Read(rect, SnapDrop);
         S.IslandX = fx;
         S.IslandBottom = bottom;
+        S.IslandY = offY;
         S.IslandMonitor = screen.Device;
         FlowSettings.Save();
         _on = screen;
         Post(new { type = "anchor", bottom });
-        var (tx, ty, w, h) = Spot(screen, fx, bottom);
-        Glide(rect.Left, rect.Top, tx, ty, w, h);
+        var (tx, ty, _, _) = Spot(screen, fx, bottom, offY);
+        if (Math.Abs(tx - rect.Left) > 1 || Math.Abs(ty - rect.Top) > 1) Glide(rect.Left, rect.Top, tx, ty);
     }
 
-    IDisposable? _glide;
-    void Glide(int fromX, int fromY, int toX, int toY, int w, int h)
+    volatile int _glideId;
+
+    /// <summary>Slides the window to a spot in step with the screen's refresh (smooth at any Hz).</summary>
+    void Glide(int fromX, int fromY, int toX, int toY)
     {
-        _glide?.Dispose();
-        var start = DateTime.UtcNow;
-        const double ms = 260;
-        _glide = UiThread.Every(TimeSpan.FromMilliseconds(8), () =>
+        var id = ++_glideId;
+        var hwnd = Hwnd;
+        new Thread(() =>
         {
-            var t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / ms);
-            var e = 1 - Math.Pow(1 - t, 3); // ease out
-            SetBounds((int)Math.Round(fromX + (toX - fromX) * e), (int)Math.Round(fromY + (toY - fromY) * e), w, h);
-            if (t >= 1) { _glide?.Dispose(); _glide = null; }
-        });
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            const double ms = 220;
+            while (id == _glideId)
+            {
+                var t = Math.Min(1, sw.Elapsed.TotalMilliseconds / ms);
+                var e = 1 - Math.Pow(1 - t, 3); // ease out
+                Native.SetWindowPos(hwnd, 0, (int)Math.Round(fromX + (toX - fromX) * e), (int)Math.Round(fromY + (toY - fromY) * e), 0, 0,
+                    Native.SWP_NOSIZE | 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE | 0x4000 /* ASYNCWINDOWPOS */);
+                if (t >= 1) break;
+                if (DwmFlush() != 0) Thread.Sleep(4); // waits for the next frame of the screen
+            }
+        }) { IsBackground = true, Name = "Flow island glide" }.Start();
     }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmFlush();
 
     /// <summary>The island as B's look (true) or only for flyouts (false).</summary>
     public void SetPersistent(bool on, Screen screen)
