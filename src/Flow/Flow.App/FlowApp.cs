@@ -96,14 +96,19 @@ internal sealed partial class FlowApp
         BindMonitors();
         _covered = Screens.Fullscreen();
         _continueFrom = S.LastSong;
-        _volume = new VolumeController(Pear, S.LastVolume, PearPlugins.IsEnabled("crossfade"), S.InterruptedFade)
+        var (lead, fade) = PearPlugins.CrossfadeWindow();
+        var output = new SessionVolume(Pear, Audio.PearSessions, () =>
+            Media.Current.IsPear && Media.Current.Playing &&
+            Media.Current.DurationMs - Media.PositionNow() > 6000 + (_volume.Crossfade ? lead : 0),
+            previous: S.PearSessionLimit, guardMs: fade);
+        output.LimitChanged += limit => { S.PearSessionLimit = limit; FlowSettings.Save(); };
+        _volume = new VolumeController(output, S.LastVolume, PearPlugins.IsEnabled("crossfade"), S.InterruptedFade)
         {
             StillPaused = () => Media.Current.IsPear && Media.IsPaused,
         };
         S.InterruptedFade = null;
         _volume.Changed += ShowVolume;
         _volume.Confirmed += level => { S.LastVolume = level; FlowSettings.Save(); };
-        _volume.Diverged += VolumeDiverged;
 
         _host.Message += OnHostMessage;
         _hotkeys = new Hotkeys(_host);

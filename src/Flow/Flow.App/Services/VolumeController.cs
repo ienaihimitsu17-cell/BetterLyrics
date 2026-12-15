@@ -2,9 +2,11 @@ namespace Flow.Services;
 
 internal interface IVolumeTransport
 {
-    Task<(int? Level, bool Muted)?> GetVolumeAsync();
+    Task<(int? Level, bool Muted)?> GetVolumeAsync(bool refresh = false);
     Task<bool> SetVolumeAsync(int volume);
-    Task<bool> ToggleMuteAsync();
+    Task<bool> SetMutedAsync(bool muted);
+    void Reset() { }
+    void Playback(bool playing, bool changed) { }
 }
 
 // Only restore if Pear is still at our exact temporary output.
@@ -70,6 +72,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (playing || trackChanged) _pausedSamples = 0;
         _playing = playing;
         if (trackChanged) _trackChanged = DateTime.UtcNow;
+        pear.Playback(isPear && playing, trackChanged);
         if (isPear == IsPear) return;
         IsPear = isPear;
         Reset();
@@ -79,6 +82,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     public void Reset(bool starting = false)
     {
         Generation++;
+        pear.Reset();
         _read++;
         Finish("reset");
         Observed = null;
@@ -107,9 +111,9 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         Changed?.Invoke(show);
     }
 
-    async Task<(int? Level, bool Muted)?> ReadAsync()
+    async Task<(int? Level, bool Muted)?> ReadAsync(bool refresh = false)
     {
-        try { return await pear.GetVolumeAsync(); }
+        try { return await pear.GetVolumeAsync(refresh); }
         catch (Exception ex) { Log.Write($"volume read failed: {ex.GetType().Name}"); return null; }
     }
 
@@ -150,7 +154,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         for (var i = 0; ; i++)
         {
             var read = ++_read;
-            var r = await ReadAsync();
+            var r = await ReadAsync(refresh: Recovery == null && !AwaitingPause);
             if (read != _read || generation != Generation) return;
             if (r is { } report && Valid(report))
             {
@@ -311,7 +315,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         // Pear only has a toggle. Even if superseded mid-flight, remember a completed
         // toggle so the next request can decide whether another one is needed.
         if (op.Retry || op.Muted == _sentMute) return true;
-        var ok = await pear.ToggleMuteAsync();
+        var ok = await pear.SetMutedAsync(op.Muted);
         if (ok && op.Generation == Generation) _sentMute = op.Muted;
         return ok;
     }

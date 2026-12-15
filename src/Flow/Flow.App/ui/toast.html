@@ -34,19 +34,7 @@
   .x { position: absolute; right: 6px; top: 6px; width: 18px; height: 18px; border-radius: 9px; color: rgba(255,255,255,.6); opacity: 0; }
   .t:hover .x, .x:focus-visible { opacity: 1; }
   .x:hover { background: rgba(255,255,255,.15); color: #fff; }
-  .notice { display: none; }
-  .t.warning { cursor: default; padding: 0 18px; }
-  .warning > :is(.cv, .tx, .heart) { display: none; }
-  .warning .notice { display: block; font-size: 13px; font-weight: 700; line-height: 1.45; word-break: keep-all; text-wrap: balance; }
-  .notice .actions { display: flex; gap: 10px; align-items: center; margin-top: 9px; }
-  .notice small { font-size: 11px; color: var(--sub); }
-  #disable { background: #fff; color: #201727; padding: 6px 12px; border-radius: 15px; font-weight: 800; font-size: 12px; }
-  @media (max-width: 407px) {
-    .t { inset-inline: 8px; }
-    .notice .actions { flex-wrap: wrap; gap: 4px; }
-    .warning .notice { max-height: 100%; overflow-y: auto; }
-  }
-  #disable:hover { background: #FFE0EF; }
+  @media (max-width: 407px) { .t { inset-inline: 8px; } }
 </style>
 </head>
 <body>
@@ -54,10 +42,6 @@
   <div class="cv" id="cv"></div>
   <div class="tx"><small>지금 재생 중</small><b id="title"></b><span id="artist"></span></div>
   <button class="heart" data-like data-size="16"></button>
-  <div class="notice">
-    음량이 설정한 값과 달라요. 크로스페이드가 영향을 줄 수 있어요.
-    <div class="actions"><button id="disable" aria-label="Pear가 잠깐 다시 켜져요">크로스페이드 끄기</button><small>Pear가 잠깐 다시 켜져요</small></div>
-  </div>
   <button class="x" id="x" aria-label="닫기"></button>
 </div>
 <script src="flow.js"></script>
@@ -77,18 +61,11 @@
   });
   flow.on('corner', m => {
     document.body.dataset.corner = m.value;
-    t.classList.toggle('warning', !!m.warning);
-    t.ariaLabel = m.warning ? '' : '눌러서 메인 메뉴 열기';
-    $('disable').disabled = false;
-  });
-  $('disable').addEventListener('click', () => {
-    $('disable').disabled = true;
-    flow.send('set', { key: 'pearCrossfade', value: false });
   });
   const anim = cls => { t.classList.remove('showing', 'hiding', 'pulse'); void t.offsetWidth; t.classList.add('ready', cls); };
   P.on('visible', m => anim(m.value ? 'showing' : 'hiding'));
   flow.on('pulse', () => anim('pulse'));
-  t.addEventListener('click', e => { if (!t.classList.contains('warning') && !e.target.closest('button')) flow.send('open'); });
+  t.addEventListener('click', e => { if (!e.target.closest('button')) flow.send('open'); });
   $('x').addEventListener('click', e => { e.stopPropagation(); flow.send('dismiss'); });
   if (flow.demo) {
     document.body.style.background = '#3a3f4a';

@@ -8,7 +8,7 @@ namespace Flow.Services;
 /// Nothing is recorded to disk and nothing leaves the PC except the short fingerprint sent when the user
 /// asks to recognize a song.
 /// </summary>
-internal static class Audio
+internal static partial class Audio
 {
     // ---------------------------------------------------------------- COM declarations (vtable order matters)
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
@@ -17,7 +17,7 @@ internal static class Audio
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceEnumerator
     {
-        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out nint devices);
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
         [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
         [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice device);
         [PreserveSig] int RegisterEndpointNotificationCallback(nint client);

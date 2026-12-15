@@ -130,6 +130,25 @@ internal static class PearPlugins
         catch (Exception ex) { return $"Pear settings unreadable: {ex.Message}"; }
     }
 
+    // Pear can advance to the next song well before the timeline reaches zero.
+    // Its advanced settings use seconds for that lead but milliseconds for fades.
+    public static (double LeadMs, double FadeMs) CrossfadeWindow()
+    {
+        try
+        {
+            if (File.Exists(ConfigPath))
+            {
+                var fade = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath))?["plugins"]?["crossfade"];
+                var lead = Math.Max(0, fade?["secondsBeforeEnd"]?.GetValue<double>() ?? 10);
+                var duration = Math.Max(fade?["fadeInDuration"]?.GetValue<double>() ?? 1500,
+                    fade?["fadeOutDuration"]?.GetValue<double>() ?? 5000);
+                return (lead * 1000, Math.Max(6000, duration));
+            }
+        }
+        catch (Exception) { }
+        return (10000, 6000);
+    }
+
     public static bool IsEnabled(string id)
     {
         try

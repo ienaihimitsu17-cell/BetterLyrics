@@ -2,7 +2,7 @@ using Flow.Services;
 
 namespace Flow;
 
-// Volume routing, polling and crossfade warnings for the volume controller.
+// Volume routing, polling and player feedback.
 internal sealed partial class FlowApp
 {
     bool _showingFade;
@@ -28,9 +28,12 @@ internal sealed partial class FlowApp
 
     void StartVolumePolling()
     {
-        _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(4), () =>
+        // Pick up replacement sessions while playing, even with every surface hidden.
+        int tick = 0;
+        _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(1), () =>
         {
-            if (!_quitting && Media.Current.IsPear && Live.Any(x => x.IsShown)) _ = _volume.RefreshAsync();
+            if (!_quitting && Media.Current.IsPear && (Media.Current.Playing || (++tick % 4 == 0 && Live.Any(x => x.IsShown))))
+                _ = _volume.RefreshAsync();
         });
     }
 
@@ -69,30 +72,5 @@ internal sealed partial class FlowApp
         var write = _volume.SetAsync(value, final);
         if (final) FlashPearVolume();
         return write;
-    }
-
-    bool _warnedCrossfade, _warningPending;
-
-    void VolumeDiverged()
-    {
-        _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
-        if (!_warnedCrossfade && _volume.Crossfade) _warningPending = true;
-        ShowVolumeWarning();
-    }
-
-    void ShowVolumeWarning()
-    {
-        if (!Screens.Available || !_warningPending || _quitting || S.HiddenAll || _touring) return;
-        var screen = _applied == "B" ? WidgetScreen : Screens.Roles().Work;
-        if (Covered(screen))
-        {
-            var free = FreeScreen();
-            if (free == null) return;
-            screen = free;
-        }
-        _warningPending = false;
-        if (!_volume.Crossfade) return;
-        _warnedCrossfade = true;
-        Toast?.Pop(screen, S.ToastPosition, warning: true);
     }
 }

@@ -10,7 +10,7 @@ namespace Flow.Services;
 /// Talks to Pear's local API server (127.0.0.1 only). The first call makes Pear ask "allow Flow?" once;
 /// the token it returns is kept in Flow's settings on this PC.
 /// </summary>
-internal sealed class PearClient : IVolumeTransport
+internal sealed class PearClient : IPearVolume
 {
     const string ClientId = "Flow";
     readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };

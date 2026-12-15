@@ -215,23 +215,20 @@ internal sealed class ToastSurface : WebSurface
     const double W = 360, H = 76, Pad = 24;
     readonly FlowApp _app;
     int _version;
-    bool _warning;
 
     public ToastSurface(FlowApp app) : base("toast.html", new SurfaceOptions { Topmost = true }) => _app = app;
 
     ToastCorner _corner;
 
     protected override void OnShowing() => SendCorner();
-    void SendCorner() => Post(new { type = "corner", value = _corner, warning = _warning });
+    void SendCorner() => Post(new { type = "corner", value = _corner });
     protected override void OnHidden() => ++_version;
 
-    public void Pop(Screen screen, ToastCorner corner, bool warning = false)
+    public void Pop(Screen screen, ToastCorner corner)
     {
-        if (_warning && IsShown && !warning) return; // don't replace the action with a song change
-        _warning = warning;
         var sc = screen.Scale;
         var w = (int)Math.Round((W + Pad * 2) * sc);
-        var h = (int)Math.Round(((warning ? 110 : H) + Pad * 2) * sc);
+        var h = (int)Math.Round((H + Pad * 2) * sc);
         var m = (int)Math.Round(12 * sc);
         var wa = screen.Work;
         var (x, y) = corner switch
@@ -254,20 +251,13 @@ internal sealed class ToastSurface : WebSurface
     async void StartExpiry()
     {
         var v = ++_version;
-        await Task.Delay(_warning ? 12000 : 4200);
+        await Task.Delay(4200);
         if (v == _version) Hide();
     }
 
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (_app.HandlePlayback(type, msg)) return;
-        if (_warning && IsShown && type == "set" && msg.GetProperty("key").GetString() == "pearCrossfade"
-            && msg.GetProperty("value").ValueKind == JsonValueKind.False)
-        {
-            Hide();
-            _app.ChangeSetting(msg, this);
-            return;
-        }
         if (type == "open") { Hide(); _app.ShowHome(); }
         if (type == "dismiss") Hide();
     }

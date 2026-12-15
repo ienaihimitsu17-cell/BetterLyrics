@@ -204,7 +204,6 @@ internal sealed partial class FlowApp
             if (_island is { IsShown: true, Persistent: false } i && Covered(FlyoutScreen())) i.HideNow();
         }
         UpNextTick();
-        ShowVolumeWarning();
 
         var idle = Native.IdleSeconds();
         _desired = fsNow != null && S.AutoGame ? "C" : S.AutoIdle && idle >= S.IdleMinutes * 60 ? "A" : "B";

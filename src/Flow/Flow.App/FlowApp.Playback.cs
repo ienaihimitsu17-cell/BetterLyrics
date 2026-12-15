@@ -54,7 +54,7 @@ internal sealed partial class FlowApp
         var track = _track;
         var connected = now.IsPear && !_volume.IsPear;
         _volume.Player(now.IsPear, now.Playing, changed && !refining);
-        if (connected || (changed && !refining && now.IsPear)) _ = _volume.RefreshAsync(connected ? 12 : 0);
+        if (connected || (now.IsPear && ((changed && !refining) || (now.Playing && !previous.Playing)))) _ = _volume.RefreshAsync(connected ? 12 : 0);
         SendSong();
 
         if (changed)

@@ -44,6 +44,7 @@ internal sealed class FlowSettings
     public bool StartupChosen { get; set; }
     /// <summary>Last confirmed user setting. Never sent automatically on startup.</summary>
     public int? LastVolume { get; set; }
+    public SessionLimit? PearSessionLimit { get; set; }
     public FadeRecovery? InterruptedFade { get; set; }
     /// <summary>The music panel sits against the lyrics window (true) or where it was dragged.</summary>
     public bool PanelDocked { get; set; } = true;
