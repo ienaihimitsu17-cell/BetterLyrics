@@ -22,6 +22,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>preview</LangVersion>
     <DefaultLanguage>ko-KR</DefaultLanguage>
+      <!-- The WebView2 package also brings its WPF/WinForms helpers; Flow uses neither, so their WindowsBase version note is noise. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+    <NoWarn>$(NoWarn);CS8619</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
