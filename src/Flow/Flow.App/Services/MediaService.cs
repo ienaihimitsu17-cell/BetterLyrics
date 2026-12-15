@@ -118,12 +118,9 @@ internal sealed class MediaService
 
         var playing = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
         var duration = (timeline.EndTime - timeline.StartTime).TotalMilliseconds;
-        var position = (timeline.Position - timeline.StartTime).TotalMilliseconds;
-        var at = timeline.LastUpdatedTime.ToUnixTimeMilliseconds();
-        if (at <= 0) at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
         var artist = string.IsNullOrWhiteSpace(props.Artist) ? props.AlbumArtist : props.Artist;
         var key = $"{props.Title}\u0001{artist}\u0001{props.AlbumTitle}";
+        var (position, at) = Track(key, playing, (timeline.Position - timeline.StartTime).TotalMilliseconds, timeline.LastUpdatedTime.ToUnixTimeMilliseconds());
         if (key != _artKey)
         {
             _artKey = key;
@@ -132,6 +129,52 @@ internal sealed class MediaService
 
         return new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration), Math.Max(0, position), at,
             playing, _artUrl, _palette, s.SourceAppUserModelId, s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // ---- position model ----
+    // Windows only gets a fresh position ("timeline") now and then. A play/pause event alone does NOT update it,
+    // so reading Position + time since LastUpdatedTime after a pause would run ahead by the whole pause.
+    // We keep our own clock: a new timeline sample resets it, play/pause events only start/stop it.
+    string _tlKey = "";
+    long _tlAt = -1;
+    double _modelPos;
+    long _modelAt;
+    bool _modelPlaying;
+
+    (double Pos, long At) Track(string key, bool playing, double tlPos, long tlAt)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        double pos;
+        if (key != _tlKey || (tlAt > 0 && tlAt != _tlAt))
+        {
+            // a real sample from the player
+            _tlKey = key;
+            _tlAt = tlAt;
+            var sampleAt = tlAt > 0 && tlAt <= now ? tlAt : now;
+            pos = playing ? tlPos + (now - sampleAt) : tlPos;
+        }
+        else
+        {
+            // only play/pause changed: continue from where our clock is
+            pos = _modelPlaying ? _modelPos + (now - _modelAt) : _modelPos;
+        }
+        _modelPos = Math.Max(0, pos);
+        _modelAt = now;
+        _modelPlaying = playing;
+        return (_modelPos, now);
+    }
+
+    /// <summary>Position right now by our clock.</summary>
+    public double PositionNow() => _modelPlaying ? _modelPos + (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _modelAt) : _modelPos;
+
+    /// <summary>Puts the clock right (Pear reported a clearly different position, e.g. after an ad or a seek in Pear).</summary>
+    public void Correct(double positionMs)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _modelPos = Math.Max(0, positionMs);
+        _modelAt = now;
+        Current = Current with { PositionMs = _modelPos, PositionAt = now };
+        Changed?.Invoke(Current);
     }
 
     /// <summary>Writes the cover to %LocalAppData%\Flow\art so screens load it by URL instead of a huge message.</summary>

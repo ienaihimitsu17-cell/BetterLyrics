@@ -18,6 +18,8 @@ internal sealed class Hotkeys
         ("prev", "이전 곡"),
         ("volUp", "볼륨 올리기"),
         ("volDown", "볼륨 내리기"),
+        ("lyricsSooner", "가사가 늦을 때: 가사 0.1초 당기기"),
+        ("lyricsLater", "가사가 빠를 때: 가사 0.1초 미루기"),
     ];
 
     public static Dictionary<string, string> Defaults() => new()
@@ -32,6 +34,8 @@ internal sealed class Hotkeys
         ["prev"] = "Ctrl+Alt+Left",
         ["volUp"] = "Ctrl+Alt+Up",
         ["volDown"] = "Ctrl+Alt+Down",
+        ["lyricsSooner"] = "Ctrl+Alt+PageUp",
+        ["lyricsLater"] = "Ctrl+Alt+PageDown",
     };
 
     readonly nint _hwnd;

@@ -93,6 +93,8 @@ internal sealed class FlowSettings
     public List<LyricsSource> LyricsOrder { get; set; } = [.. LyricsSourceInfo.DefaultOrder];
     public HashSet<LyricsSource> LyricsEnabled { get; set; } =
         [LyricsSource.LrcLib, LyricsSource.QQ, LyricsSource.Netease, LyricsSource.Kugou, LyricsSource.Amll, LyricsSource.Local];
+    /// <summary>Moves every song's lyrics earlier (+) or later (−), in ms, on top of each song's own fix.</summary>
+    public int LyricsGlobalOffset { get; set; }
     public bool ShowTranslation { get; set; } = true;
     public bool ShowRomanization { get; set; }
     public bool LyricsHideCredits { get; set; } = true;
@@ -157,6 +159,7 @@ internal sealed class FlowSettings
         CornerRadius = Math.Clamp(CornerRadius, 0, 40);
         StripWidth = Math.Clamp(StripWidth, 160, 900);
         StripLevel = Math.Clamp(StripLevel, 0, 1);
+        LyricsGlobalOffset = Math.Clamp(LyricsGlobalOffset, -3000, 3000);
         if (PearPort is < 1 or > 65535) PearPort = 26538;
     }
 

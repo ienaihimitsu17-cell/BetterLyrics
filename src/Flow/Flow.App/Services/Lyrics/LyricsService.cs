@@ -82,33 +82,56 @@ internal sealed partial class LyricsService
         var settings = FlowSettings.Current;
         if (settings.LyricsCache && ReadCache(q.Key) is { } cached) return new LyricsState(q.Key, Clean(cached), "ok");
 
-        LyricsResult? plainFallback = null;
-        foreach (var src in EnabledSources())
+        // Ask every enabled source at once, then take the version that fits THIS recording best:
+        // timed lyrics whose length matches the song beat a better-known source with a different cut (MV, live …).
+        var order = EnabledSources().ToList();
+        var lists = await Task.WhenAll(order.Select(async (src, i) =>
         {
-            ct.ThrowIfCancellationRequested();
-            List<LyricsResult> found;
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(9));
-                found = await _sources[src].SearchAsync(q, 2, timeout.Token).WaitAsync(timeout.Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                var found = await _sources[src].SearchAsync(q, 3, timeout.Token).WaitAsync(timeout.Token);
+                return found.Select(r => (r, i)).ToList();
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Log.Write($"lyrics: {src} timed out"); continue; }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"lyrics: {src} failed: {ex.Message}"); continue; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Log.Write($"lyrics: {src} timed out"); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"lyrics: {src} failed: {ex.Message}"); }
+            return [];
+        }));
+        ct.ThrowIfCancellationRequested();
+        var best = lists.SelectMany(x => x)
+            .Where(x => x.r.Score >= .62)
+            .Select(x => (x.r, rank: Rank(x.r, q, x.i)))
+            .OrderByDescending(x => x.rank)
+            .FirstOrDefault();
+        if (best.r == null) return LyricsState.None(q.Key);
+        Log.Write($"lyrics: {best.r.Source} ({best.r.SyncLabel}, match {best.r.Score:0.00}, length {Fit(best.r, q)}) for {q.Title}");
+        if (settings.LyricsCache) WriteCache(best.r);
+        return new LyricsState(q.Key, Clean(best.r), "ok");
+    }
 
-            var good = found.Where(r => r.Score >= .62).OrderByDescending(r => r.Synced).ThenByDescending(r => r.WordSynced).ThenByDescending(r => r.Score).FirstOrDefault();
-            if (good == null) continue;
-            if (!good.Synced) { plainFallback ??= good; continue; } // keep looking for timed lyrics
-            Log.Write($"lyrics: {src} ({good.SyncLabel}, match {good.Score:0.00}) for {q.Title}");
-            if (settings.LyricsCache) WriteCache(good);
-            return new LyricsState(q.Key, Clean(good), "ok");
-        }
-        if (plainFallback != null)
+    /// <summary>How well a lyrics version fits the song that is playing (bigger is better).</summary>
+    internal static double Rank(LyricsResult r, SongQuery q, int sourceIndex)
+    {
+        var rank = r.Score * 30 - sourceIndex * 2;
+        if (r.Synced) rank += 100;
+        if (r.WordSynced) rank += 10;
+        rank += Fit(r, q) switch { "맞음" => 40, "모름" => 14, "조금 다름" => 6, _ => -35 };
+        return rank;
+    }
+
+    /// <summary>Does the lyrics' length fit the song? Compares durations, and where lines end.</summary>
+    internal static string Fit(LyricsResult r, SongQuery q)
+    {
+        if (q.DurationMs <= 0) return "모름";
+        if (r.Synced && r.Lines.Count > 0)
         {
-            if (settings.LyricsCache) WriteCache(plainFallback);
-            return new LyricsState(q.Key, Clean(plainFallback), "ok");
+            var lastStart = r.Lines.Max(l => l.T);
+            if (lastStart > q.DurationMs + 3000) return "다름"; // lines after the song has ended: another cut
         }
-        return LyricsState.None(q.Key);
+        if (r.DurationMs is not > 0) return "모름";
+        var d = Math.Abs(r.DurationMs.Value - q.DurationMs);
+        return d <= 3000 ? "맞음" : d <= 8000 ? "조금 다름" : "다름";
     }
 
     IEnumerable<LyricsSource> EnabledSources()
@@ -216,7 +239,7 @@ internal sealed partial class LyricsService
 
     public static string CacheFolder => Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "lyrics")).FullName;
     static string Hash(string key) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(key)))[..20];
-    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".json");
+    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".v2.json"); // v2: chosen by fit, not source order
     static string PickFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".pick.json");
 
     static LyricsResult? ReadCache(string key)

@@ -114,6 +114,7 @@ internal sealed class FlowApp
         _ = RefreshVolumeAsync();
 
         _ = PrewarmAsync();
+        _syncTimer = UiThread.Every(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
         _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample()));
         _modeTimer = UiThread.Every(TimeSpan.FromSeconds(1), ModeTick);
         Log.Write($"ready in {started.ElapsedMilliseconds}ms");
@@ -204,6 +205,33 @@ internal sealed class FlowApp
         UpdateTooltip(Meter.Last);
     }
 
+    // ---- safety net for the lyrics clock: compare with Pear's own clock every few seconds ----
+    IDisposable? _syncTimer;
+    bool _driftBusy;
+
+    async Task CheckDriftAsync()
+    {
+        var now = Media.Current;
+        if (_driftBusy || !now.IsPear || !now.Playing || string.IsNullOrEmpty(now.Title)) return;
+        _driftBusy = true;
+        try
+        {
+            var p = await Pear.ProgressAsync();
+            if (p is not { Paused: false } pr || Media.Current.Key != now.Key) return;
+            if (pr.Title != null && !string.Equals(pr.Title, now.Title, StringComparison.OrdinalIgnoreCase)) return; // song just changing
+            // Pear counts whole seconds: the real position is somewhere in [s, s+1)
+            var pearMs = pr.ElapsedSeconds * 1000;
+            var ours = Media.PositionNow();
+            if (ours < pearMs - 600 || ours > pearMs + 1600)
+            {
+                Log.Write($"lyrics clock off by {(ours - pearMs - 500) / 1000:0.0}s, corrected");
+                Media.Correct(pearMs + 500);
+            }
+        }
+        catch (Exception) { }
+        finally { _driftBusy = false; }
+    }
+
     // ---- sharp cover: Windows hands over a small thumbnail; Pear knows the full-size image ----
     readonly Dictionary<string, string> _hiArt = [];
     static readonly HttpClient ArtHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
@@ -263,7 +291,7 @@ internal sealed class FlowApp
             synced = r?.Synced ?? false,
             wordSynced = r?.WordSynced ?? false,
             source = r == null ? null : LyricsSourceInfo.Name(r.Source),
-            offset = Lyrics.OffsetFor(state.Key),
+            offset = Lyrics.OffsetFor(state.Key) + S.LyricsGlobalOffset,
             lines = r?.Lines.Select(l => new
             {
                 t = l.T,
@@ -298,13 +326,14 @@ internal sealed class FlowApp
         });
         if (string.IsNullOrEmpty(song.Title)) { fix.Post(new { type = "candidates", items = Array.Empty<object>() }); return; }
         List<LyricsResult> list;
+        var q = LyricsService.Query(song);
         try { list = await Lyrics.CandidatesAsync(song, CancellationToken.None); }
         catch (Exception ex) { Log.Write($"candidates failed: {ex}"); list = []; }
         if (Media.Current.Key != song.Key) return;
         fix.Post(new
         {
             type = "candidates",
-            items = list.Take(8).Select(c => new
+            items = list.OrderByDescending(c => LyricsService.Rank(c, q, 0)).Take(8).Select(c => new
             {
                 source = c.Source.ToString(),
                 sourceName = LyricsSourceInfo.Name(c.Source),
@@ -315,6 +344,7 @@ internal sealed class FlowApp
                 sync = c.SyncLabel,
                 translation = c.Lines.Any(l => l.Tr != null) && (LyricsService.IsChinese(c.Lines.Select(l => l.Text)) || c.Lines.Any(l => l.Tr != null && !LyricsService.IsChinese([l.Tr]))),
                 match = (int)Math.Round(c.Score * 100),
+                fit = LyricsService.Fit(c, q),
             }).ToArray(),
         });
     }
@@ -1071,6 +1101,10 @@ internal sealed class FlowApp
                 if (Enum.TryParse<LyricsSource>(msg.GetProperty("source").GetString(), out var src) && src != LyricsSource.AppleMusic)
                 { if (B()) S.LyricsEnabled.Add(src); else S.LyricsEnabled.Remove(src); }
                 break;
+            case "lyricsGlobalOffset":
+                S.LyricsGlobalOffset = Math.Clamp((int)Math.Round(msg.GetProperty("value").GetDouble() / 100) * 100, -3000, 3000);
+                if (_lyrics != null) SendLyrics(_lyrics);
+                break;
             case "showTranslation": S.ShowTranslation = B(); break;
             case "showRomanization": S.ShowRomanization = B(); break;
             case "hideCredits": S.LyricsHideCredits = B(); ResearchLyrics(); break;
@@ -1153,6 +1187,8 @@ internal sealed class FlowApp
             case "prev": _ = Media.PreviousAsync(); break;
             case "volUp": _ = NudgeVolumeAsync(+1); break;
             case "volDown": _ = NudgeVolumeAsync(-1); break;
+            case "lyricsSooner": NudgeOffset(+100); break;
+            case "lyricsLater": NudgeOffset(-100); break;
         }
     }
 
@@ -1294,6 +1330,7 @@ internal sealed class FlowApp
 
         _meterTimer?.Dispose();
         _modeTimer?.Dispose();
+        _syncTimer?.Dispose();
         _hotkeys?.Release();
         _tray?.Dispose();
         foreach (var s in Live.ToList()) s.HideNow(); // gone from the screen at once

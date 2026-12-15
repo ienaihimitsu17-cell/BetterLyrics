@@ -74,6 +74,16 @@ internal sealed class PearClient
         return new SongRef(id, S("alternativeTitle") ?? S("title") ?? "", S("artist") ?? "", S("imageSrc"), S("playlistId"));
     }
 
+    /// <summary>Pear's own playback clock: whole seconds played and whether it is paused.</summary>
+    public async Task<(double ElapsedSeconds, bool Paused, string? Title)?> ProgressAsync()
+    {
+        if (await GetJsonAsync("/api/v1/song-info") is not { } r) return null;
+        if (!r.TryGetProperty("elapsedSeconds", out var e) || e.ValueKind != JsonValueKind.Number) return null;
+        var paused = r.TryGetProperty("isPaused", out var p) && p.ValueKind == JsonValueKind.True;
+        var title = r.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+        return (e.GetDouble(), paused, title);
+    }
+
     public async Task<SongRef?> CurrentSongAsync() => await GetJsonAsync("/api/v1/song-info") is { } r ? ReadSong(r) : null;
     public async Task<SongRef?> NextSongAsync() => await GetJsonAsync("/api/v1/queue/next") is { } r ? ReadSong(r) : null;
 

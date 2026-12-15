@@ -130,6 +130,13 @@
     send('idleMinutes', v);
   }));
 
+  // ---------- lyrics timing for every song ----------
+  const showGoff = v => { const x = (v || 0) / 1000; $('#goff').textContent = (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(1) + '초'; };
+  $$('[data-goff]').forEach(b => b.addEventListener('click', () => {
+    const v = Math.max(-3000, Math.min(3000, (S.lyricsGlobalOffset || 0) + +b.dataset.goff));
+    S.lyricsGlobalOffset = v; showGoff(v); send('lyricsGlobalOffset', v);
+  }));
+
   // ---------- styles ----------
   const STYLES = [
     ['cover', '앨범 배경', 'linear-gradient(rgba(16,8,20,.2), rgba(16,8,20,.5)), radial-gradient(circle at 30% 40%, #E2553F, transparent 60%), radial-gradient(circle at 70% 70%, #4A2384, transparent 60%), #1a1020', 'linear-gradient(150deg, rgba(226,85,63,.85), rgba(74,35,132,.9))', 'none'],
@@ -322,6 +329,7 @@
     });
     $$('.slider').forEach(el => { if (draggingSlider !== el.dataset.key) setSlider(el, S[SLIDER_FIELD[el.dataset.key]] ?? 0); });
     $$('.st').forEach(x => x.classList.toggle('on', x.dataset.style === String(S.widgetStyle).toLowerCase()));
+    showGoff(S.lyricsGlobalOffset);
     $('#idleVal').textContent = S.idleMinutes ?? 5;
     $('#idleLabel').textContent = (S.idleMinutes ?? 5) + '분';
     renderModes();

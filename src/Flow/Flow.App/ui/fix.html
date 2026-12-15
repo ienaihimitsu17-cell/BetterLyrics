@@ -47,6 +47,7 @@
   .tag { padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.1); color: var(--sub); font-weight: 700; font-size: 10px; }
   .tag.word { background: rgba(64,201,121,.2); color: #94E8B4; }
   .tag.line { background: rgba(91,123,217,.22); color: #B5C6FF; }
+  .tag.bad { background: rgba(255,107,107,.18); color: #FFB0A8; }
   .cand .r1 .m { margin-left: auto; color: var(--dim); font-size: 10.5px; }
   .cand .first { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cand .who { font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -76,7 +77,7 @@
 <div class="pop" id="pop">
   <div class="hd"><span class="ic" id="penIc"></span><div class="tx"><b>가사가 안 맞아요?</b><span id="song">재생 중인 곡 없음</span></div><button class="x" id="x" title="닫기"></button></div>
   <div class="sync">
-    <div class="lb"><b>싱크 맞추기</b><span>가사가 늦으면 + · 빠르면 −</span></div>
+    <div class="lb"><b>싱크 맞추기</b><span>가사가 늦으면 + · 빠르면 − (이 곡만)</span></div>
     <button class="st" id="minus" title="0.1초 늦게"></button>
     <div class="val zero" id="val">0.0초</div>
     <button class="st" id="plus" title="0.1초 빠르게"></button>
@@ -120,7 +121,7 @@
     $('list').innerHTML = items.length ? items.map((c, i) => {
       const tagClass = c.sync === '글자 싱크' ? 'word' : c.sync === '줄 싱크' ? 'line' : '';
       return `<button class="cand${current === c.source + '|' + c.id ? ' on' : ''}" data-i="${i}">
-        <span class="r1"><span class="src">${flow.esc(c.sourceName)}</span><span class="tag ${tagClass}">${flow.esc(c.sync)}</span>${c.translation ? '<span class="tag">번역</span>' : ''}<span class="m">${c.match}% 일치</span></span>
+        <span class="r1"><span class="src">${flow.esc(c.sourceName)}</span><span class="tag ${tagClass}">${flow.esc(c.sync)}</span>${c.translation ? '<span class="tag">번역</span>' : ''}${c.fit === '맞음' ? '<span class="tag word">길이 맞음</span>' : c.fit === '다름' ? '<span class="tag bad">다른 버전</span>' : ''}<span class="m">${c.match}% 일치</span></span>
         <span class="first">${flow.esc(c.first || '(첫 줄 없음)')}</span>
         <span class="who">${flow.esc([c.title, c.artist].filter(Boolean).join(' · '))}</span></button>`;
     }).join('') : '<div class="empty">고를 수 있는 가사를 찾지 못했어요.<br>설정 → 가사에서 가사 출처를 더 켜 볼 수 있어요.</div>';
