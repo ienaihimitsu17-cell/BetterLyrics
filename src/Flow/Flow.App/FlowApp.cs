@@ -196,7 +196,6 @@ internal sealed class FlowApp
     public void PushLook()
     {
         _widget?.PushLook();
-        _strip?.PushLook();
         Broadcast(ThemeMessage());
     }
 
@@ -1133,10 +1132,9 @@ internal sealed class FlowApp
         else if (_widget is { IsShown: true }) _widget.Hide();
 
         // Taskbar lyrics (B only)
-        var stripOn = !hidden && mode == "B" && S.StripOn && _strip is { CanShow: true };
-        if (stripOn && _strip != null)
+        var stripOn = !hidden && mode == "B" && S.StripOn;
+        if (stripOn && _strip != null && _strip.Place())
         {
-            _strip.Place();
             var onFsScreen = fs != null && Screens.Of(_strip.Hwnd).Device == fs.Device;
             if (onFsScreen) _strip.HideNow(); else if (!_strip.IsShown) _strip.Show();
         }
@@ -1550,12 +1548,11 @@ internal sealed class FlowApp
             else Arrange();
             await Task.Delay(700);
             _widget?.Post(new { type = "reportRects" });
-            _strip?.Post(new { type = "reportRects" });
             await Task.Delay(250);
             if (_widget is not { IsShown: true }) { Log.Write("tour: the widget is not on screen"); TourEnded(); return; }
             var screen = _widget.AnchorScreen;
             var win = _widget.WindowRect(); // origin only: reportRects is relative to the reserve
-            var strip = _strip is { IsShown: true } ? _strip.WindowRect() : (Native.RECT?)null;
+            var strip = _strip is { IsShown: true } ? _strip.ContentRect() : (Native.RECT?)null;
             object Rel(Native.RECT r) => new[] { r.Left - screen.Bounds.Left, r.Top - screen.Bounds.Top, r.Width, r.Height };
             var targets = new
             {

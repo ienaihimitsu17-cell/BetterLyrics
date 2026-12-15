@@ -12,147 +12,174 @@ namespace Flow.Surfaces;
 internal sealed class StripSurface : WebSurface
 {
     readonly FlowApp _app;
-    IDisposable? _keepOnTop, _edgeDrag;
-    (nint Hwnd, Native.RECT Rect, Screen Screen)? _bar;
+    Native.RECT _bar;
+    int _left, _width, _level, _top, _height;
+    double _scale;
+    bool _moving, _placing;
+    string? _edge;
 
-    public StripSurface(FlowApp app) : base("strip.html", new SurfaceOptions { Topmost = true }) => _app = app;
+    public StripSurface(FlowApp app) : base("strip.html", new SurfaceOptions { Topmost = true, TopmostCheckMs = 500 }) => _app = app;
 
     static FlowSettings S => FlowSettings.Current;
 
     protected override void OnPageReady()
     {
-        PushLook();
+        _edge = null;
+        if (_scale > 0) { Shape(); SendGeometry(); }
         _app.Replay(this);
     }
 
-    public void PushLook() => Post(new { type = "look", width = S.StripWidth, level = S.StripLevel, style = S.WidgetStyle });
-
-    /// <summary>The taskbar on the game monitor (mockup: 작업표시줄 가사 · 오른쪽), else the main one.</summary>
+    /// <summary>B's monitor when one was picked, otherwise the work monitor's taskbar.</summary>
     (nint Hwnd, Native.RECT Rect, Screen Screen)? Taskbar()
     {
         var bars = Screens.Taskbars();
         if (bars.Count == 0) return null;
-        // B's monitor when one was picked, otherwise the work monitor's taskbar
         var want = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
         return bars.FirstOrDefault(b => b.Screen.Device == want.Device) is { Hwnd: not 0 } g ? g : bars[0];
     }
 
-    public bool CanShow => Taskbar() != null;
+    // A taskbar-width reserve lets either edge grow to the limit without ever moving the
+    // browser under the pointer. Only the strip and its two 8 px grab margins take clicks.
+    // Sliding the reserve can put most of it on a neighbouring display for a moment.
+    public override double CssScale => _moving && _scale > 0 ? _scale : base.CssScale;
+    int MaxWidth => Math.Min(900, (int)(_bar.Width / _scale) - 16);
+    int Pixels(int width) => (int)Math.Round((width + 16) * _scale);
 
-    public void Place()
+    public bool Place()
     {
-        _bar = Taskbar();
-        if (_bar is not { } bar) return;
-        var sc = bar.Screen.Scale;
-        var r = bar.Rect;
-        var horizontal = r.Width >= r.Height;
-        if (!horizontal) return; // side taskbars: not supported, stay hidden
-        var w = (int)Math.Round((S.StripWidth + 16) * sc); // 8 css px of grab room each side
-        var defaultLeft = Screens.TaskbarCentered() ? (int)Math.Round(12 * sc) : (int)(r.Width * .3);
-        var left = Math.Clamp(S.StripLeft ?? defaultLeft, 0, Math.Max(0, r.Width - w));
-        if (S.StripLevel == 0)
-        {
-            var h = r.Height;
-            SetBounds(r.Left + left, r.Top, w, h);
-        }
-        else
-        {
-            var h = (int)Math.Round(178 * sc);
-            SetBounds(r.Left + left, r.Bottom - h - (int)Math.Round(4 * sc), w, h);
-        }
-        Post(new { type = "geometry", taskbarHeight = r.Height / sc, level = S.StripLevel });
+        if (_placing || _moving || _edge != null) return true;
+        if (Taskbar() is not { } bar || bar.Rect.Width < bar.Rect.Height) return false;
+        var scale = bar.Screen.Scale;
+        if (bar.Rect.Width < 17 * scale) return false;
+        _bar = bar.Rect;
+        _scale = scale;
+        _level = S.StripLevel;
+        _height = _level == 0 ? _bar.Height : (int)Math.Round(178 * _scale);
+        _top = _level == 0 ? _bar.Top : _bar.Bottom - _height - (int)Math.Round(4 * _scale);
+        _width = Math.Min(S.StripWidth, MaxWidth);
+        var left = S.StripLeft ?? (Screens.TaskbarCentered() ? (int)Math.Round(12 * _scale) : (int)(_bar.Width * .3));
+        _left = Math.Clamp(left, 0, _bar.Width - Pixels(_width));
+        Position();
+        return true;
     }
 
-    public new void Show(object? first = null)
+    void Position()
     {
-        Place();
-        base.Show(first);
-        _keepOnTop ??= UiThread.Every(TimeSpan.FromMilliseconds(500), () =>
+        _placing = true;
+        try
         {
-            if (IsShown) Native.SetWindowPos(Hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-        });
+            var r = WindowRect();
+            if (r.Left != _bar.Left || r.Top != _top || r.Width != _bar.Width || r.Height != _height)
+                SetBounds(_bar.Left, _top, _bar.Width, _height);
+            Shape();
+            SendGeometry();
+        }
+        finally { _placing = false; }
     }
+
+    void SendGeometry() => Post(new
+    {
+        type = "geometry", level = _level, width = _width, left = _left / _scale, area = _bar.Width / _scale,
+    });
+
+    void Shape()
+    {
+        var w = _edge == null ? _width : MaxWidth;
+        var x = _edge == "left" ? _left + Pixels(_width) - Pixels(w) : _left;
+        x = Math.Clamp(x, 0, _bar.Width - Pixels(w));
+        SetShape([((float)(x / _scale), 0f, w + 16f, (float)(_height / _scale), 0f)]);
+    }
+
+    public override Native.RECT ContentRect()
+    {
+        var r = WindowRect();
+        r.Left += _left;
+        r.Right = r.Left + Pixels(_width);
+        return r;
+    }
+
+    protected override bool CursorInside()
+    {
+        var r = ContentRect();
+        return Native.GetCursorPos(out var p) && p.X >= r.Left && p.X < r.Right && p.Y >= r.Top && p.Y < r.Bottom;
+    }
+
+    protected override void OnMoveStarted() => _moving = true;
 
     protected override bool OnMoving(ref Native.RECT rect)
     {
-        if (_bar is not { } bar) return false;
-        var h = rect.Height; var w = rect.Width;
-        var top = S.StripLevel == 0 ? bar.Rect.Top : bar.Rect.Bottom - h - (int)Math.Round(4 * bar.Screen.Scale);
-        var left = Math.Clamp(rect.Left, bar.Rect.Left, bar.Rect.Right - w);
-        rect = new Native.RECT { Left = left, Top = top, Right = left + w, Bottom = top + h };
+        var x = Math.Clamp(rect.Left + _left, _bar.Left, _bar.Right - Pixels(_width)) - _left;
+        rect = new Native.RECT { Left = x, Top = _top, Right = x + _bar.Width, Bottom = _top + _height };
         return true;
     }
 
     protected override void OnMoved()
     {
-        if (_bar is not { } bar) return;
-        S.StripLeft = WindowRect().Left - bar.Rect.Left;
+        _moving = false;
+        _left = Math.Clamp(ContentRect().Left - _bar.Left, 0, _bar.Width - Pixels(_width));
+        S.StripLeft = _left;
         FlowSettings.Save();
+        Position();
     }
 
-    protected override void OnDpiChanged() => Place();
+    protected override void OnDpiChanged()
+    {
+        if (_placing || _moving) return;
+        CancelDrag();
+        Place();
+    }
 
+    protected override void OnCaptureLost() => CancelDrag();
+    protected override void OnHidden() => CancelDrag();
     protected override void OnCaptionRightClick() => _app.ShowWidgetMenu();
+
+    void CancelDrag(bool notifyPage = true)
+    {
+        if (_edge != null) { _edge = null; Shape(); }
+        // An echo of a browser cancellation could arrive during the next drag.
+        if (!notifyPage) return;
+        Post(new { type = "resizeCancel" });
+        // Mouseup may already have finished in the renderer when capture was denied or lost.
+        if (_scale > 0) SendGeometry();
+    }
 
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (_app.HandlePlayback(type, msg)) return;
         switch (type)
         {
-            case "resizeStart": // left/right edge pressed: follow the mouse until the button is released
-                StartEdgeDrag(msg.TryGetProperty("edge", out var e) && e.GetString() == "left");
+            case "resizeStart":
+                if (!IsShown || _scale <= 0 || !HasLeftCapture) { CancelDrag(); break; }
+                _edge = msg.GetProperty("edge").GetString() == "left" ? "left" : "right";
+                Shape();
                 break;
-            case "level": // top edge: 1 = three lines above the taskbar, 0 = back into the taskbar
+            case "resizeEnd":
+                if (_edge == null) break;
+                var width = Math.Clamp(msg.GetProperty("width").GetInt32(), Math.Min(160, MaxWidth), MaxWidth);
+                if (_edge == "left") _left += Pixels(_width) - Pixels(width);
+                _left = Math.Clamp(_left, 0, _bar.Width - Pixels(width));
+                _edge = null;
+                var changed = width != _width;
+                _width = width;
+                Shape();
+                SendGeometry();
+                if (changed)
+                {
+                    S.StripWidth = _width;
+                    S.StripLeft = _left;
+                    FlowSettings.Save();
+                }
+                break;
+            case "resizeCancel": CancelDrag(notifyPage: false); break;
+            case "level":
                 S.StripLevel = Math.Clamp(msg.GetProperty("value").GetInt32(), 0, 1);
                 FlowSettings.Save();
                 Place();
-                PushLook();
                 break;
             case "menu": _app.ShowWidgetMenu(); break;
             case "fix": _app.ShowLyricsFix(null); break;
-            case "rects": TourRect = msg.TryGetProperty("strip", out var s) ? s.Clone() : null; break;
         }
     }
-
-    public JsonElement? TourRect { get; private set; }
-
-    /// <summary>
-    /// Width drag on the left or right edge. Done here, not in the page, because the window itself moves while the
-    /// left edge is dragged (page coordinates would shift under the mouse).
-    /// </summary>
-    void StartEdgeDrag(bool left)
-    {
-        if (_bar is not { } bar) return;
-        _edgeDrag?.Dispose();
-        Native.GetCursorPos(out var start);
-        var sc = bar.Screen.Scale;
-        var startWidth = S.StripWidth;
-        var startLeft = WindowRect().Left - bar.Rect.Left;
-        var maxWidth = (int)Math.Min(900, bar.Rect.Width / sc - 16);
-        _edgeDrag = UiThread.Every(TimeSpan.FromMilliseconds(8), () =>
-        {
-            Native.GetCursorPos(out var p);
-            var dx = (p.X - start.X) / sc;
-            var width = (int)Math.Round(Math.Clamp(left ? startWidth - dx : startWidth + dx, 160, Math.Max(160, maxWidth)));
-            var newLeft = left ? startLeft + (int)Math.Round((startWidth - width) * sc) : startLeft;
-            newLeft = Math.Clamp(newLeft, 0, Math.Max(0, bar.Rect.Width - (int)Math.Round((width + 16) * sc)));
-            if (width != S.StripWidth || newLeft != S.StripLeft)
-            {
-                S.StripWidth = width;
-                S.StripLeft = newLeft;
-                Place();
-                PushLook();
-            }
-            if ((GetAsyncKeyState(0x01) & 0x8000) == 0)
-            {
-                _edgeDrag?.Dispose();
-                _edgeDrag = null;
-                FlowSettings.Save();
-            }
-        });
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 }
 
 // ====================================================================== 곡 알림
@@ -382,9 +409,8 @@ internal sealed class PanelSurface : WebSurface
 internal sealed class CaptionSurface : WebSurface
 {
     readonly FlowApp _app;
-    IDisposable? _keepOnTop;
 
-    public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true }) => _app = app;
+    public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true, TopmostCheckMs = 1000 }) => _app = app;
 
     protected override void OnPageReady()
     {
@@ -402,18 +428,6 @@ internal sealed class CaptionSurface : WebSurface
         var h = (int)Math.Round(230 * sc);
         SetBounds(b.Left + (b.Width - w) / 2, b.Bottom - h - (int)(b.Height * .06), w, h);
         if (!IsShown) Show();
-        // Games that grab "topmost" now and then would cover it: put it back on top every second.
-        _keepOnTop ??= UiThread.Every(TimeSpan.FromSeconds(1), () =>
-        {
-            if (IsShown) Native.SetWindowPos(Hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-        });
-    }
-
-    public new void Hide()
-    {
-        _keepOnTop?.Dispose();
-        _keepOnTop = null;
-        base.Hide();
     }
 }
 

@@ -213,7 +213,7 @@ internal sealed class WidgetSurface : WebSurface
                 if (rects.Count > 0) SetShape(rects);
                 break;
             case "sizeStart":
-                if (!S.WidgetLocked && _cScreen == null && GetCapture() == Hwnd && (GetAsyncKeyState(1) & 0x8000) != 0)
+                if (!S.WidgetLocked && _cScreen == null && HasLeftCapture)
                 {
                     _sizing = true;
                     SetShape(null);
@@ -303,8 +303,6 @@ internal sealed class WidgetSurface : WebSurface
     protected override bool CursorInside() => Native.GetCursorPos(out var p) && WindowFromPoint(p) == Hwnd;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint WindowFromPoint(Native.POINT point);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetCapture();
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
     protected override void OnCaptionRightClick() => _app.ShowWidgetMenu();
 

@@ -76,11 +76,11 @@
 </style>
 </head>
 <body>
-<div class="isl gone" id="isl">
+<div class="isl gone nolyr" id="isl">
   <div class="part pillv on" id="pill">
     <div class="cv" id="pcv"></div>
     <div class="stack" id="plyr"></div>
-    <div class="alt" id="palt">재생 중인 곡 없음</div>
+    <div class="alt"><span id="palt">재생 중인 곡 없음</span></div>
     <div class="eq"><i></i><i></i><i></i></div>
   </div>
   <div class="part player" id="player">
@@ -127,11 +127,11 @@
     const v = view();
     isl.classList.toggle('gone', !v);
     ['pill', 'player', 'vol', 'next'].forEach(p => $(p).classList.toggle('on', p === (v || 'pill')));
+    if (v === 'pill') lineWidth = pillWidth();
     const [w, h] = v === 'pill' ? [lineWidth, 38] : SIZES[v || 'pill'];
     isl.style.width = w + 'px'; isl.style.height = h + 'px';
     isl.style.left = Math.round((innerWidth - w) / 2) + 'px';
     isl.classList.toggle('big', v === 'player');
-    if (v === 'player') setTimeout(() => { big.relayout(); P.sync(); }, 60);
     sendShape(v ? 500 : 0);
     clearTimeout(regT); regT = setTimeout(sendRegions, 650);
     if (!v) { clearTimeout(idleT); idleT = setTimeout(() => { if (!view()) flow.send('idle'); }, 420); }
@@ -141,32 +141,46 @@
   function sendRegions() {
     const v = view();
     if (!v) { P.regions([], []); return; }
+    // Refit once at the final width, including when returning from a flash.
+    if (P.visible && (v === 'pill' || v === 'player')) (v === 'pill' ? pill : big).relayout();
     P.regions([isl], [...isl.querySelectorAll('.part.on button, .part.on .bar, .part.on .cv, #player .stack')]);
   }
   flow.on('anchor', m => { document.body.classList.toggle('bottom', !!m.bottom); sendShape(500); }); 
 
-  // the pill grows with the line being sung (within limits)
-  const measure = document.createElement('canvas').getContext('2d');
-  function fitPill() {
-    const line = pill.lines?.[pill.index]?.text || '';
-    const text = line || (P.song?.title ? [P.song.title, P.song.artist].filter(Boolean).join(' · ') : '재생 중인 곡 없음');
-    measure.font = `800 13px 'Noto Sans KR', sans-serif`;
-    const w = Math.round(Math.max(220, Math.min(520, measure.measureText(text).width + 24 + 8 + 10 + 30 + 20)));
-    if (Math.abs(w - lineWidth) > 6) { lineWidth = w; if (view() === 'pill') render(); }
+  // Measure the rendered words (including duets and word spacing) or the actual title span.
+  // Allow for 22 px padding, a 24 px cover, two 10 px gaps, a 13 px equalizer and 4 px of slack.
+  function pillWidth() {
+    const text = pill.plain ? $('palt').offsetWidth : pill.widths[Math.max(0, pill.index)];
+    return Math.max(220, Math.min(520, (text || 0) + 79 + 4));
   }
-  setInterval(fitPill, 400);
+  let fitFrame = 0;
+  function fitPill() {
+    if (fitFrame || !P.visible || view() !== 'pill') return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      if (P.visible && view() === 'pill' && pillWidth() !== lineWidth) render();
+    });
+  }
+  pill.onLine = fitPill;
+  document.fonts.addEventListener('loadingdone', fitPill);
 
   // ---------- song ----------
-  P.on('song', m => {
+  P.on('song', (m, changed) => {
     flow.applyPalette(document.body, m.palette);
     const bg = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
     $('pcv').style.backgroundImage = $('cv').style.backgroundImage = bg;
     $('t').textContent = m.title || '재생 중인 곡 없음';
     $('a').textContent = m.artist || '';
-    $('palt').textContent = [m.title, m.artist].filter(Boolean).join(' · ') || '재생 중인 곡 없음';
+    if (changed) {
+      $('palt').textContent = [m.title, m.artist].filter(Boolean).join(' · ') || '재생 중인 곡 없음';
+      if (pill.plain) fitPill();
+    }
     isl.classList.toggle('playing', !!m.playing);
   });
-  P.on('lyrics', m => isl.classList.toggle('nolyr', !(m.status === 'ok' && (m.lines || []).length && m.synced)));
+  P.on('lyrics', () => {
+    isl.classList.toggle('nolyr', pill.plain);
+    fitPill();
+  });
 
   // ---------- hover ----------
   isl.addEventListener('mouseenter', () => { hovering = true; clearTimeout(leaveT); render(); });

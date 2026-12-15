@@ -5,8 +5,9 @@
 <title>Flow 작업표시줄 가사</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  /* The window is the strip plus 8 px of grab room on each side. */
+  /* The slot includes both grab margins inside the fixed native reserve. */
   body { --pad: 8px; }
+  #slot { position: absolute; inset: 0 auto 0 0; width: 436px; }
   .strip {
     position: absolute; left: var(--pad); right: var(--pad); top: 4px; bottom: 4px;
     border-radius: 10px;
@@ -25,6 +26,13 @@
   .nextline { flex: 0 1 34%; min-width: 0; font-size: 12px; font-weight: 600; color: rgba(255,255,255,.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; }
   .time { font-size: 11px; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; flex: none; display: none; }
   body.wide .nextline, body.wide .time { display: block; }
+  /* Settle the flex geometry once. Fade in the newly exposed content without tweening widths. */
+  @media (prefers-reduced-motion: no-preference) {
+    body.wide .nextline, body.wide .time, body.up .meta, body.up .three, body.up .prog, body:not(.up) .lines {
+      animation: reveal .2s ease-out;
+    }
+  }
+  @keyframes reveal { from { opacity: 0; } }
   .ln .w .l { text-shadow: 0 0 10px rgba(255,255,255,.35); }
   /* 다음 곡: slides over the line for a few seconds near the end of a song */
   .upnext { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 6px; background: rgb(22,17,29); border-radius: 10px;
@@ -67,6 +75,7 @@
 </style>
 </head>
 <body>
+<div id="slot">
 <div class="strip" id="strip">
   <div class="upnext" id="upnext"><i id="unCv"></i><em>다음 곡</em><span id="unT"></span></div>
   <div class="row1">
@@ -84,6 +93,7 @@
 <div class="h left" id="hl" title="끌어서 너비 바꾸기"></div>
 <div class="h right" id="hr" title="끌어서 너비 바꾸기"></div>
 <div class="h top" id="ht" title="위로 끌면 크게, 아래로 끌면 다시 한 줄"></div>
+</div>
 <script src="flow.js"></script>
 <script src="player.js"></script>
 <script src="lyrics.js"></script>
@@ -116,71 +126,98 @@
     $('title').textContent = m.title || '재생 중인 곡 없음';
     $('artist').textContent = m.artist || '';
   });
-  // The line after the current one, for the wide strip.
-  const updateNext = () => {
-    const L = P.lyrics?.lines || [];
-    const i = one.index;
-    $('nextline').textContent = P.lyrics?.synced && L[i + 1] ? L[i + 1].text : '';
-  };
-  P.on('lyrics', updateNext);
-  setInterval(updateNext, 500);
+  // A new sync also fires on a seek, offset change or replacement lyrics.
+  one.onLine = i => { $('nextline').textContent = one.lines[i + 1]?.text || ''; };
+  P.on('lyrics', () => { if (one.plain) $('nextline').textContent = ''; });
 
-  const apply = () => {
+  const slot = $('slot');
+  let left = 0, area = innerWidth, drag = null, layoutFrame = 0;
+  function layout() {
+    layoutFrame = 0;
+    slot.style.left = left + 'px';
+    slot.style.width = (width + 16) + 'px';
+    const wide = document.body.classList.contains('wide');
     document.body.classList.toggle('up', level === 1);
-    document.body.classList.toggle('wide', width >= 520);
-    setTimeout(() => { one.relayout(); three.relayout(); P.sync(); regions(); }, 30);
-  };
-  flow.on('look', m => { level = m.level ?? level; width = m.width ?? width; apply(); });
-  flow.on('geometry', m => { level = m.level ?? level; apply(); });
-  P.on('visible', m => { if (m.value) { strip.classList.add('ready'); apply(); } });
+    document.body.classList.toggle('wide', width >= (drag?.horizontal ? (wide ? 514 : 526) : 520));
+    (level ? three : one).relayout();
+    // Capture keeps delivering moves. Only the final hit targets need to cross the bridge.
+    if (!drag?.horizontal) P.regions([strip], [$('hl'), $('hr'), $('ht'), ...document.querySelectorAll('.seek')]);
+  }
+  function schedule() {
+    if (!layoutFrame) layoutFrame = requestAnimationFrame(layout);
+  }
+  flow.on('geometry', m => {
+    if (left === m.left && width === m.width && area === m.area && level === m.level) return;
+    ({ left, width, area, level } = m);
+    schedule();
+  });
+  P.on('visible', m => {
+    strip.classList.toggle('ready', m.value);
+    if (m.value) schedule(); else drag?.cancel();
+  });
+  window.addEventListener('resize', schedule);
 
   // hover
   let hoverTimer = 0;
   document.addEventListener('mouseover', () => { clearTimeout(hoverTimer); document.body.classList.add('hover'); });
   document.documentElement.addEventListener('mouseleave', () => { hoverTimer = setTimeout(() => document.body.classList.remove('hover'), 300); });
 
-  // left/right edges: Flow follows the mouse until the button is released
-  for (const [el, edge] of [[$('hl'), 'left'], [$('hr'), 'right']]) {
+  // The reserve stays put. Keep the opposite edge anchored until it meets the taskbar boundary.
+  flow.on('resizeCancel', () => drag?.cancel());
+  for (const [el, edge] of [[$('hl'), 'left'], [$('hr'), 'right'], [$('ht'), 'top']]) {
     el.addEventListener('mousedown', e => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || drag) return;
       e.preventDefault();
+      const start = { left, width, level };
+      const horizontal = edge !== 'top';
+      const endings = ['mouseup', 'pointercancel', 'lostpointercapture', 'blur'];
+      let sent = false;
+      const move = ev => {
+        if (!horizontal) {
+          const dy = ev.screenY - e.screenY;
+          if (!sent && (start.level ? dy > 14 : dy < -14)) {
+            sent = true;
+            flow.send('level', { value: 1 - start.level });
+          }
+          return;
+        }
+        const dx = Math.round(ev.screenX - e.screenX);
+        const next = Math.min(900, Math.floor(area) - 16, Math.max(160, start.width + (edge === 'left' ? -dx : dx)));
+        if (next === width) return;
+        width = next;
+        left = Math.max(0, Math.min(area - width - 16, start.left + (edge === 'left' ? start.width - width : 0)));
+        schedule();
+      };
+      const finish = ev => {
+        if (ev?.type === 'mouseup' && ev.button !== 0) return;
+        window.removeEventListener('mousemove', move, true);
+        for (const name of endings) window.removeEventListener(name, finish, true);
+        drag = null;
+        document.body.classList.remove('dragging');
+        if (!horizontal) return;
+        if (ev?.type === 'mouseup') {
+          move(ev);
+          flow.send('resizeEnd', { width });
+        } else {
+          ({ left, width } = start);
+          if (ev) flow.send('resizeCancel');
+        }
+        schedule();
+      };
+      drag = { horizontal, cancel: finish };
       document.body.classList.add('dragging');
-      flow.send('resizeStart', { edge });
-      const up = () => { document.body.classList.remove('dragging'); window.removeEventListener('mouseup', up, true); };
-      window.addEventListener('mouseup', up, true);
+      if (horizontal) flow.send('resizeStart', { edge });
+      window.addEventListener('mousemove', move, true);
+      for (const name of endings) window.addEventListener(name, finish, true);
     });
   }
-  // top edge: drag up for three lines, down to go back into the taskbar
-  $('ht').addEventListener('mousedown', e => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const y0 = e.screenY;
-    let sent = false;
-    document.body.classList.add('dragging');
-    const mm = ev => {
-      if (sent) return;
-      const dy = ev.screenY - y0;
-      if (level === 0 && dy < -14) { sent = true; flow.send('level', { value: 1 }); }
-      if (level === 1 && dy > 14) { sent = true; flow.send('level', { value: 0 }); }
-    };
-    const mu = () => { document.body.classList.remove('dragging'); window.removeEventListener('mousemove', mm, true); window.removeEventListener('mouseup', mu, true); };
-    window.addEventListener('mousemove', mm, true);
-    window.addEventListener('mouseup', mu, true);
-  });
-
-  function regions() {
-    P.regions([strip], [$('hl'), $('hr'), $('ht'), ...document.querySelectorAll('.seek')]);
-  }
-  window.addEventListener('resize', () => { one.relayout(); three.relayout(); regions(); });
-  const rectOf = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
-  flow.on('reportRects', () => flow.send('rects', { strip: rectOf(strip) }));
 
   if (flow.demo) {
     strip.classList.add('ready');
     document.body.style.background = '#202020';
     const q = new URLSearchParams(location.search);
     window.__sent = [];
-    flow.demoCommand = (type, d) => { window.__sent.push({ type, ...d }); if (type === 'level') flow.emit({ type: 'look', level: d.value }); };
+    flow.demoCommand = (type, d) => { window.__sent.push({ type, ...d }); if (type === 'level') flow.emit({ type: 'geometry', level: d.value, width, left, area }); };
     flow.emit({ type: 'theme', translation: true });
     flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', duration: 146000, position: 20000, at: Date.now(), playing: true, isPear: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
     flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [
@@ -188,7 +225,8 @@
       { t: 19000, e: 23000, text: '너는 바라는 게 너무나 많아' },
       { t: 23000, e: 27000, text: '잠깐 내 얘기 좀 들어볼래' },
       { t: 27000, e: 31000, text: '달디달고 달디달고 달디단 밤양갱' }] });
-    flow.emit({ type: 'look', level: +(q.get('level') || 0), width: +(q.get('width') || 420) });
+    flow.emit({ type: 'geometry', level: +(q.get('level') || 0), width: +(q.get('width') || 420), left: +(q.get('left') || 0), area });
+    schedule();
   }
 })();
 </script>

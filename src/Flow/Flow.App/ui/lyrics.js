@@ -384,6 +384,7 @@
         const next = i + 1 < this.lines.length ? this.lines[i + 1].t : this.lineStart + 5000;
         if (i >= 0) this.light(i, next);
         else { this.anims.forEach(a => a.cancel()); this.anims = []; }
+        this.onLine?.(i);
       }
       const t = pos - this.lineStart;
       for (const a of this.anims) {

@@ -12,6 +12,8 @@ internal sealed record SurfaceOptions
 {
     /// <summary>Stays above other windows.</summary>
     public bool Topmost { get; init; }
+    /// <summary>For the taskbar and game overlays, which can lose their spot to another topmost window.</summary>
+    public int TopmostCheckMs { get; init; }
     /// <summary>Has a taskbar button (main menu, settings).</summary>
     public bool AppWindow { get; init; }
     /// <summary>Clicking it never takes focus from the app you are using (widgets, strip, toast).</summary>
@@ -254,6 +256,8 @@ internal abstract partial class WebSurface
         if (_opt.Popup) WatchOutsideClicks();
         if (wasShown) return; // already on screen: just brought forward
 
+        if (_opt.TopmostCheckMs > 0 && IsShown)
+            _keepOnTop ??= UiThread.Every(TimeSpan.FromMilliseconds(_opt.TopmostCheckMs), CheckTopmost);
         if (!_shownOnce)
         {
             _shownOnce = true;
@@ -269,6 +273,42 @@ internal abstract partial class WebSurface
         }
         else Post(new { type = "visible", value = true, animate = true });
     }
+
+    IDisposable? _keepOnTop;
+
+    void StopShowing()
+    {
+        IsShown = false;
+        _keepOnTop?.Dispose();
+        _keepOnTop = null;
+    }
+
+    // A shaped window can have a much larger transparent reserve than its visible surface.
+    public virtual Native.RECT ContentRect() => WindowRect();
+
+    void CheckTopmost()
+    {
+        if (!IsShown) return;
+        var above = Hwnd;
+        var own = ContentRect();
+        // Bound the walk in case the z-order changes while reading it. Never fight our own popups.
+        for (var i = 0; i < 64; i++)
+        {
+            above = GetWindow(above, 3 /* GW_HWNDPREV */);
+            if (above == 0 || above == Hwnd) break;
+            if (Windows.ContainsKey(above) || !Screens.IsWindowVisible(above) || IsIconic(above)) continue;
+            if ((Native.GetWindowLongPtr(above, Native.GWL_EXSTYLE) & WS_EX_TOPMOST) == 0) continue;
+            if (!Native.GetWindowRect(above, out var r) || r.Right <= own.Left || r.Left >= own.Right ||
+                r.Bottom <= own.Top || r.Top >= own.Bottom) continue;
+            if (DwmGetWindowAttribute(above, 14 /* DWMWA_CLOAKED */, out var cloaked, 4) == 0 && cloaked != 0) continue;
+            Native.SetWindowPos(Hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            break;
+        }
+    }
+
+    [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, uint cmd);
+    [DllImport("user32.dll")] static extern bool IsIconic(nint hwnd);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint hwnd, uint attr, out int value, uint size);
 
     IDisposable? _outsideWatch;
 
@@ -294,7 +334,7 @@ internal abstract partial class WebSurface
     {
         if (!IsShown || IsClosed) return;
         var version = ++_visibilityVersion;
-        IsShown = false;
+        StopShowing();
         HiddenSince ??= DateTime.UtcNow;
         OnHidden();
         Post(new { type = "visible", value = false, animate = true });
@@ -315,7 +355,7 @@ internal abstract partial class WebSurface
         if (IsClosed) return;
         ++_visibilityVersion;
         var was = IsShown;
-        IsShown = false;
+        StopShowing();
         HiddenSince ??= DateTime.UtcNow;
         if (was) OnHidden();
         ShowWindow(Hwnd, Native.SW_HIDE);
@@ -362,7 +402,7 @@ internal abstract partial class WebSurface
         if (IsClosed) return;
         Log.Write($"{_page}: lost ({why}); a new one is made when needed");
         IsClosed = true;
-        IsShown = false;
+        StopShowing();
         HiddenSince ??= DateTime.UtcNow;
         try { _cc?.Close(); } catch (Exception) { }
         _cc = null;
@@ -396,7 +436,7 @@ internal abstract partial class WebSurface
     {
         if (IsClosed) return;
         IsClosed = true;
-        IsShown = false;
+        StopShowing();
         HiddenSince ??= DateTime.UtcNow;
         try { _cc?.Close(); } catch (Exception) { }
         _cc = null;
@@ -737,6 +777,8 @@ internal abstract partial class WebSurface
     [DllImport("user32.dll")] static extern bool ShowWindow(nint hWnd, int cmd);
     [DllImport("user32.dll")] static extern bool GetClientRect(nint hWnd, out Native.RECT rect);
     [DllImport("user32.dll")] static extern bool ScreenToClient(nint hWnd, ref Native.POINT point);
+    protected bool HasLeftCapture => GetCapture() == Hwnd && (GetAsyncKeyState(1) & 0x8000) != 0;
+    [DllImport("user32.dll")] static extern nint GetCapture();
     [DllImport("user32.dll")] static extern nint SetCapture(nint hWnd);
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern nint SetCursor(nint cursor);
