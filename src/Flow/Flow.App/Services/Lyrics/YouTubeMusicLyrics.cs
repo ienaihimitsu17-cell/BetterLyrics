@@ -26,11 +26,11 @@ internal sealed class YouTubeMusicSource : ILyricsSource
     {
         if (CurrentVideoId == null) return [];
         var videoId = await CurrentVideoId(q, ct);
-        if (string.IsNullOrEmpty(videoId)) return [];
+        if (string.IsNullOrEmpty(videoId)) { Log.Write($"lyrics: YouTube Music: no matching video from Pear for {q.Title}"); return []; }
 
         var pageId = LyricsPageId != null ? await LyricsPageId(videoId) : null;
         pageId ??= await PageIdDirectAsync(videoId, ct);
-        if (string.IsNullOrEmpty(pageId)) return []; // YouTube Music has no lyrics for this song
+        if (string.IsNullOrEmpty(pageId)) { Log.Write($"lyrics: YouTube Music has no lyrics page for {q.Title}"); return []; }
 
         // 1) timed lines, as the phone app gets them
         var lines = new List<LyricLine>();
@@ -53,7 +53,7 @@ internal sealed class YouTubeMusicSource : ILyricsSource
         // 2) the plain text, as the website shows it
         if (lines.Count == 0 && await PostAsync("browse", new { browseId = pageId, context = WebClient }, ct) is { } plain)
             lines = PlainLines(plain);
-        if (lines.Count == 0) return [];
+        if (lines.Count == 0) { Log.Write($"lyrics: YouTube Music lyrics page {pageId} gave no lines"); return []; }
 
         // the song's own name and length: this is the recording that is playing
         return [LyricsConvert.Make(q, Id, videoId, q.Title, q.Artist, q.DurationMs > 0 ? (double?)q.DurationMs : null, lines)];
