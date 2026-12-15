@@ -82,13 +82,34 @@ internal sealed class WidgetSurface : WebSurface
         {
             var r = at.Work.Right - (int)Math.Round(a.Right * at.Scale);
             var b = at.Work.Bottom - (int)Math.Round(a.Bottom * at.Scale);
-            var size = CardSize(S.WidgetSize);
-            return (Math.Clamp(r, Math.Min(at.Work.Right, at.Work.Left + (int)Math.Ceiling((S.WidgetWidth ?? size.W) * at.Scale)), at.Work.Right),
-                Math.Clamp(b, Math.Min(at.Work.Bottom, at.Work.Top + (int)Math.Ceiling(((S.WidgetHeight ?? size.H) + Pad) * at.Scale)), at.Work.Bottom), at);
+            return EffectiveAnchor(at, r, b);
         }
         var work = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
         var inset = (int)Math.Round(Pad * work.Scale);
-        return (work.Work.Right - inset, work.Work.Bottom - inset, work);
+        return EffectiveAnchor(work, work.Work.Right - inset, work.Work.Bottom - inset);
+    }
+
+    // Apply constraints to the displayed card only. A small card needs room to
+    // expand without moving under the pointer. Its hover bar sits 26 px above it.
+    static (int, int, Screen) EffectiveAnchor(Screen screen, int right, int bottom)
+    {
+        var work = screen.Work;
+        var sc = screen.Scale;
+        var size = CardSize(S.WidgetSize);
+        var w = S.WidgetWidth ?? size.W;
+        var h = S.WidgetHeight ?? size.H;
+        if (h <= 110)
+        {
+            var normal = CardSize(WidgetSize.Normal);
+            w = Math.Max(w, normal.W);
+            h = normal.H;
+        }
+        w = Math.Min(w, Reserve(work.Width / sc, 1100));
+        h = Math.Min(h, Reserve(work.Height / sc, 1000));
+        var minRight = work.Left + (int)Math.Ceiling(w * sc);
+        var minBottom = work.Top + (int)Math.Ceiling((h + Pad) * sc);
+        return (Math.Clamp(right, Math.Min(minRight, work.Right), work.Right),
+            Math.Clamp(bottom, Math.Min(minBottom, work.Bottom), work.Bottom), screen);
     }
 
     // Keep the viewport fixed across drops on the same display, even if the transparent
@@ -97,7 +118,7 @@ internal sealed class WidgetSurface : WebSurface
     static double DragLimit(double area, double room, double minimum) =>
         Math.Min(area, Math.Max(minimum, Math.Floor(room - Pad - 8)));
 
-    void Place()
+    void Place(bool sendLayout = true)
     {
         if (_placing || _grab != null || IsClosed) return;
         _placing = true;
@@ -118,14 +139,16 @@ internal sealed class WidgetSurface : WebSurface
                 SetBounds(r + pad - w, b + pad - h, w, h);
             // Keep input bounded even before the first page layout or after a DPI change.
             if (resized && !_sizing) BoundCard();
-            if (IsShown && IsReady) SendLayout();
+            if (sendLayout && IsShown && IsReady) SendLayout();
         }
         finally { _placing = false; }
     }
 
+    void SendLimits() => Post(new { type = "sizeArea", maxW = _area.W, maxH = _area.H, dragW = _dragLimit.W, dragH = _dragLimit.H });
+
     void SendLayout()
     {
-        Post(new { type = "sizeArea", maxW = _area.W, maxH = _area.H, dragW = _dragLimit.W, dragH = _dragLimit.H });
+        SendLimits();
         PushLook();
     }
 
@@ -153,6 +176,8 @@ internal sealed class WidgetSurface : WebSurface
                 S.WidgetHeight = ch == old.H ? old.H : Math.Min(_dragLimit.H, Math.Round(Math.Max(ch, 84)));
                 S.WidgetSize = S.WidgetHeight <= 110 ? WidgetSize.Small : S.WidgetHeight >= 380 ? WidgetSize.Large : WidgetSize.Normal;
                 FlowSettings.Save();
+                Place(sendLayout: false);
+                SendLimits();
                 _app.PushLook();
             }
         }
@@ -277,12 +302,8 @@ internal sealed class WidgetSurface : WebSurface
         var handle = Native.MonitorFromPoint(new Native.POINT { X = r - 1, Y = b - 1 }, 2 /* nearest */);
         var screen = Screens.All().FirstOrDefault(x => x.Handle == handle) ?? AnchorScreen;
         var work = screen.Work;
-        var sc = screen.Scale;
-        var card = _expanded ? CardSize(WidgetSize.Normal) : Card();
-        // Clamp the visible card and leave space above it for the hover bar.
-        r = Math.Clamp(r, Math.Min(work.Right, work.Left + (int)Math.Ceiling(card.W * sc)), work.Right);
-        b = Math.Clamp(b, Math.Min(work.Bottom, work.Top + (int)Math.Ceiling((card.H + Pad) * sc)), work.Bottom);
-        S.SaveAnchor(screen, r, b);
+        // Remember the drop, not a temporary correction for the current layout.
+        S.SaveAnchor(screen, Math.Clamp(r, work.Left, work.Right), Math.Clamp(b, work.Top, work.Bottom));
         FlowSettings.Save();
         Place();
         _app.WidgetMoved();

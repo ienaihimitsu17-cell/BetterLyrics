@@ -601,7 +601,14 @@ internal sealed class IslandSurface : WebSurface
 
     public IslandSurface(FlowApp app) : base("island.html", new SurfaceOptions { Topmost = true, NoActivate = true }) => _app = app;
 
-    protected override void OnInputReset() => ++_glideId;
+    double _scale;
+    public override double CssScale => _scale > 0 ? _scale : base.CssScale;
+
+    protected override void OnInputReset()
+    {
+        ++_glideId;
+        _on = null;
+    }
 
     protected override void OnShowing()
     {
@@ -621,24 +628,32 @@ internal sealed class IslandSurface : WebSurface
     const double SnapDrop = 100; // how close (CSS px) to a spot or an edge counts as "near" when it is let go
     const int Divisions = 6;     // resting spots across the width: 1/6 … 5/6 (fewer, wider apart)
 
-    (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom, double offY)
+    // Reserve for the widest line and the expanded player, not the 620×240
+    // transparent viewport. Fit the existing layout even on a very narrow screen.
+    const int ContentWidth = 520, ContentHeight = 176 + 10;
+    static double ScaleFor(Screen screen) => Math.Min(screen.Scale,
+        Math.Min(screen.Work.Width / (double)ContentWidth, screen.Work.Height / (double)ContentHeight));
+
+    static (int X, int Y, int W, int H) Spot(Screen screen, double fx, bool bottom, double offY)
     {
-        var sc = screen.Scale;
-        var w = (int)Math.Round(W * sc);
+        var sc = ScaleFor(screen);
+        var w = 2 * (int)Math.Round(W * sc / 2);
         var h = (int)Math.Round(H * sc);
         var work = screen.Work;
-        var left = work.Left - w / 3;
-        var right = work.Right - w + w / 3;
+        var margin = (w - (int)Math.Round(ContentWidth * sc)) / 2;
+        var left = work.Left - margin;
+        var right = work.Right - w + margin;
         var x = left <= right ? Math.Clamp(work.Left + (int)Math.Round(fx * work.Width) - w / 2, left, right)
             : work.Left + (work.Width - w) / 2;
-        var off = (int)Math.Round(Math.Clamp(offY, 0, Math.Max(0, work.Height / sc - H)) * sc);
-        var y = bottom ? work.Bottom - h - off : work.Top + off;
-        return (x, y, w, h);
+        var off = Math.Clamp((int)Math.Round(offY * sc), 0, Math.Max(0, work.Height - (int)Math.Ceiling(ContentHeight * sc)));
+        return (x, bottom ? work.Bottom - h - off : work.Top + off, w, h);
     }
 
     void PlaceOn(Screen screen)
     {
+        ++_glideId;
         _on = screen;
+        _scale = ScaleFor(screen);
         var (x, y, w, h) = Spot(screen, S.IslandX, S.IslandBottom, S.IslandY);
         SetBounds(x, y, w, h);
         if (IsShown) Post(new { type = "anchor", bottom = S.IslandBottom });
@@ -647,8 +662,11 @@ internal sealed class IslandSurface : WebSurface
     /// <summary>Where a window rectangle puts the island: its centre (share of the width), edge and distance from it.</summary>
     (Screen Screen, double Fx, bool Bottom, double OffY) Read(Native.RECT rect, double snap)
     {
-        var screen = Screens.At((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2);
-        var sc = screen.Scale;
+        // The invisible reserve can mostly overlap a neighbour. The pointer
+        // identifies the actual drop monitor even at a shared top/bottom edge.
+        var screen = Native.GetCursorPos(out var p) ? Screens.At(p.X, p.Y)
+            : Screens.At(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+        var sc = ScaleFor(screen);
         var work = screen.Work;
         var cx = (rect.Left + rect.Right) / 2.0;
         var fx = (cx - work.Left) / Math.Max(1, work.Width);
@@ -662,11 +680,7 @@ internal sealed class IslandSurface : WebSurface
     }
 
     // ---- dragging: it follows the pointer exactly (no jumps); the magnet acts when it is let go ----
-    protected override bool OnMoving(ref Native.RECT rect)
-    {
-        _glideId++; // a new drag stops any glide
-        return false;
-    }
+    protected override void OnMoveStarted() => ++_glideId;
 
     protected override void OnMoved() // dropped: settle on the nearest spot if it is close, else stay
     {
@@ -678,31 +692,47 @@ internal sealed class IslandSurface : WebSurface
         S.IslandMonitor = screen.Id;
         FlowSettings.Save();
         _on = screen;
+        _scale = ScaleFor(screen);
+        var (tx, ty, w, h) = Spot(screen, fx, bottom, offY);
+        var x = rect.Left + (rect.Width - w) / 2;
+        var y = bottom ? rect.Bottom - h : rect.Top;
+        if (w != rect.Width || h != rect.Height) SetBounds(x, y, w, h);
+        else ResizeBrowser();
         Post(new { type = "anchor", bottom });
-        var (tx, ty, _, _) = Spot(screen, fx, bottom, offY);
-        if (Math.Abs(tx - rect.Left) > 1 || Math.Abs(ty - rect.Top) > 1) Glide(rect.Left, rect.Top, tx, ty);
+        if (tx != x || ty != y) Glide(x, y, tx, ty);
     }
 
     volatile int _glideId;
 
-    /// <summary>Slides the window to a spot in step with the screen's refresh (smooth at any Hz).</summary>
+    /// <summary>Wait for refresh off-thread. Only the UI thread can move the current HWND.</summary>
     void Glide(int fromX, int fromY, int toX, int toY)
     {
         var id = ++_glideId;
-        var hwnd = Hwnd;
+        var dist = Math.Sqrt(Math.Pow(toX - fromX, 2) + Math.Pow(toY - fromY, 2)) / _scale;
+        var ms = Math.Clamp(160 + dist * 1.2, 180, 340);
+        var pending = 0;
         new Thread(() =>
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var dist = Math.Sqrt(Math.Pow(toX - fromX, 2) + Math.Pow(toY - fromY, 2));
-            var ms = Math.Clamp(160 + dist * 1.2, 180, 340); // a longer way takes a little longer
+            var last = (fromX, fromY);
             while (id == _glideId)
             {
                 var t = Math.Min(1, sw.Elapsed.TotalMilliseconds / ms);
-                var e = 1 - Math.Pow(1 - t, 4); // ease out, soft landing
-                Native.SetWindowPos(hwnd, 0, (int)Math.Round(fromX + (toX - fromX) * e), (int)Math.Round(fromY + (toY - fromY) * e), 0, 0,
-                    Native.SWP_NOSIZE | 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE);
-                if (t >= 1) break;
-                if (DwmFlush() != 0) Thread.Sleep(4); // waits for the next frame of the screen
+                var e = 1 - Math.Pow(1 - t, 4);
+                var x = (int)Math.Round(fromX + (toX - fromX) * e);
+                var y = (int)Math.Round(fromY + (toY - fromY) * e);
+                if ((x, y) != last && (t >= 1 || Interlocked.Exchange(ref pending, 1) == 0))
+                {
+                    last = (x, y);
+                    UiThread.Run(() =>
+                    {
+                        Interlocked.Exchange(ref pending, 0);
+                        if (id == _glideId && !IsClosed && IsShown)
+                            Native.SetWindowPos(Hwnd, 0, x, y, 0, 0, Native.SWP_NOSIZE | 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE);
+                    });
+                }
+                if (last == (toX, toY)) break;
+                if (DwmFlush() != 0) Thread.Sleep(4);
             }
         }) { IsBackground = true, Name = "Flow island glide" }.Start();
     }
@@ -714,7 +744,7 @@ internal sealed class IslandSurface : WebSurface
     {
         _persistent = on;
         if (on) _flash = null;
-        if (on && (!IsShown || _on != screen)) PlaceOn(screen);
+        if (on && !MovingWindow && (!IsShown || _on != screen)) PlaceOn(screen);
         if (on && !IsShown) Show();
         else Post(new { type = "island", persistent = on });
     }
@@ -724,7 +754,7 @@ internal sealed class IslandSurface : WebSurface
     /// <summary>Shows a flyout (volume, media, next song) for a moment.</summary>
     public void Flash(object message, Screen screen)
     {
-        if (!IsShown || _on != screen && !_persistent) PlaceOn(screen);
+        if (!MovingWindow && (!IsShown || _on != screen)) PlaceOn(screen);
         if (!_persistent) _flash = message; // the transient island needs its own dismissal timer after a reload
         if (!IsShown) Show(); else Post(message);
     }

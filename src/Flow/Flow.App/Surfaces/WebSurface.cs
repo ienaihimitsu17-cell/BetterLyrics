@@ -733,7 +733,7 @@ internal abstract partial class WebSurface
     double _browserScale;
     Rectangle _browserBounds;
 
-    void ResizeBrowser()
+    protected void ResizeBrowser()
     {
         if (_cc == null || _settingBounds || !GetClientRect(Hwnd, out var rc) || rc.Width <= 0 || rc.Height <= 0) return;
         var scale = CssScale;
