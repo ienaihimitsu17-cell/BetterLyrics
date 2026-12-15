@@ -155,9 +155,10 @@ internal sealed partial class FlowApp
         if (S.MediaFlyout) UiThread.After(TimeSpan.FromSeconds(3), Audio.WatchSpeakerVolume); // after start-up noise
         _ = PrewarmAsync();
         _syncTimer = UiThread.Every(TimeSpan.FromSeconds(20), () => _ = CheckDriftAsync());
-        _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample()));
+        _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () => UpdateTooltip(Meter.Sample(WebSurface.ControllerCount)));
         _modeTimer = UiThread.Every(TimeSpan.FromSeconds(1), ModeTick);
         Log.Write($"ready in {started.ElapsedMilliseconds}ms");
+        _ = Task.Run(LogDisplays);
     }
 
     public async void Quit()
@@ -198,6 +199,7 @@ internal sealed partial class FlowApp
 
         foreach (var s in Live.ToList()) s.Close();
         _host.Dispose();
+        Log.Write("quit: surfaces closed");
         Program.Quit();
     }
 

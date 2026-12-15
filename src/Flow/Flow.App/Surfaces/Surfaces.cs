@@ -40,6 +40,7 @@ internal sealed class StripSurface : WebSurface
     // browser under the pointer. Only the strip and its two 8 px grab margins take clicks.
     // Sliding the reserve can put most of it on a neighbouring display for a moment.
     public override double CssScale => _moving && _scale > 0 ? _scale : base.CssScale;
+    // Round down before adding the two grips, so every horizontal clamp has room for Pixels(width).
     int MaxWidth => Math.Min(900, (int)(_bar.Width / _scale) - 16);
     int Pixels(int width) => (int)Math.Round((width + 16) * _scale);
 
@@ -216,7 +217,7 @@ internal sealed class ToastSurface : WebSurface
             ToastCorner.BottomLeft => (wa.Left + m, wa.Bottom - h - m),
             _ => (wa.Right - w - m, wa.Top + m),
         };
-        SetBounds(x, y, w, h);
+        SetBounds(Placement.Fit(wa, x, y, w, h));
         _corner = corner;
         var v = ++_version;
         if (IsShown) { SendCorner(); Post(new { type = "pulse" }); } else Show();
@@ -527,19 +528,18 @@ internal sealed class ContextMenuSurface : WebSurface
         var winW = (MenuW * 2 + Gap * 2);
         var winH = Math.Max(mainH, subH) + Gap * 2 + mainH; // room for a submenu opened from the last row
         var wpx = (int)Math.Round(winW * sc);
-        var hpx = Math.Min((int)Math.Round(winH * sc), work.Height);
+        var hpx = (int)Math.Round(winH * sc);
         // the menu's corner at the pointer: to the right and down if there is room, else the other way
-        var roomRight = cur.X + wpx <= work.Right;
+        var roomRight = wpx > work.Width ? cur.X < work.Left + work.Width / 2 : cur.X + wpx <= work.Right;
         var roomDown = cur.Y + (int)Math.Round((mainH + Gap) * sc) <= work.Bottom;
         var x = roomRight ? cur.X - (int)Math.Round(Gap * sc) : cur.X - wpx + (int)Math.Round(Gap * sc);
         var y = roomDown ? cur.Y - (int)Math.Round(Gap * sc) : cur.Y - (int)Math.Round((mainH + Gap) * sc);
-        x = Math.Clamp(x, work.Left, work.Right - wpx);
-        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - hpx));
-        SetBounds(x, y, wpx, hpx);
+        var bounds = Placement.Fit(work, x, y, wpx, hpx);
+        SetBounds(bounds);
         // where the menu itself sits inside the window (CSS px)
-        var mx = roomRight ? Gap : winW - MenuW - Gap;
-        var my = (cur.Y - y) / sc + (roomDown ? 0 : -mainH);
-        my = Math.Clamp(my, 0, Math.Max(0, hpx / sc - mainH));
+        var mx = roomRight ? Gap : Math.Min(winW, bounds.Width / sc) / 2;
+        var my = (cur.Y - bounds.Top) / sc + (roomDown ? 0 : -mainH);
+        my = Math.Clamp(my, 0, Math.Max(0, bounds.Height / sc - mainH));
         Post(_menu = new { type = "menu", items = ItemsJson(items), x = mx, y = my });
         Show();
     }
@@ -601,7 +601,10 @@ internal sealed class IslandSurface : WebSurface
         var w = (int)Math.Round(W * sc);
         var h = (int)Math.Round(H * sc);
         var work = screen.Work;
-        var x = Math.Clamp(work.Left + (int)Math.Round(fx * work.Width) - w / 2, work.Left - w / 3, work.Right - w + w / 3);
+        var left = work.Left - w / 3;
+        var right = work.Right - w + w / 3;
+        var x = left <= right ? Math.Clamp(work.Left + (int)Math.Round(fx * work.Width) - w / 2, left, right)
+            : work.Left + (work.Width - w) / 2;
         var off = (int)Math.Round(Math.Clamp(offY, 0, Math.Max(0, work.Height / sc - H)) * sc);
         var y = bottom ? work.Bottom - h - off : work.Top + off;
         return (x, y, w, h);
@@ -766,9 +769,7 @@ internal sealed class ModeMenuSurface : WebSurface
             if (y < screen.Work.Top) y = r.Bottom - (int)Math.Round(Pad * sc) + (int)Math.Round(6 * sc);
         }
         else { x = cur.X - w / 2; y = cur.Y - h; }
-        x = Math.Clamp(x, screen.Work.Left, screen.Work.Right - w);
-        y = Math.Clamp(y, screen.Work.Top, screen.Work.Bottom - h);
-        SetBounds(x, y, w, h);
+        SetBounds(Placement.Fit(screen.Work, x, y, w, h));
         Show();
     }
 
@@ -803,9 +804,7 @@ internal sealed class FixSurface : WebSurface
         var h = (int)Math.Round((H + Pad * 2) * sc);
         var x = (anchor?.Left ?? cur.X) - w / 3;
         var y = (anchor?.Top ?? cur.Y) - h;
-        x = Math.Clamp(x, screen.Work.Left, screen.Work.Right - w);
-        y = Math.Clamp(y, screen.Work.Top, screen.Work.Bottom - h);
-        SetBounds(x, y, w, h);
+        SetBounds(Placement.Fit(screen.Work, x, y, w, h));
         Show();
     }
 

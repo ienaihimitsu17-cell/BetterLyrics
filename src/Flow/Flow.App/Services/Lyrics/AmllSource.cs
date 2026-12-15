@@ -18,6 +18,14 @@ internal sealed class AmllSource : ILyricsSource
 
     static string IndexPath => Path.Combine(FlowPaths.Root, "amll-index.jsonl");
 
+    static AmllIndex ReadIndex(string path, CancellationToken ct)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var index = AmllIndex.Load(path, ct);
+        Log.Trace($"AMLL: read {index.Count} entries in {started.ElapsedMilliseconds}ms");
+        return index;
+    }
+
     async Task<AmllIndex?> IndexAsync(CancellationToken ct)
     {
         Task load;
@@ -29,7 +37,7 @@ internal sealed class AmllSource : ILyricsSource
             {
                 try
                 {
-                    var cached = AmllIndex.Load(IndexPath, ct);
+                    var cached = ReadIndex(IndexPath, ct);
                     if (cached.Count >= MinimumEntries)
                     {
                         _index = cached;
@@ -77,7 +85,7 @@ internal sealed class AmllSource : ILyricsSource
             response.EnsureSuccessStatusCode();
             await using (var file = File.Create(tmp))
                 await response.Content.CopyToAsync(file, token);
-            var index = AmllIndex.Load(tmp, token);
+            var index = ReadIndex(tmp, token);
             if (index.Count < minimum) throw new InvalidDataException($"only {index.Count} valid entries");
             token.ThrowIfCancellationRequested();
             File.Move(tmp, IndexPath, overwrite: true);

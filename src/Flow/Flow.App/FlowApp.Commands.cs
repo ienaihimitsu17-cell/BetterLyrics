@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Flow.Services;
+using Flow.Surfaces;
 
 namespace Flow;
 
@@ -54,10 +55,28 @@ internal sealed partial class FlowApp
             UiThread.After(TimeSpan.FromMilliseconds(800), () =>
             {
                 _arrangePending = false;
-                if (!_quitting) Arrange();
+                if (_quitting) return;
+                Arrange();
+                _ = Task.Run(LogDisplays);
             });
         }
         return false;
+    }
+
+    static void LogDisplays()
+    {
+        static string Rect(Native.RECT r) => $"({r.Left},{r.Top}) {r.Width}x{r.Height}";
+        try
+        {
+            var screens = Screens.All();
+            var bars = Screens.Taskbars();
+            foreach (var s in screens)
+            {
+                var taskbars = bars.Where(b => b.Screen.Device == s.Device).Select(b => Rect(b.Rect));
+                Log.Trace($"display: {s.Device} primary={s.Primary} scale={s.Scale:P0} bounds={Rect(s.Bounds)} work={Rect(s.Work)} taskbars=[{string.Join(", ", taskbars)}]");
+            }
+        }
+        catch (Exception ex) { Log.Trace($"display: unavailable ({ex.GetType().Name})"); }
     }
 
     void OnHotkey(string action)
@@ -284,7 +303,7 @@ internal sealed partial class FlowApp
     async void ShowUsage()
     {
         var fps = _widget == null ? null : await _widget.MeasureFpsAsync();
-        var u = Meter.Sample();
+        var u = Meter.Sample(WebSurface.ControllerCount);
         var lines = string.Join("\n", u.Parts.Select(p => $"  {p.Name}: {p.Mb:0} MB, CPU {p.Cpu:0.0}%"));
         var frames = fps is int f ? $"위젯 화면: 초당 {f}프레임" : "위젯 화면: 숨겨져 있어서 프레임을 못 쟀어요";
         Log.Write($"usage check {u.Short}, fps {fps?.ToString() ?? "-"}");

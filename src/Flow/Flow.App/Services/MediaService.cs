@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -188,6 +189,7 @@ internal sealed class MediaService
         var s = _session;
         if (s == null) return NowPlaying.Empty;
 
+        var started = Stopwatch.GetTimestamp();
         var props = await s.TryGetMediaPropertiesAsync();
         var playback = s.GetPlaybackInfo();
         var timeline = s.GetTimelineProperties();
@@ -200,7 +202,11 @@ internal sealed class MediaService
         if (key != _artKey)
         {
             _artKey = key;
+            var identified = Stopwatch.GetTimestamp();
             (_artUrl, _palette) = await SaveArtAsync(props.Thumbnail);
+            var tags = Stopwatch.GetElapsedTime(started, identified);
+            var cover = Stopwatch.GetElapsedTime(identified);
+            Log.Trace($"media: tags {tags.TotalMilliseconds:0}ms, cover {cover.TotalMilliseconds:0}ms (available={_artUrl != null})");
         }
 
         return new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration),

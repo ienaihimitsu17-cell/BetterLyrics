@@ -7,12 +7,13 @@
 <style>
   .pop {
     position: absolute; inset: 20px;
-    border-radius: 18px; overflow: hidden;
+    border-radius: 18px;
     background: rgba(28, 21, 36, .96);
     box-shadow: 0 8px 22px rgba(0,0,0,.28), inset 0 0 0 1px rgba(255,255,255,.12);
     display: flex; flex-direction: column;
     opacity: 0; transform-origin: 90% 100%;
   }
+  @media (max-height: 545px) { .pop > * { flex: none; } }
   .pop.ready { opacity: 1; }
   .pop.showing { animation: popIn .32s var(--spring) both; }
   .pop.hiding { animation: popOut .16s ease-in both; }
@@ -59,7 +60,7 @@
 </style>
 </head>
 <body>
-<div class="pop" id="pop">
+<div class="pop popup-scroll" id="pop">
   <div class="song"><div class="cv" id="cv"></div><div class="tx"><b id="t">재생 중인 곡 없음</b><span id="a"></span></div></div>
   <div class="sep"></div>
   <div class="list">
@@ -124,7 +125,10 @@
   });
 
   const anim = cls => { pop.classList.remove('showing', 'hiding'); void pop.offsetWidth; pop.classList.add('ready', cls); };
-  P.on('visible', m => anim(m.value ? 'showing' : 'hiding'));
+  P.on('visible', m => {
+    if (m.value) pop.scrollTop = 0;
+    anim(m.value ? 'showing' : 'hiding');
+  });
 
   if (flow.demo) {
     document.body.style.background = '#2d3340';

@@ -41,6 +41,11 @@
   .notice .actions { display: flex; gap: 10px; align-items: center; margin-top: 9px; }
   .notice small { font-size: 11px; color: var(--sub); }
   #disable { background: #fff; color: #201727; padding: 6px 12px; border-radius: 15px; font-weight: 800; font-size: 12px; }
+  @media (max-width: 407px) {
+    .t { inset-inline: 8px; }
+    .notice .actions { flex-wrap: wrap; gap: 4px; }
+    .warning .notice { max-height: 100%; overflow-y: auto; }
+  }
   #disable:hover { background: #FFE0EF; }
 </style>
 </head>

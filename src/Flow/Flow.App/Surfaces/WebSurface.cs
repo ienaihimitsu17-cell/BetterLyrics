@@ -66,6 +66,9 @@ internal abstract partial class WebSurface
     static readonly Dictionary<nint, WebSurface> Windows = [];
     static WndProcDelegate? _proc;
 
+    public static int ControllerCount => Windows.Values.Count(w => w._cc != null);
+    void Trace(string action) => Log.Trace($"surface: {_page} #{Hwnd} {action}");
+
     readonly string _page;
     readonly SurfaceOptions _opt;
     static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -114,6 +117,7 @@ internal abstract partial class WebSurface
         Hwnd = CreateWindowEx(ex, ClassName, "Flow", style, 0, 0, 100, 100, 0, 0, GetModuleHandle(null), 0);
         if (Hwnd == 0) throw new InvalidOperationException($"CreateWindowEx failed ({Marshal.GetLastWin32Error()})");
         Windows[Hwnd] = this;
+        Trace("created");
     }
 
     bool NoActivate => _opt.NoActivate && !_opt.AppWindow && !_opt.Popup;
@@ -152,6 +156,7 @@ internal abstract partial class WebSurface
     {
         try
         {
+            var started = System.Diagnostics.Stopwatch.StartNew();
             var restore = reload && IsShown;
             var version = _visibilityVersion;
             if (reload)
@@ -177,6 +182,7 @@ internal abstract partial class WebSurface
                 SetMemoryLow(true);
                 HiddenSince ??= DateTime.UtcNow;
             }
+            Trace($"{(reload ? "reloaded" : "ready")} in {started.ElapsedMilliseconds}ms");
             _ready.TrySetResult();
             if (restore && IsShown && version == _visibilityVersion)
             {
@@ -348,7 +354,7 @@ internal abstract partial class WebSurface
         }
     }
 
-    /// <summary>When it was hidden (null while on screen or never shown).</summary>
+    /// <summary>Start of this hidden interval, including a prewarmed page that has never been shown.</summary>
     public DateTime? HiddenSince { get; private set; }
 
     /// <summary>Raised when a hidden screen comes back, so it can be given what changed while it slept.</summary>
@@ -374,6 +380,7 @@ internal abstract partial class WebSurface
             if (_opt.Popup) WatchOutsideClicks();
             return;
         }
+        Trace("show");
         Present(reloading: false);
         var first = !_presented;
         if (first)
@@ -437,6 +444,7 @@ internal abstract partial class WebSurface
         HiddenSince ??= DateTime.UtcNow;
         ReleaseInput();
         if (!was) return;
+        Trace("hide");
         try { OnHidden(); }
         catch (Exception ex) { Log.Write($"{_page}: hide cleanup failed: {ex.Message}"); }
     }
@@ -596,11 +604,14 @@ internal abstract partial class WebSurface
         _cc = null;
         ReleaseComposition();
         Windows.Remove(Hwnd);
+        Trace("closed");
         if (!destroying && IsWindow(Hwnd)) DestroyWindow(Hwnd);
         // A failed Ready can wake callers that immediately create a replacement.
         if (error == null || error is OperationCanceledException) _ready.TrySetCanceled();
         else _ready.TrySetException(error);
     }
+
+    protected void SetBounds(Native.RECT r) => SetBounds(r.Left, r.Top, r.Width, r.Height);
 
     /// <summary>Moves/resizes in physical pixels (screen coordinates, or the parent's when embedded).</summary>
     protected void SetBounds(int x, int y, int w, int h)

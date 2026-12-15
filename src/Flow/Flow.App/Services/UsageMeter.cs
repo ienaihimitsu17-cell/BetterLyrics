@@ -25,18 +25,21 @@ internal sealed partial class UsageMeter
 
     public void Attach(CoreWebView2Environment env) => _env = env;
 
-    public UsageSample Sample()
+    public UsageSample Sample(int controllers)
     {
         var parts = new List<(string, double, double)>();
         var now = DateTime.UtcNow;
         var wall = Math.Max(0.001, (now - _lastAt).TotalSeconds);
         _lastAt = now;
 
+        int renderers = 0;
         var procs = new List<(int Pid, string Name)> { (Environment.ProcessId, "Flow 본체") };
         try
         {
             if (_env != null)
                 foreach (var p in _env.GetProcessInfos())
+                {
+                    if (p.Kind == CoreWebView2ProcessKind.Renderer) renderers++;
                     procs.Add((p.ProcessId, p.Kind switch
                     {
                         CoreWebView2ProcessKind.Browser => "화면 엔진",
@@ -45,6 +48,7 @@ internal sealed partial class UsageMeter
                         CoreWebView2ProcessKind.Utility => "보조",
                         _ => "기타",
                     }));
+                }
         }
         catch { }
 
@@ -71,7 +75,7 @@ internal sealed partial class UsageMeter
         if (now - _lastLogged > TimeSpan.FromMinutes(1))
         {
             _lastLogged = now;
-            Log.Write("usage " + Last.Short + " | " + string.Join(", ", parts.Select(x => $"{x.Item1} {x.Item2:0}MB {x.Item3:0.0}%")));
+            Log.Write($"usage {Last.Short} | controllers={controllers} renderers={renderers} | " + string.Join(", ", parts.Select(x => $"{x.Item1} {x.Item2:0}MB {x.Item3:0.0}%")));
         }
         return Last;
     }

@@ -251,13 +251,29 @@ internal static class Log
 {
     static readonly object Gate = new();
 
+    // Batch lifecycle timings into the next regular write (at least once a minute).
+    // Opening a menu or changing tracks should never wait on an extra disk write.
+    static readonly Queue<string> Pending = new();
+    public static void Trace(string line)
+    {
+        lock (Pending)
+        {
+            if (Pending.Count >= 128) Pending.Dequeue();
+            Pending.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+        }
+    }
+
     public static void Write(string line)
     {
         System.Diagnostics.Debug.WriteLine("[Flow] " + line);
         try
         {
             lock (Gate)
-                File.AppendAllText(Path.Combine(FlowPaths.Logs, $"flow-{DateTime.Now:yyyyMMdd}.log"), $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+            {
+                string pending;
+                lock (Pending) { pending = string.Concat(Pending); Pending.Clear(); }
+                File.AppendAllText(Path.Combine(FlowPaths.Logs, $"flow-{DateTime.Now:yyyyMMdd}.log"), $"{pending}{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+            }
         }
         catch { /* logging must never take the app down */ }
     }

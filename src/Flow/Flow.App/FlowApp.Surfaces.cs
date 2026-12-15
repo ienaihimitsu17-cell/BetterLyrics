@@ -141,9 +141,12 @@ internal sealed partial class FlowApp
         if (Idle(_panel, 20)) { Release(_panel!, "music panel"); _panel = null; }
         if (Idle(_caption, 15)) { Release(_caption!, "game subtitles"); _caption = null; }
         if (_island is { Persistent: false } && Idle(_island, 30) && !S.MediaFlyout && !S.UpNext) { Release(_island, "island"); _island = null; }
-        if (_picking != null) return;
-        for (var i = _pickers.Count - 1; i >= 0; i--)
-            if (Idle(_pickers[i], 3)) { Release(_pickers[i], "monitor picker"); _pickers.RemoveAt(i); }
+        if (_picking == null)
+        {
+            for (var i = _pickers.Count - 1; i >= 0; i--)
+                if (Idle(_pickers[i], 3)) { Release(_pickers[i], "monitor picker"); _pickers.RemoveAt(i); }
+        }
+        Log.Trace($"memory: idle sweep, {WebSurface.ControllerCount} controllers, {Live.Count(s => s.IsShown)} shown");
     }
 
     async Task PrewarmAsync()
