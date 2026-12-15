@@ -1284,6 +1284,10 @@ internal sealed class FlowApp
 
     PearClient.SongRef? _nextSong;
 
+    /// <summary>YouTube's small list thumbnails ask for 60 px; the same picture at a size that stays sharp.</summary>
+    static string BiggerThumb(string url) =>
+        System.Text.RegularExpressions.Regex.Replace(url, @"=w\d+-h\d+", "=w240-h240");
+
     /// <summary>The song after the current one in Pear's queue.</summary>
     async Task<PearClient.SongRef?> NextFromQueueAsync()
     {
@@ -1310,6 +1314,8 @@ internal sealed class FlowApp
     async Task ShowUpNextAsync(NowPlaying now)
     {
         var n = now.IsPear ? await Pear.NextSongAsync() ?? await NextFromQueueAsync() ?? _nextSong : null;
+        if (n is { Image: null or "" } && await NextFromQueueAsync() is { Image: { Length: > 0 } img } q && q.VideoId == n.VideoId) n = n with { Image = img };
+        if (n?.Image is { } small) n = n with { Image = BiggerThumb(small) };
         if (n == null || SameTitle(n.Title, now.Title) || Media.Current.Key != now.Key) { Log.Write("up next: no next song known"); return; }
         Log.Write($"up next: {n.Title}");
         var msg = new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 };

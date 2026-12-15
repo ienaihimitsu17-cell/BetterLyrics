@@ -52,6 +52,7 @@ internal sealed class YouTubeMusicSource : ILyricsSource
         if (lines.Count == 0 && BrowseThroughPear != null && await BrowseThroughPear(pageId) is { } viaPear) lines = PlainLines(viaPear);
         if (lines.Count == 0 && await PostAsync("browse", new { browseId = pageId, context = WebClient }, visitor, ct) is { } plain) lines = PlainLines(plain);
         if (lines.Count == 0) { Log.Write($"lyrics: YouTube Music lyrics page {pageId} gave no lines"); return []; }
+        Log.Write($"lyrics: YouTube Music has {(lines[0].T >= 0 ? "timed" : "plain (no timing)")} lyrics, {lines.Count} lines, for {q.Title}");
 
         // the song's own name and length: this is the recording that is playing
         return [LyricsConvert.Make(q, Id, videoId, q.Title, q.Artist, q.DurationMs > 0 ? (double?)q.DurationMs : null, lines)];

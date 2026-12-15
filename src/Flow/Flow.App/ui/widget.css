@@ -177,9 +177,14 @@ body.locked .edge, .card.modeC .edge, .card[data-size="small"]:not(.expanded) .e
 
 /* 다음 곡: a small card that slides up inside the widget near the end of a song */
 .upnext { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 6; display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border-radius: 14px;
-  background: rgba(14,10,20,.86); box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.1); color: #fff;
-  opacity: 0; transform: translateY(14px) scale(.98); transition: opacity .3s ease, transform .55s var(--spring); pointer-events: none; }
-.upnext.on { opacity: 1; transform: none; }
+  background: rgba(16,11,22,.97); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.1); color: #fff;
+  opacity: 0; transform: translateY(10px) scale(.94); filter: blur(6px); pointer-events: none;
+  transition: opacity .35s ease, transform .5s var(--spring), filter .4s ease; }
+.upnext.on { opacity: 1; transform: none; filter: none; transition: opacity .45s ease, transform .75s var(--spring), filter .5s ease; }
+.upnext i { transform: scale(.8); transition: transform .8s var(--spring) .05s; }
+.upnext.on i { transform: none; }
+.upnext div { transform: translateX(-6px); opacity: 0; transition: transform .7s var(--spring) .08s, opacity .4s ease .08s; }
+.upnext.on div { transform: none; opacity: 1; }
 .upnext i { width: 34px; height: 34px; border-radius: 8px; flex: none; background: #2A2233 center / cover; }
 .upnext div { min-width: 0; line-height: 1.3; }
 .upnext em { display: block; font-style: normal; font-size: 10.5px; font-weight: 800; color: #FFB08F; }

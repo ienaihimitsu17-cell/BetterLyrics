@@ -7,14 +7,15 @@
 <style>
   /* 섬: a small black pill at the top of the screen with the line being sung. Hover (or a media key, a volume
      change, the next song coming up) and it grows into a little player, then shrinks back. */
-  .isl { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); width: 300px; height: 38px; border-radius: 19px;
+  /* positioned on whole pixels (no translate(-50%)): text stays sharp */
+  .isl { position: absolute; left: 160px; top: 10px; width: 300px; height: 38px; border-radius: 19px;
     background: #0B0A0F; color: #fff; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.07);
-    transition: width .5s var(--spring), height .5s var(--spring), border-radius .5s var(--spring), opacity .3s ease, transform .5s var(--spring);
+    transition: left .6s var(--spring), width .6s var(--spring), height .6s var(--spring), border-radius .6s var(--spring), opacity .3s ease, transform .6s var(--spring);
     --text: #fff; --sub: rgba(255,255,255,.66); --dim: rgba(255,255,255,.42); --track: rgba(255,255,255,.2); }
-  .isl.gone { opacity: 0; transform: translateX(-50%) translateY(-14px) scale(.9); pointer-events: none; }
+  .isl.gone { opacity: 0; transform: translateY(-14px) scale(.9); pointer-events: none; }
   .isl.big { border-radius: 28px; }
-  .part { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity .22s ease; }
-  .part.on { opacity: 1; pointer-events: auto; transition: opacity .3s ease .12s; }
+  .part { position: absolute; inset: 0; opacity: 0; pointer-events: none; filter: blur(4px); transition: opacity .18s ease, filter .18s ease; }
+  .part.on { opacity: 1; pointer-events: auto; filter: none; transition: opacity .35s ease .14s, filter .4s ease .14s; }
 
   /* pill */
   .pillv { display: flex; align-items: center; gap: 10px; padding: 0 14px 0 8px; }
@@ -38,7 +39,11 @@
   .heart.liked { color: #FF5A7A; } .heart.liked svg { fill: #FF5A7A; }
   .player .stack { height: 20px; cursor: pointer; }
   .row2 { display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--sub); font-variant-numeric: tabular-nums; }
-  .ctl { display: flex; align-items: center; justify-content: center; gap: 22px; }
+  .ctl { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
+  .ctl .mid { display: flex; align-items: center; gap: 22px; }
+  .ctl .vbox { display: flex; align-items: center; gap: 7px; color: var(--sub); }
+  .ctl .vbox [data-mute] { width: 24px; height: 24px; border-radius: 12px; }
+  .ctl .vbox .bar { width: 84px; flex: none; }
   .ctl button { width: 30px; height: 30px; border-radius: 15px; }
   .ctl button:hover { background: rgba(255,255,255,.1); }
   .ctl .play { width: 34px; height: 34px; border-radius: 17px; background: #fff; color: #0B0A0F; }
@@ -81,7 +86,11 @@
     </div>
     <div class="stack" id="lyr" title="가사 창 열기"></div>
     <div class="row2"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
-    <div class="ctl"><button data-prev data-size="18"></button><button class="play" data-play data-size="16"></button><button data-next data-size="18"></button></div>
+    <div class="ctl">
+      <div class="vbox"><button data-mute data-size="14"></button><div class="bar volbar"><div class="vfill"></div></div></div>
+      <div class="mid"><button data-prev data-size="18"></button><button class="play" data-play data-size="16"></button><button data-next data-size="18"></button></div>
+      <span></span>
+    </div>
   </div>
   <div class="part vol" id="vol">
     <span class="ic" id="vic"></span>
@@ -106,7 +115,7 @@
   const big = P.addEngine(new flow.Lyrics($('lyr'), { size: 13.5, before: 0, after: 0, dim: .9, above: [], below: [], align: 'center', centerAt: .5, hAlign: 'left', gap: 2, minFit: .75, extra: false, seek: false }));
 
   // ---------- what shows ----------
-  const SIZES = { pill: [300, 38], player: [400, 172], vol: [300, 48], next: [360, 62] };
+  const SIZES = { pill: [300, 38], player: [420, 176], vol: [300, 48], next: [360, 62] };
   let persistent = false, hovering = false, flash = null, flashTimer = 0, lineWidth = 300;
   const view = () => hovering ? 'player' : flash ? flash : persistent ? 'pill' : null;
   function render() {
@@ -115,6 +124,7 @@
     ['pill', 'player', 'vol', 'next'].forEach(p => $(p).classList.toggle('on', p === (v || 'pill')));
     const [w, h] = v === 'pill' ? [lineWidth, 38] : SIZES[v || 'pill'];
     isl.style.width = w + 'px'; isl.style.height = h + 'px';
+    isl.style.left = Math.round((innerWidth - w) / 2) + 'px';
     isl.classList.toggle('big', v === 'player');
     if (v === 'player') setTimeout(() => { big.relayout(); P.sync(); }, 60);
     sendShape(v ? 500 : 0);

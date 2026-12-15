@@ -6,6 +6,8 @@
 // otherwise spread over the line. Timings are Web Animations, so they stay smooth at any refresh rate.
 (() => {
   const SPRING = 'cubic-bezier(.19, 1, .22, 1)';
+  // whole device pixels: text that comes to rest half a pixel off looks blurry (small text especially)
+  const px = v => (Math.round(v * devicePixelRatio) / devicePixelRatio).toFixed(2);
 
   // Words for lighting when the source only times whole lines. Korean/English split on spaces;
   // Japanese/Chinese without spaces go by character.
@@ -250,7 +252,7 @@
           const op = !inView ? 0 : this.plain || i === cur ? 1 : i < cur ? .5 : .66;
           const tx = this.xOf(i, sc, W);
           el.style.transition = animate === 'scroll' ? 'transform .22s cubic-bezier(.2, .8, .3, 1), opacity .2s ease, filter .2s ease' : animate ? `transform .7s ${SPRING}, opacity .4s ease, filter .4s ease` : 'none';
-          el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+          el.style.transform = `translate3d(${px(tx)}px, ${px(ty)}px, 0) scale(${sc.toFixed(4)})`;
           el.style.opacity = op;
           el.style.pointerEvents = op > 0 ? '' : 'none';
           el.style.filter = '';
@@ -287,7 +289,7 @@
         el.style.transition = animate
           ? `transform .8s ${SPRING} ${delay}ms, opacity .55s ease ${delay}ms, filter .55s ease`
           : 'none';
-        el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+        el.style.transform = `translate3d(${px(tx)}px, ${px(ty)}px, 0) scale(${sc.toFixed(4)})`;
         el.style.opacity = op;
         el.style.pointerEvents = op > 0 ? '' : 'none';
         el.style.filter = blur ? `blur(${blur}px)` : '';
