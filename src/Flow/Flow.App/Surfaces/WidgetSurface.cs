@@ -85,6 +85,12 @@ internal sealed class WidgetSurface : WebSurface
 
     (double W, double H)? _sizing; // while an edge is dragged: the window is as big as the card may get
 
+    public void Place()
+    {
+        var (w, h) = _sizing is { } area ? area : Card();
+        Place(w, h);
+    }
+
     /// <summary>
     /// An edge was pressed: make the window as big as the card may get (up and left from its corner), so the page
     /// can resize the card smoothly itself, without the window changing size on every mouse move.
