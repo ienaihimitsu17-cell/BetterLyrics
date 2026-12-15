@@ -19,17 +19,21 @@ internal sealed class PearClient
 
     string BaseUrl => $"http://127.0.0.1:{FlowSettings.Current.PearPort}";
 
-    /// <summary>Pear's volume (0–100) and its mute switch, as Pear last heard from its player. Null: not known.</summary>
-    public async Task<(int Value, bool Muted)?> GetVolumeAsync()
+    /// <summary>Null means the request failed. A missing level means Pear answered without a volume.</summary>
+    public async Task<(int? Level, bool Muted)?> GetVolumeAsync()
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/volume", null);
         if (r is not { IsSuccessStatusCode: true }) return null;
+        if (r.StatusCode == HttpStatusCode.NoContent) return (null, false);
         try
         {
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
-            if (!doc.RootElement.TryGetProperty("state", out var st) || !st.TryGetDouble(out var v)) return null;
-            var muted = doc.RootElement.TryGetProperty("isMuted", out var m) && m.ValueKind == JsonValueKind.True;
-            if (v <= 0 && !muted) return null; // Pear says 0 until its player reported a volume once
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            var muted = root.TryGetProperty("isMuted", out var m) && m.ValueKind == JsonValueKind.True;
+            if (!root.TryGetProperty("state", out var st) || st.ValueKind == JsonValueKind.Null) return (null, muted);
+            if (st.ValueKind != JsonValueKind.Number || !st.TryGetDouble(out var v)) return null;
+            // Pear's startup placeholder and a deliberately silent player both report zero.
             return ((int)Math.Round(Math.Clamp(v, 0, 100)), muted);
         }
         catch (JsonException) { return null; }

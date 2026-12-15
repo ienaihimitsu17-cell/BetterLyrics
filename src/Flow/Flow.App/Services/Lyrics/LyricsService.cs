@@ -16,6 +16,7 @@ internal sealed partial class LyricsService
     readonly Dictionary<LyricsSource, ILyricsSource> _sources;
     readonly ConcurrentDictionary<string, List<LyricsResult>> _candidates = new();
     Prefs _prefs;
+    Timer? _offsetSave;
 
     /// <summary>Per-song choices the user made in "가사 고치기".</summary>
     sealed class Prefs
@@ -46,6 +47,8 @@ internal sealed partial class LyricsService
 
     void SavePrefs()
     {
+        _offsetSave?.Dispose();
+        _offsetSave = null;
         try { File.WriteAllText(PrefsPath, JsonSerializer.Serialize(_prefs, Json)); }
         catch (Exception ex) { Log.Write($"lyrics prefs save failed: {ex.Message}"); }
     }
@@ -56,8 +59,15 @@ internal sealed partial class LyricsService
     {
         var v = Math.Round((OffsetFor(key) + deltaMs) / 100) * 100;
         if (Math.Abs(v) < 1) _prefs.Offsets.Remove(key); else _prefs.Offsets[key] = v;
-        SavePrefs();
+        // Wait beyond the timing button's first repeat (470 ms) so a hold produces one write.
+        _offsetSave ??= new Timer(_ => UiThread.Run(FlushOffsets));
+        _offsetSave.Change(600, Timeout.Infinite);
         return v;
+    }
+
+    public void FlushOffsets()
+    {
+        if (_offsetSave != null) SavePrefs();
     }
 
     public static SongQuery Query(NowPlaying s)
@@ -77,11 +87,11 @@ internal sealed partial class LyricsService
         {
             if (pick == "none") return LyricsState.Hidden(q.Key);
             var picked = await FromPickAsync(q, pick, ct);
-            if (picked != null) return new LyricsState(q.Key, Clean(picked), "ok");
+            if (picked != null) return new LyricsState(q.Key, picked, "ok");
         }
 
         var settings = FlowSettings.Current;
-        if (settings.LyricsCache && ReadCache(q.Key) is { } cached && !IsRomanized(cached, q)) return new LyricsState(q.Key, Clean(cached), "ok");
+        if (settings.LyricsCache && ReadCache(q.Key) is { } cached && !IsRomanized(cached, q)) return new LyricsState(q.Key, cached, "ok");
 
         // Ask every enabled source at once, then take the version that fits THIS recording best:
         // timed lyrics whose length matches the song beat a better-known source with a different cut (MV, live …).
@@ -112,7 +122,7 @@ internal sealed partial class LyricsService
         if (best.r == null) return LyricsState.None(q.Key);
         Log.Write($"lyrics: {best.r.Source} ({best.r.SyncLabel}, match {best.r.Score:0.00}, length {Fit(best.r, q)}) for {q.Title}");
         if (settings.LyricsCache) WriteCache(best.r);
-        return new LyricsState(q.Key, Clean(best.r), "ok");
+        return new LyricsState(q.Key, best.r, "ok");
     }
 
     /// <summary>How well a lyrics version fits the song that is playing (bigger is better).</summary>
@@ -186,7 +196,7 @@ internal sealed partial class LyricsService
         _prefs.Picks[key] = $"{source}|{candidateId}";
         SavePrefs();
         WritePick(chosen);
-        return new LyricsState(key, Clean(chosen), "ok");
+        return new LyricsState(key, chosen, "ok");
     }
 
     /// <summary>Forget a hand pick or "no lyrics" for this song and search again.</summary>
@@ -216,7 +226,7 @@ internal sealed partial class LyricsService
     /// Drops credit lines ("작사 : …") when the setting says so, and Chinese translations of songs that aren't
     /// Chinese (Chinese lyric sites add them to Korean, Japanese and English songs; they only get in the way).
     /// </summary>
-    static LyricsResult Clean(LyricsResult r)
+    internal static LyricsResult Clean(LyricsResult r)
     {
         var lines = r.Lines;
         // "곡 제목 - 가수" at the top of many Chinese-site lyrics: never part of the song

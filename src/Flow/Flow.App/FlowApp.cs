@@ -18,7 +18,7 @@ internal sealed class FlowApp
     bool _introPending; // started with Windows: the widget plays the logo intro when it first appears
     Tray? _tray;
     Hotkeys? _hotkeys;
-    IDisposable? _meterTimer, _modeTimer;
+    IDisposable? _meterTimer, _modeTimer, _idleTimer, _volumeTimer;
 
     WidgetSurface? _widget;
     StripSurface? _strip;
@@ -129,9 +129,10 @@ internal sealed class FlowApp
 
         Log.Write(PearPlugins.VolumeReport());
         await Media.StartAsync();
+        if (_quitting) return;
         _ = RefreshVolumeAsync();
         StartVolumePolling();
-        UiThread.Every(TimeSpan.FromMinutes(1), ReleaseIdleScreens);
+        _idleTimer = UiThread.Every(TimeSpan.FromMinutes(1), ReleaseIdleScreens);
         MediaKeys.Pressed += OnMediaKey;
         if (S.MediaFlyout) MediaKeys.Start();
         Audio.SpeakerVolumeChanged += OnSpeakerVolume;
@@ -163,7 +164,7 @@ internal sealed class FlowApp
         surface.Post(ThemeMessage());
         surface.Post(ModesMessage());
         if (_lastSongMessage != null) surface.Post(_lastSongMessage);
-        if (_lastLyricsMessage != null) surface.Post(_lastLyricsMessage);
+        if (_lyrics != null) surface.Post(_lastLyricsMessage ??= LyricsMessage(_lyrics));
         if (_lastVolumeMessage != null) surface.Post(_lastVolumeMessage);
         if (_lastLikedMessage != null) surface.Post(_lastLikedMessage);
         surface.Post(SleepMessage());
@@ -351,8 +352,17 @@ internal sealed class FlowApp
     void SendLyrics(LyricsState state)
     {
         _lyrics = state;
-        var r = state.Result;
-        _lastLyricsMessage = new
+        _lastLyricsMessage = LyricsMessage(state);
+        Broadcast(_lastLyricsMessage);
+    }
+
+    double LyricsOffset(string key) => Lyrics.OffsetFor(key) + S.LyricsGlobalOffset;
+
+    object LyricsMessage(LyricsState state)
+    {
+        // Keep the original lines so changing credit visibility never needs a new search.
+        var r = state.Result is { } raw ? LyricsService.Clean(raw) : null;
+        return new
         {
             type = "lyrics",
             key = state.Key,
@@ -360,7 +370,7 @@ internal sealed class FlowApp
             synced = r?.Synced ?? false,
             wordSynced = r?.WordSynced ?? false,
             source = r == null ? null : LyricsSourceInfo.Name(r.Source),
-            offset = Lyrics.OffsetFor(state.Key) + S.LyricsGlobalOffset,
+            offset = LyricsOffset(state.Key),
             lines = r?.Lines.Select(l => new
             {
                 t = l.T,
@@ -373,14 +383,20 @@ internal sealed class FlowApp
                 bg = l.Bg,
             }).ToArray() ?? [],
         };
-        Broadcast(_lastLyricsMessage);
+    }
+
+    void SendLyricsOffset()
+    {
+        if (_lyrics == null) return;
+        _lastLyricsMessage = null; // rebuild with the new offset only if another screen asks for a replay
+        Broadcast(new { type = "lyricsOffset", offset = LyricsOffset(_lyrics.Key) });
     }
 
     public void NudgeOffset(double deltaMs)
     {
         if (string.IsNullOrEmpty(_lyricsKey)) return;
         var v = Lyrics.ChangeOffset(_lyricsKey, deltaMs);
-        if (_lyrics != null) SendLyrics(_lyrics);
+        SendLyricsOffset();
         _fix?.Post(new { type = "offset", value = v });
     }
 
@@ -424,7 +440,10 @@ internal sealed class FlowApp
     {
         var song = Media.Current;
         if (string.IsNullOrEmpty(song.Title)) return;
-        SendLyrics(Lyrics.Pick(song, source, id));
+        var picked = Lyrics.Pick(song, source, id);
+        if (picked.Status == "none") return; // the candidate is no longer available
+        _lyricsCts?.Cancel();
+        SendLyrics(picked);
     }
 
     public void ResearchLyrics()
@@ -617,7 +636,6 @@ internal sealed class FlowApp
     int? _reportVol;
     bool? _reportMuted;
     DateTime _ownVolumeUntil;
-    bool _volumePolling;
 
     void ShowVolume(bool show = false)
     {
@@ -631,27 +649,35 @@ internal sealed class FlowApp
     async Task RefreshVolumeAsync(int tries = 12)
     {
         var r = await Pear.GetVolumeAsync();
-        if (r is not { } report)
+        for (var i = 0; i < tries && r?.Level == null && r?.Muted != true; i++)
         {
-            if (tries > 0) UiThread.After(TimeSpan.FromSeconds(5), () => _ = RefreshVolumeAsync(tries - 1));
-            else if (_vol == null && S.LastVolume is int saved and >= 0 and <= 100 && Media.Current.IsPear)
+            await Task.Delay(5000);
+            if (_quitting) return;
+            r = await Pear.GetVolumeAsync();
+        }
+        if (_quitting || r is not { } report) return;
+        if (report.Level == null && !report.Muted)
+        {
+            // Only a full retry cycle ending in an empty reply can restore a saved level.
+            // A failed request or a single poll says nothing about the player's current volume.
+            if (tries > 0 && _reportMuted == null && _vol == null && !_muted && PearVolume
+                && S.LastVolume is int saved and >= 0 and <= 100)
             {
-                // Pear never says its volume: use the one from last time, so the bar is right from now on
                 _vol = saved;
                 ShowVolume();
                 await SendVolumeAsync(saved);
             }
             return;
         }
-        var changed = report.Value != _reportVol || report.Muted != _reportMuted;
-        if (changed) Log.Write($"volume: Pear says {report.Value}{(report.Muted ? " (muted)" : "")}; Flow shows {(_vol?.ToString() ?? "?")}{(DateTime.UtcNow < _ownVolumeUntil ? " (just set by Flow)" : "")}");
-        _reportVol = report.Value;
+        var changed = report.Level != _reportVol || report.Muted != _reportMuted;
+        if (changed) Log.Write($"volume: Pear says {report.Level}{(report.Muted ? " (muted)" : "")}; Flow shows {(_vol?.ToString() ?? "?")}{(DateTime.UtcNow < _ownVolumeUntil ? " (just set by Flow)" : "")}");
+        _reportVol = report.Level;
         _reportMuted = report.Muted;
         if (DateTime.UtcNow < _ownVolumeUntil) return; // Flow just changed it: Pear's answer may still be the old one
         if (_vol == null || changed)
         {
-            if (_vol == report.Value && _muted == report.Muted) return;
-            _vol = report.Value;
+            if (_vol == report.Level && _muted == report.Muted) return;
+            _vol = report.Level;
             _muted = report.Muted;
             ShowVolume();
         }
@@ -660,9 +686,7 @@ internal sealed class FlowApp
     /// <summary>Every few seconds while Flow is on screen: picks up a volume changed inside Pear itself.</summary>
     void StartVolumePolling()
     {
-        if (_volumePolling) return;
-        _volumePolling = true;
-        UiThread.Every(TimeSpan.FromSeconds(4), () =>
+        _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(4), () =>
         {
             if (_quitting || !Media.Current.IsPear || !Live.Any(x => x.IsShown)) return;
             _ = RefreshVolumeAsync(0);
@@ -677,12 +701,7 @@ internal sealed class FlowApp
     }
     int _volumeSaveVersion;
 
-    bool PearVolume => Media.Current.IsPear || _vol != null;
-
-    void FlashPearVolume()
-    {
-        if (S.MediaFlyout && _vol is int v) Flash(new { type = "flash", kind = "volume", level = v, muted = _muted });
-    }
+    bool PearVolume => Media.Current.IsPear;
 
     /// <summary>음소거 (M key, the speaker icon): Pear's own mute switch, so the volume level is kept.</summary>
     public async Task ToggleMuteAsync()
@@ -706,13 +725,15 @@ internal sealed class FlowApp
     }
 
     /// <summary>Wheel, ↑/↓, Ctrl+Alt+↑/↓: Pear's volume in steps; other players get the system volume keys.</summary>
-    public async Task NudgeVolumeAsync(int step)
+    public async Task NudgeVolumeAsync(int step, bool flash = false)
     {
         if (PearVolume)
         {
             if (_vol == null) await RefreshVolumeAsync(0);
-            var from = _vol ?? 50;
+            if (!PearVolume || _vol is not int from) return;
             await ChangeVolumeAsync(Math.Clamp(from + step, 0, 100), show: true, final: true);
+            if (flash && S.MediaFlyout && PearVolume && _vol is int v)
+                Flash(new { type = "flash", kind = "volume", level = v, muted = _muted });
             return;
         }
         byte key = step > 0 ? (byte)0xAF : (byte)0xAE; // VK_VOLUME_UP / DOWN
@@ -724,12 +745,12 @@ internal sealed class FlowApp
 
     async Task ChangeVolumeAsync(int value, bool show, bool final)
     {
+        if (!PearVolume) return; // system keys only support relative changes
         _vol = value;
         OwnVolumeChange();
         ShowVolume(show);
-        if (!PearVolume) return;
         if (final && _muted) await SetMutedAsync(false); // turning it up or down also unmutes
-        await SendVolumeAsync(value);
+        if (PearVolume) await SendVolumeAsync(value);
     }
 
     int? _volumeTarget;
@@ -755,8 +776,8 @@ internal sealed class FlowApp
             if (_sleepFadeFrom == null) // read it back: does Pear hold what Flow set? (logged when it doesn't)
                 UiThread.After(TimeSpan.FromSeconds(1.2), async () =>
                 {
-                    if (await Pear.GetVolumeAsync() is { } back && Math.Abs(back.Value - sent) > 2 && _volumeTarget == null)
-                        Log.Write($"volume: Flow set {sent} but Pear reports {back.Value}");
+                    if (await Pear.GetVolumeAsync() is { Level: int back } && Math.Abs(back - sent) > 2 && _volumeTarget == null)
+                        Log.Write($"volume: Flow set {sent} but Pear reports {back}");
                 });
         }
         finally
@@ -1788,11 +1809,14 @@ internal sealed class FlowApp
                 break;
             case "lyricsGlobalOffset":
                 S.LyricsGlobalOffset = Math.Clamp((int)Math.Round(msg.GetProperty("value").GetDouble() / 100) * 100, -3000, 3000);
-                if (_lyrics != null) SendLyrics(_lyrics);
+                SendLyricsOffset();
                 break;
             case "showTranslation": S.ShowTranslation = B(); break;
             case "showRomanization": S.ShowRomanization = B(); break;
-            case "hideCredits": S.LyricsHideCredits = B(); ResearchLyrics(); break;
+            case "hideCredits":
+                S.LyricsHideCredits = B();
+                if (_lyrics?.Result != null) SendLyrics(_lyrics);
+                break;
             case "lyricsCache": S.LyricsCache = B(); break;
             case "clearCache": LyricsService.ClearCache(); break;
             // 단축키
@@ -1870,8 +1894,8 @@ internal sealed class FlowApp
             case "toggle": _ = Media.TogglePlayAsync(); break;
             case "next": _ = Media.NextAsync(); break;
             case "prev": _ = Media.PreviousAsync(); break;
-            case "volUp": _ = NudgeVolumeAsync(+5).ContinueWith(_ => UiThread.Run(FlashPearVolume)); break;
-            case "volDown": _ = NudgeVolumeAsync(-5).ContinueWith(_ => UiThread.Run(FlashPearVolume)); break;
+            case "volUp": _ = NudgeVolumeAsync(+5, flash: true); break;
+            case "volDown": _ = NudgeVolumeAsync(-5, flash: true); break;
             case "lyricsSooner": NudgeOffset(+100); break;
             case "lyricsLater": NudgeOffset(-100); break;
         }
@@ -2081,10 +2105,13 @@ internal sealed class FlowApp
 
         _meterTimer?.Dispose();
         _modeTimer?.Dispose();
+        _idleTimer?.Dispose();
+        _volumeTimer?.Dispose();
         _syncTimer?.Dispose();
         _hotkeys?.Release();
         _tray?.Dispose();
         foreach (var s in Live.ToList()) s.HideNow(); // gone from the screen at once
+        Lyrics.FlushOffsets();
         FlowSettings.SaveNow();
 
         if (S.PearWithFlow && PearProcess.IsRunning())

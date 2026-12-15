@@ -93,6 +93,13 @@
     const prev = P.song;
     const changed = !prev || prev.title !== m.title || prev.artist !== m.artist;
     P.song = m;
+    if (prev?.isPear !== m.isPear) {
+      document.body.classList.toggle('system-volume', m.isPear === false);
+      clearTimeout(volSendTimer);
+      volDragging = false;
+      showLevel(P.volume);
+      showMute();
+    }
     document.querySelectorAll('.pdur').forEach(e => e.textContent = flow.time(m.duration));
     document.querySelectorAll('[data-play]').forEach(setPlayIcon);
     document.querySelectorAll('[data-like]').forEach(b => b.classList.toggle('off', !m.isPear));
@@ -106,6 +113,12 @@
     fire('lyrics', m);
     P.kick();
   });
+  flow.on('lyricsOffset', m => {
+    if (!P.lyrics) return;
+    P.lyrics.offset = m.offset;
+    P.engines.forEach(e => e.setOffset(m.offset));
+    P.sync();
+  });
   flow.on('theme', m => {
     P.theme = m;
     P.engines.forEach(e => e.setExtras(m.translation !== false, !!m.romanization));
@@ -114,19 +127,27 @@
   });
   flow.on('modes', m => { P.modes = m; fire('modes', m); });
   P.muted = false;
+  const showLevel = v => document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${(v ?? 0) / 100})`);
   const showMute = () => {
-    document.body.classList.toggle('muted', P.muted);
+    const system = P.song?.isPear === false;
+    const muted = !system && P.muted;
+    const label = system ? '시스템 음소거 전환' : muted ? '음소거 풀기' : '음소거';
+    document.body.classList.toggle('muted', muted);
     document.querySelectorAll('[data-mute]').forEach(b => {
-      b.innerHTML = flow.icon(P.muted ? 'volmute' : 'vol', +(b.dataset.size || 14), 2, P.muted ? '음소거 풀기' : '음소거');
-      b.title = P.muted ? '음소거 풀기 (M)' : '음소거 (M)';
+      b.innerHTML = flow.icon(muted ? 'volmute' : 'vol', +(b.dataset.size || 14), 2, label);
+      b.title = label + ' (M)';
     });
+  };
+  const toggleMute = () => {
+    if (P.song?.isPear !== false) { P.muted = !P.muted; showMute(); }
+    flow.send('mute');
   };
   flow.on('volume', m => {
     const known = typeof m.value === 'number' && m.value >= 0;
     P.volume = known ? m.value : null;
     if (typeof m.muted === 'boolean') P.muted = m.muted;
     document.body.classList.toggle('volunknown', !known);
-    if (!volDragging) document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${known ? m.value / 100 : 0})`);
+    if (!volDragging) showLevel(P.volume);
     showMute();
     fire('volume', m);
   });
@@ -174,7 +195,7 @@
     root.querySelectorAll('[data-prev]').forEach(b => { b.innerHTML = flow.icon('prev', +(b.dataset.size || 18), 2, '이전 곡'); b.title = '이전 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('prev'); }); });
     root.querySelectorAll('[data-next]').forEach(b => { b.innerHTML = flow.icon('next', +(b.dataset.size || 18), 2, '다음 곡'); b.title = '다음 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('next'); }); });
     root.querySelectorAll('[data-like]').forEach(b => { b.innerHTML = flow.icon('heart', +(b.dataset.size || 18), 2, '좋아요'); b.title = '좋아요'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('like'); }); });
-    root.querySelectorAll('[data-mute]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); P.muted = !P.muted; showMute(); flow.send('mute'); }));
+    root.querySelectorAll('[data-mute]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); toggleMute(); }));
     showMute();
     root.querySelectorAll('.seek').forEach(bindSeek);
     root.querySelectorAll('.volbar').forEach(bindVolume);
@@ -222,12 +243,14 @@
   let volDragging = false, volSendTimer = 0;
   function bindVolume(bar) {
     dragBar(bar, f => {
+      if (P.song?.isPear === false) return;
       volDragging = true;
       const v = Math.round(f * 100);
-      document.querySelectorAll('.vfill').forEach(x => x.style.transform = `scaleX(${v / 100})`);
+      showLevel(v);
       clearTimeout(volSendTimer);
       volSendTimer = setTimeout(() => flow.send('volume', { value: v, live: true }), 40);
     }, f => {
+      if (!volDragging) return;
       volDragging = false;
       clearTimeout(volSendTimer);
       const v = Math.round(f * 100);
@@ -251,7 +274,7 @@
     else if (k === 'ArrowUp' && !e.ctrlKey) P.volumeBy(5);
     else if (k === 'ArrowDown' && !e.ctrlKey) P.volumeBy(-5);
     else if (e.code === 'KeyL' && !e.ctrlKey && !e.repeat) flow.send('like');
-    else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) { P.muted = !P.muted; showMute(); flow.send('mute'); }
+    else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) toggleMute();
     else done = false;
     if (done) e.preventDefault(); // also stops Space from pressing a focused button again
   }, true);
@@ -259,10 +282,9 @@
   P.volumeBy = d => {
     // Flow counts the step from its own value (a screen may have been asleep and missed a change); this only
     // moves the bar at once, Flow's answer follows.
-    if (P.volume != null) {
-      const v = Math.max(0, Math.min(100, Math.round(P.volume + d)));
-      P.volume = v;
-      document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${v / 100})`);
+    if (P.song?.isPear !== false && P.volume != null) {
+      P.volume = Math.max(0, Math.min(100, Math.round(P.volume + d)));
+      showLevel(P.volume);
     }
     flow.send('volumeStep', { d });
   };

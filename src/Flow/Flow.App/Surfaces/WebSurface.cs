@@ -234,8 +234,9 @@ internal abstract partial class WebSurface
     async Task ShowCore(object? firstMessage)
     {
         if (IsClosed) return;
-        var version = ++_visibilityVersion;
         var wasShown = IsShown;
+        // Bringing a window forward must not cancel its pending first visible message.
+        var version = wasShown ? _visibilityVersion : ++_visibilityVersion;
         IsShown = true;
         HiddenSince = null;
         if (Core is { IsSuspended: true } core) core.Resume();
@@ -254,7 +255,7 @@ internal abstract partial class WebSurface
             // Give the compositor a few frames to put the window on screen before any intro starts,
             // otherwise it would play while nothing is visible yet.
             await Task.Delay(140);
-            if (version != _visibilityVersion) return;
+            if (version != _visibilityVersion || IsClosed) return;
             Post(new { type = "visible", value = true });
             if (firstMessage != null) Post(firstMessage);
         }
