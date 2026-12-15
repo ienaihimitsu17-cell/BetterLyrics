@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Lyricify.Lyrics.Helpers;
@@ -82,70 +81,6 @@ internal static partial class LyricsConvert
     }
 
     public static bool IsSynced(IReadOnlyList<LyricLine> lines) => lines.Count > 0 && lines.All(l => l.T >= 0) && lines.Select(l => l.T).Distinct().Count() > Math.Min(2, lines.Count - 1);
-
-    // ---- matching ----
-
-    [GeneratedRegex(@"\s*[\(\[【（].*?[\)\]】）]")] private static partial Regex Brackets();
-    [GeneratedRegex(@"\s+(-|–|—)\s+.*$")] private static partial Regex DashTail();
-    [GeneratedRegex(@"[\s\p{P}\p{S}]+")] private static partial Regex Junk();
-    [GeneratedRegex(@"\s*(feat\.?|ft\.?|featuring|with)\s+.*$", RegexOptions.IgnoreCase)] private static partial Regex Feat();
-
-    /// <summary>"Revolution (Stripped) [Official MV]" → "Revolution".</summary>
-    public static string CleanTitle(string title)
-    {
-        var t = Brackets().Replace(title, "");
-        t = DashTail().Replace(t, "");
-        t = Feat().Replace(t, "");
-        return string.IsNullOrWhiteSpace(t) ? title.Trim() : t.Trim();
-    }
-
-    public static string MainArtist(string artist) =>
-        artist.Split([",", "&", " x ", " X ", "、", "/", " feat", " ft.", " · ", " 및 ", " and ", " 와 ", " 과 "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? artist;
-
-    static string Norm(string s) => Junk().Replace(s.ToLowerInvariant().Normalize(NormalizationForm.FormKC), "");
-
-    public static double TitleScore(string a, string b)
-    {
-        var x = Norm(CleanTitle(a)); var y = Norm(CleanTitle(b));
-        if (x.Length == 0 || y.Length == 0) return 0;
-        if (x == y) return 1;
-        if (x.Contains(y) || y.Contains(x)) return .85;
-        return Similarity(x, y);
-    }
-
-    public static double ArtistScore(string mine, string theirs)
-    {
-        var a = mine.Split([",", "&", " x ", "、", "/", "·", " feat", " ft.", " 및 ", " and "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Norm).Where(s => s.Length > 0).ToList();
-        var b = theirs.Split([",", "&", " x ", "、", "/", "·", " feat", " ft.", " 및 ", " and "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Norm).Where(s => s.Length > 0).ToList();
-        if (a.Count == 0 || b.Count == 0) return .4;
-        var best = 0.0;
-        foreach (var x in a)
-            foreach (var y in b)
-                best = Math.Max(best, x == y ? 1 : x.Contains(y) || y.Contains(x) ? .85 : Similarity(x, y));
-        return best;
-    }
-
-    public static double DurationScore(double mineMs, double? theirsMs)
-    {
-        if (mineMs <= 0 || theirsMs is not > 0) return .5;
-        var d = Math.Abs(mineMs - theirsMs.Value) / 1000;
-        return d <= 2 ? 1 : d <= 4 ? .8 : d <= 8 ? .45 : d <= 15 ? .15 : 0;
-    }
-
-    public static double Score(SongQuery q, string title, string artist, double? durationMs) =>
-        TitleScore(q.Title, title) * .45 + ArtistScore(q.Artist, artist) * .35 + DurationScore(q.DurationMs, durationMs) * .20;
-
-    /// <summary>1 − normalized edit distance.</summary>
-    static double Similarity(string a, string b)
-    {
-        var d = new int[a.Length + 1, b.Length + 1];
-        for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
-        for (var j = 0; j <= b.Length; j++) d[0, j] = j;
-        for (var i = 1; i <= a.Length; i++)
-            for (var j = 1; j <= b.Length; j++)
-                d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
-        return 1 - (double)d[a.Length, b.Length] / Math.Max(a.Length, b.Length);
-    }
 
     public static LyricsResult Make(SongQuery q, LyricsSource src, string id, string title, string artist, double? durationMs, List<LyricLine> lines)
     {
@@ -301,85 +236,6 @@ internal sealed class KugouSource : ILyricsSource
     }
 }
 
-// ---------------------------------------------------------------- AMLL TTML DB (hand-made word sync, from GitHub)
-internal sealed class AmllSource : ILyricsSource
-{
-    const string Base = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main";
-    readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
-    readonly SemaphoreSlim _indexLock = new(1, 1);
-    List<(string[] Titles, string[] Artists, string File)>? _index;
-    public LyricsSource Id => LyricsSource.Amll;
-
-    string IndexPath => Path.Combine(FlowPaths.Root, "amll-index.jsonl");
-
-    async Task<List<(string[] Titles, string[] Artists, string File)>> IndexAsync(CancellationToken ct)
-    {
-        if (_index != null) return _index;
-        await _indexLock.WaitAsync(ct);
-        try
-        {
-            if (_index != null) return _index;
-            var fresh = File.Exists(IndexPath) && DateTime.UtcNow - File.GetLastWriteTimeUtc(IndexPath) < TimeSpan.FromDays(2);
-            if (!fresh)
-            {
-                try
-                {
-                    var text = await _http.GetStringAsync($"{Base}/metadata/raw-lyrics-index.jsonl", ct);
-                    await File.WriteAllTextAsync(IndexPath, text, ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"AMLL index download failed: {ex.Message}"); }
-            }
-            var list = new List<(string[], string[], string)>();
-            if (File.Exists(IndexPath))
-                foreach (var line in await File.ReadAllLinesAsync(IndexPath, ct))
-                {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(line);
-                        var root = doc.RootElement;
-                        if (!root.TryGetProperty("rawLyricFile", out var f) || !root.TryGetProperty("metadata", out var meta)) continue;
-                        string[] titles = [], artists = [];
-                        foreach (var m in meta.EnumerateArray())
-                        {
-                            if (m.GetArrayLength() != 2) continue;
-                            var k = m[0].GetString();
-                            var vals = m[1].EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
-                            if (k == "musicName") titles = vals;
-                            else if (k == "artists") artists = vals;
-                        }
-                        if (titles.Length > 0) list.Add((titles, artists, f.GetString() ?? ""));
-                    }
-                    catch (JsonException) { }
-                }
-            return _index = list;
-        }
-        finally { _indexLock.Release(); }
-    }
-
-    public async Task<List<LyricsResult>> SearchAsync(SongQuery q, int max, CancellationToken ct)
-    {
-        var index = await IndexAsync(ct);
-        var best = index
-            .Select(e => (e, s: e.Titles.Max(t => LyricsConvert.TitleScore(q.Title, t)) * .6 + (e.Artists.Length == 0 ? .2 : e.Artists.Max(a => LyricsConvert.ArtistScore(q.Artist, a))) * .4))
-            .Where(x => x.s >= .7)
-            .OrderByDescending(x => x.s)
-            .Take(max)
-            .ToList();
-        var list = new List<LyricsResult>();
-        foreach (var (e, _) in best)
-        {
-            var ttml = await _http.GetStringAsync($"{Base}/raw-lyrics/{e.File}", ct);
-            var lines = LyricsConvert.FromData(TtmlParser.Parse(ttml), q.DurationMs);
-            if (lines.Count == 0) continue;
-            var r = LyricsConvert.Make(q, Id, e.File, e.Titles[0], string.Join(", ", e.Artists), null, lines);
-            // No duration in the index: judge on title and artist only.
-            list.Add(r with { Score = LyricsConvert.TitleScore(q.Title, e.Titles[0]) * .6 + LyricsConvert.ArtistScore(q.Artist, string.Join(", ", e.Artists)) * .4 });
-        }
-        return list;
-    }
-}
-
 // ---------------------------------------------------------------- .lrc / .ttml files in the Music folder
 internal sealed class LocalSource : ILyricsSource
 {
@@ -387,25 +243,64 @@ internal sealed class LocalSource : ILyricsSource
 
     public static string Folder => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
 
+    readonly SemaphoreSlim _gate = new(1, 1);
+    List<(string Path, string Name, string Title)> _files = [];
+    DateTime _expires;
+    string? _folder;
+
+    // Publish only complete listings. A cancelled scan must not leave half a directory cached.
+    List<(string Path, string Name, string Title)> Files(string folder, CancellationToken ct)
+    {
+        _gate.Wait(ct);
+        try
+        {
+            if (_folder == folder && DateTime.UtcNow < _expires) return _files;
+            var files = new List<(string, string, string)>();
+            var ttml = new List<(string, string, string)>();
+            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 6 };
+            // Visit the tree once, checking cancellation even in folders with no lyrics.
+            foreach (var path in Directory.EnumerateFiles(folder, "*", opts))
+            {
+                ct.ThrowIfCancellationRequested();
+                var dest = path.EndsWith(".lrc", StringComparison.OrdinalIgnoreCase) ? files :
+                    path.EndsWith(".ttml", StringComparison.OrdinalIgnoreCase) ? ttml : null;
+                if (dest == null || dest.Count >= 20000) continue;
+                var name = Path.GetFileNameWithoutExtension(path);
+                dest.Add((path, name, LyricsConvert.NormalizeTitle(name.Split(" - ")[^1])));
+                if (files.Count == 20000 && ttml.Count == 20000) break;
+            }
+            ct.ThrowIfCancellationRequested();
+            files.AddRange(ttml); // keep LRC first on equal scores
+            _folder = folder;
+            _expires = DateTime.UtcNow.AddMinutes(1);
+            return _files = files;
+        }
+        finally { _gate.Release(); }
+    }
+
     public Task<List<LyricsResult>> SearchAsync(SongQuery q, int max, CancellationToken ct) => Task.Run(() =>
     {
         var list = new List<LyricsResult>();
-        if (!Directory.Exists(Folder)) return list;
-        var files = new List<string>();
-        try
+        var folder = Folder;
+        if (!Directory.Exists(folder)) return list;
+        var title = LyricsConvert.NormalizeTitle(q.Title);
+        var matches = new List<(string File, double Score)>();
+        foreach (var file in Files(folder, ct))
         {
-            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 6 };
-            files.AddRange(Directory.EnumerateFiles(Folder, "*.lrc", opts).Take(20000));
-            files.AddRange(Directory.EnumerateFiles(Folder, "*.ttml", opts).Take(20000));
+            ct.ThrowIfCancellationRequested();
+            var artist = file.Name.Contains(q.MainArtist, StringComparison.OrdinalIgnoreCase);
+            // Conservative lower bounds for reaching .6 with and without the artist bonus.
+            var score = LyricsConvert.Match(title, file.Title, artist ? .25 : .75, ct) * .7 + (artist ? .3 : 0);
+            if (score >= .6) matches.Add((file.Path, score));
         }
-        catch (Exception) { return list; }
-        var scored = files.Select(f => (f, s: LyricsConvert.TitleScore(q.Title, Path.GetFileNameWithoutExtension(f).Split(" - ").Last()) * .7
-                                              + (Path.GetFileNameWithoutExtension(f).Contains(q.MainArtist, StringComparison.OrdinalIgnoreCase) ? .3 : 0)))
-            .Where(x => x.s >= .6).OrderByDescending(x => x.s).Take(max);
+        var scored = matches.OrderByDescending(x => x.Score).Take(max);
         foreach (var (f, s) in scored)
         {
             ct.ThrowIfCancellationRequested();
-            var text = File.ReadAllText(f);
+            string text;
+            try { text = File.ReadAllText(f); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; } // removed since listing
+            ct.ThrowIfCancellationRequested();
             var data = f.EndsWith(".ttml", StringComparison.OrdinalIgnoreCase) ? TtmlParser.Parse(text) : LrcParser.Parse(text);
             var lines = LyricsConvert.FromData(data, q.DurationMs);
             if (lines.Count == 0) continue;

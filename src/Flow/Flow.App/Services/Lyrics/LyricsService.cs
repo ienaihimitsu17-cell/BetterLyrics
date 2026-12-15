@@ -78,15 +78,21 @@ internal sealed partial class LyricsService
 
     // ---------------------------------------------------------------- automatic search
 
-    public async Task<LyricsState> GetAsync(NowPlaying song, CancellationToken ct)
+    public Task<LyricsState> GetAsync(NowPlaying song, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(song.Title)) return LyricsState.None(song.Key);
-        var q = Query(song);
+        if (string.IsNullOrWhiteSpace(song.Title)) return Task.FromResult(LyricsState.None(song.Key));
+        // Snapshot UI-owned collections before moving cache I/O, source startup and ranking off the UI thread.
+        var pick = _prefs.Picks.GetValueOrDefault(song.Key);
+        if (pick == "none") return Task.FromResult(LyricsState.Hidden(song.Key));
+        var order = EnabledSources().ToArray();
+        return Task.Run(() => FindAsync(Query(song), pick != null, order, ct), ct);
+    }
 
-        if (_prefs.Picks.TryGetValue(q.Key, out var pick))
+    async Task<LyricsState> FindAsync(SongQuery q, bool hasPick, LyricsSource[] order, CancellationToken ct)
+    {
+        if (hasPick)
         {
-            if (pick == "none") return LyricsState.Hidden(q.Key);
-            var picked = await FromPickAsync(q, pick, ct);
+            var picked = await FromPickAsync(q, ct);
             if (picked != null) return new LyricsState(q.Key, picked, "ok");
         }
 
@@ -95,7 +101,6 @@ internal sealed partial class LyricsService
 
         // Ask every enabled source at once, then take the version that fits THIS recording best:
         // timed lyrics whose length matches the song beat a better-known source with a different cut (MV, live …).
-        var order = EnabledSources().ToList();
         var lists = await Task.WhenAll(order.Select(async (src, i) =>
         {
             try
@@ -121,6 +126,7 @@ internal sealed partial class LyricsService
             .FirstOrDefault();
         if (best.r == null) return LyricsState.None(q.Key);
         Log.Write($"lyrics: {best.r.Source} ({best.r.SyncLabel}, match {best.r.Score:0.00}, length {Fit(best.r, q)}) for {q.Title}");
+        ct.ThrowIfCancellationRequested();
         if (settings.LyricsCache) WriteCache(best.r);
         return new LyricsState(q.Key, best.r, "ok");
     }
@@ -161,10 +167,15 @@ internal sealed partial class LyricsService
     // ---------------------------------------------------------------- "가사 고치기": all candidates, pick one
 
     /// <summary>Asks every enabled source at once for this song, best matches first.</summary>
-    public async Task<List<LyricsResult>> CandidatesAsync(NowPlaying song, CancellationToken ct)
+    public Task<List<LyricsResult>> CandidatesAsync(NowPlaying song, CancellationToken ct)
     {
-        var q = Query(song);
-        var tasks = EnabledSources().Select(async src =>
+        var order = EnabledSources().ToArray();
+        return Task.Run(() => CandidatesAsync(Query(song), order, ct), ct);
+    }
+
+    async Task<List<LyricsResult>> CandidatesAsync(SongQuery q, LyricsSource[] order, CancellationToken ct)
+    {
+        var tasks = order.Select(async src =>
         {
             try
             {
@@ -172,12 +183,14 @@ internal sealed partial class LyricsService
                 timeout.CancelAfter(TimeSpan.FromSeconds(12));
                 return await _sources[src].SearchAsync(q, 3, timeout.Token).WaitAsync(timeout.Token);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { Log.Write($"lyrics candidates: {src} failed: {ex.Message}"); return []; }
         });
         var all = (await Task.WhenAll(tasks)).SelectMany(x => x)
             .Where(r => r.Score >= .45)
             .OrderByDescending(r => r.Score >= .62).ThenByDescending(r => r.Synced).ThenByDescending(r => r.WordSynced).ThenByDescending(r => r.Score)
             .ToList();
+        ct.ThrowIfCancellationRequested();
         _candidates[q.Key] = all;
         return all;
     }
@@ -206,7 +219,7 @@ internal sealed partial class LyricsService
         try { File.Delete(CacheFile(key)); } catch (Exception) { }
     }
 
-    async Task<LyricsResult?> FromPickAsync(SongQuery q, string pick, CancellationToken ct)
+    static async Task<LyricsResult?> FromPickAsync(SongQuery q, CancellationToken ct)
     {
         var path = PickFile(q.Key);
         if (File.Exists(path))
