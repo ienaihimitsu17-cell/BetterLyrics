@@ -190,7 +190,7 @@ internal sealed partial class FlowApp
         FlowSettings.Save();
         if (key is "widgetStyle" or "widgetSize" or "blur" or "opacity" or "radius" or "mood" or "coverSlot" or "lyricsAlign" or "lyricsTextSize" or "showTranslation" or "showRomanization" or "hints")
             PushLook();
-        if (key is "autoMode" or "mode") PushModes();
+        if (key is "autoMode" or "mode" or "hotkey" or "hotkeysDefault") PushModes();
         // Every open settings-like screen shows the new values.
         foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: key is "pearPort" or "pearReconnect" or "pearWithFlow");
     }

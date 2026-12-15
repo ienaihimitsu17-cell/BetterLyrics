@@ -28,11 +28,62 @@
     return observer;
   };
 
-  P.position = () => {
+  // A sample ahead of the local clock can leave the displayed position pinned to zero.
+  // Keep that pre-roll in lyric deadlines instead of repeatedly waking at the first line.
+  const songTime = () => {
     const s = P.song;
     if (!s) return 0;
     const p = s.playing ? s.position + (Date.now() - s.at) : s.position;
-    return Math.max(0, s.duration > 0 ? Math.min(p, s.duration) : p);
+    return s.duration > 0 ? Math.min(p, s.duration) : p;
+  };
+  P.position = () => Math.max(0, songTime());
+
+  // The window settles before its splash and staggered content. A new show/hide
+  // cancels the previous sequence, so its completion must leave the new one alone.
+  P.entrance = (root, done) => {
+    let version = 0;
+    return async cls => {
+      const current = ++version;
+      root.classList.remove('intro', 'showing', 'hiding');
+      void root.offsetWidth;
+      root.classList.add('ready', cls);
+      if (cls === 'hiding') return;
+      const animations = root.getAnimations({ subtree: true }).filter(a =>
+        ['winIn', 'cardIn', 'rise', 'coverPop', 'splashOut'].includes(a.animationName));
+      await Promise.allSettled(animations.map(a => a.finished));
+      if (current !== version) return;
+      root.classList.remove(cls);
+      done?.();
+    };
+  };
+
+  // Both pages receive search replies, even for queries the user has already dismissed.
+  P.searchBox = (input, reset, loading, receive) => {
+    let timer, requestId, composing = false;
+    const cancel = () => { clearTimeout(timer); requestId = null; };
+    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionend', () => { composing = false; });
+    input.addEventListener('keydown', e => {
+      // Keep the IME's default Enter, Escape and arrow behaviour.
+      if (composing || e.isComposing || e.keyCode === 229) e.stopImmediatePropagation();
+    });
+    input.addEventListener('input', () => {
+      cancel();
+      const q = input.value.trim();
+      reset(q);
+      if (!q) return;
+      timer = setTimeout(() => {
+        loading(q);
+        requestId = crypto.randomUUID();
+        flow.send('search', { q, requestId });
+      }, 280);
+    });
+    flow.on('results', m => {
+      if (!requestId || m.requestId !== requestId || m.query !== input.value.trim()) return;
+      requestId = null;
+      receive(m);
+    });
+    return cancel;
   };
 
   // ---- lyrics engines ----
@@ -79,13 +130,13 @@
   const atEnd = pos => P.song?.duration > 0 && pos >= P.song.duration;
   function sync() {
     clearTimeout(lineTimer);
-    const pos = P.position();
+    const pos = songTime();
     const playing = !!P.song?.playing && P.visible && !atEnd(pos);
     let wait = null;
     for (const e of P.engines) { const w = e.sync(pos, playing); if (w != null) wait = wait == null ? w : Math.min(wait, w); }
     if (wait != null && playing) {
       const delay = Math.max(10, wait);
-      if (!(P.song.duration > 0) || pos + delay <= P.song.duration) lineTimer = setTimeout(sync, delay);
+      if (delay <= 0x7fffffff && (!(P.song.duration > 0) || pos + delay <= P.song.duration)) lineTimer = setTimeout(sync, delay);
     }
   }
   P.sync = sync;
@@ -99,9 +150,9 @@
   };
   // If the line timer was held back (a busy or covered window), catch up on the next clock tick.
   function tick() {
-    const pos = P.position();
+    const pos = songTime();
     if (atEnd(pos)) { P.kick(); return; }
-    updateClock(pos);
+    updateClock(Math.max(0, pos));
     for (const e of P.engines) {
       if (e.plain || !e.lines?.length) continue;
       if (e.find(pos + (e.offset || 0)) !== e.index) { sync(); break; }
@@ -148,6 +199,14 @@
     fire('theme', m, prev);
   });
   flow.on('modes', m => { P.modes = m; fire('modes', m); });
+  P.modeKey = k => P.modes.modeKeys?.[k] ?? (flow.demo && !P.modes.modeKeys ? 'Ctrl+Alt+' + ('ABCD'.indexOf(k) + 1) : '');
+  P.modeHint = () => {
+    const keys = [...'ABCD'].map(P.modeKey);
+    const prefix = keys[0].slice(0, -1);
+    if (keys.every((key, i) => key === prefix + (i + 1))) return prefix + '1~4';
+    const i = keys.findIndex(Boolean);
+    return i < 0 ? '' : 'ABCD'[i] + ' · ' + keys[i];
+  };
   P.muted = false;
   const showLevel = v => document.querySelectorAll('.vfill').forEach(f => f.style.transform = `scaleX(${(v ?? 0) / 100})`);
   const showMute = () => {

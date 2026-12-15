@@ -251,11 +251,10 @@
 
   // ---------- show / hide motion ----------
   let first = true;
+  const animateCard = P.entrance(card, reportRegions);
   const restart = cls => {
     holdShape(card.offsetWidth, card.offsetHeight, cls === 'intro' ? 740 : cls === 'showing' ? 420 : 250);
-    card.classList.remove('intro', 'showing', 'hiding');
-    void card.offsetWidth;
-    card.classList.add(cls);
+    animateCard(cls);
   };
   flow.on('visible', m => {
     if (!m.value) {
@@ -279,7 +278,6 @@
     setTimeout(() => { fitLyrics(); reportRegions(); }, 30);
   });
   flow.on('intro', () => { card.classList.add('ready'); first = false; restart('intro'); });
-  card.addEventListener('animationend', e => { if (e.target === card) card.classList.remove('intro', 'showing'); });
 
   // ---------- grab areas ----------
   // SetWindowRgn clips drawing too. Cover both endpoints before a transition, including

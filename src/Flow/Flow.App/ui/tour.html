@@ -28,7 +28,7 @@
   .bubble .t { display: flex; align-items: center; gap: 10px; }
   .bubble .ic { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #FF7A59, #C23B6F); color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
   .bubble b { font-size: 16px; font-weight: 900; }
-  .bubble p { font-size: 13px; color: #5A4650; margin: 8px 0 14px; line-height: 1.55; }
+  .bubble p { word-break: keep-all; font-size: 13px; color: #5A4650; margin: 8px 0 14px; line-height: 1.55; }
   .bubble .f { display: flex; align-items: center; gap: 10px; }
   .dots { display: flex; gap: 5px; flex: 1; }
   .dots i { width: 6px; height: 6px; border-radius: 3px; background: #D9C9CF; transition: width .35s var(--spring), background .3s ease; }
@@ -53,9 +53,9 @@
   const $ = id => document.getElementById(id);
   const STEPS = [
     { target: 'lyrics', icon: 'text', title: '가사를 누르면 그 부분으로', text: '보고 싶은 줄을 누르면 노래가 거기로 이동해요. 오른쪽 클릭은 가사 고치기예요.' },
-    { target: 'cover', icon: 'home', title: '커버를 누르면 메인 메뉴', text: '위에 마우스를 올리면 나오는 "메인 메뉴" 버튼도 돼요. 메인 메뉴에서는 Space 재생, ←→ 5초 이동, ↑↓ 볼륨.' },
-    { target: 'modes', icon: 'layers', title: '겹친 사각형 = 모드', text: '누르면 A 감상형 · B 작업형 · C 게임형 · D 숨김을 골라요. Ctrl+Alt+1~4도 돼요.' },
-    { target: 'edge', icon: 'sliders', title: '위쪽 막대: 메뉴와 크기', text: '누르면 메뉴(메인 메뉴 · 모드 · 스타일)가 열려요. 끌면 비율 그대로 크기가 바뀌어요. 원하는 만큼 크게.' },
+    { target: 'cover', icon: 'music', title: '커버를 누르면 음악 패널이 열려요', text: '노래를 검색하고 다음에 들을 곡을 골라 보세요. 위젯에 마우스를 올리면 메인 메뉴 버튼도 보여요.' },
+    { target: 'modes', icon: 'layers', title: '겹친 사각형을 눌러 모드 전환', text: 'A 감상형 · B 작업형 · C 게임형 · D 숨김 중에서 골라요.' },
+    { target: 'edge', icon: 'sliders', title: '위쪽 막대를 누르면 메뉴가 열려요', text: '위쪽을 끌면 높이가, 왼쪽을 끌면 너비가 바뀌어요. 왼쪽 위 모서리를 끌면 둘 다 바뀌어요.' },
     { target: 'strip', icon: 'text', title: '작업표시줄에도 가사', text: '양옆을 끌면 길이가, 위쪽을 끌어 올리면 세 줄로 커져요. 끌어서 옮길 수도 있어요.' },
   ];
   $('dots').innerHTML = STEPS.map(() => '<i></i>').join('');
@@ -78,7 +78,8 @@
     const s = STEPS[i];
     $('ic').innerHTML = flow.icon(s.icon, 16, 2.2);
     $('bt').textContent = s.title;
-    $('bp').textContent = s.text;
+    const hint = s.target === 'modes' && flow.player.modeHint();
+    $('bp').textContent = s.text + (hint ? ' 단축키 ' + hint : '');
     $('next').textContent = i === STEPS.length - 1 ? '끝' : '다음';
     [...$('dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
     const b = $('bubble'), hole = $('hole');
@@ -112,6 +113,7 @@
     if (e.key === 'Enter' || e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
     if (e.key === 'ArrowLeft' && i > 0) show(i - 1);
   });
+  flow.player.on('modes', () => { if (STEPS[i].target === 'modes' && $('bubble').classList.contains('on')) show(i); });
   flow.on('targets', m => { T = m.value || {}; scale = m.scale || 1; });
   flow.on('start', () => { $('dim').classList.add('on'); requestAnimationFrame(() => show(0)); });
   flow.player.on('visible', m => { if (!m.value) { $('dim').classList.remove('on'); $('bubble').classList.remove('on'); } });

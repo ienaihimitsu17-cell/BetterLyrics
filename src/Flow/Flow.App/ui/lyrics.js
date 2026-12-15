@@ -5,6 +5,14 @@
 // each word fades in at its time: the real time when the source has word timing (QQ, Netease, Kugou, AMLL),
 // otherwise spread over the line. Timings are Web Animations, so they stay smooth at any refresh rate.
 (() => {
+  const LEAD = 120;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  reduced.addEventListener('change', () => {
+    const player = flow.player;
+    if (!player?.engines.length) return;
+    for (const e of player.engines) e.index = -2;
+    player.sync();
+  });
   const SPRING = 'cubic-bezier(.19, 1, .22, 1)';
   // whole device pixels: text that comes to rest half a pixel off looks blurry (small text especially)
   const px = v => (Math.round(v * devicePixelRatio) / devicePixelRatio).toFixed(2);
@@ -273,7 +281,7 @@
     find(pos) {
       const L = this.lines;
       let lo = 0, hi = L.length - 1, ans = -1;
-      while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m].t <= pos + 120) { ans = m; lo = m + 1; } else hi = m - 1; }
+      while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m].t <= pos + LEAD) { ans = m; lo = m + 1; } else hi = m - 1; }
       return ans;
     }
 
@@ -351,29 +359,34 @@
       if (!el) return;
       const words = [...el.querySelectorAll('.w')];
       const timed = words.length > 0 && words.every(w => w.dataset.t != null);
-      const span = Math.max(400, (next - this.lineStart) * .86);
-      const weights = words.map(w => w.textContent.length / 2 + 1);
-      const total = weights.reduce((a, b) => a + b, 0) || 1;
-      let acc = 0;
-      words.forEach((w, k) => {
-        let delay, duration;
-        if (timed) {
-          delay = Math.max(0, +w.dataset.t - this.lineStart);
-          duration = Math.max(160, Math.min(700, +w.dataset.d || 200));
-        } else {
-          delay = span * acc / total;
-          duration = Math.max(260, Math.min(520, span * weights[k] / total * 1.6));
-          acc += weights[k];
-        }
+      const illuminate = (w, delay, duration) => {
         this.anims.push(w.querySelector('.l').animate(
           [{ opacity: 0, transform: 'translate3d(0, 2px, 0)' }, { opacity: 1, transform: 'translate3d(0, 0, 0)' }],
-          { duration, delay, fill: 'both', easing: 'cubic-bezier(.25, .8, .25, 1)' }));
-      });
+          { duration: reduced.matches ? 0 : duration, delay: LEAD + delay, fill: 'both', easing: 'cubic-bezier(.25, .8, .25, 1)' }));
+      };
+      const atWord = w => illuminate(w, +w.dataset.t - this.lineStart, Math.max(160, Math.min(700, +w.dataset.d || 200)));
+      if (timed) words.forEach(atWord);
+      else {
+        const span = Math.max(400, (next - this.lineStart) * .86);
+        const weights = words.map(w => w.textContent.length / 2 + 1);
+        const total = weights.reduce((a, b) => a + b, 0) || 1;
+        let acc = 0;
+        words.forEach((w, k) => {
+          illuminate(w, span * acc / total, Math.max(260, Math.min(520, span * weights[k] / total * 1.6)));
+          acc += weights[k];
+        });
+      }
+      // Marking the outgoing row done would also light any syllable still to come during the glide.
+      const glide = this.lineStart - LEAD;
+      if (this.lines[idx - 1]?.words?.some(([t]) => t >= glide)) {
+        for (const w of this.els[idx - 1].querySelectorAll('.w')) if (+w.dataset.t >= glide) atWord(w);
+      }
     }
 
     /** Puts everything at song position `pos` (ms). Returns ms until the next line (or null). */
     sync(pos, playing) {
       if (this.plain || !this.lines.length) return null;
+      const now = performance.now();
       pos += this.offset;
       const i = this.find(pos);
       if (i !== this.index) {
@@ -386,15 +399,19 @@
         else { this.anims.forEach(a => a.cancel()); this.anims = []; }
         this.onLine?.(i);
       }
-      const t = pos - this.lineStart;
+      // The timeline starts with the glide, but the first word still waits for its beat.
+      // Keeping the pre-roll in the delay also avoids play() rewinding negative times on resume.
+      const t = pos - this.lineStart + LEAD;
       for (const a of this.anims) {
-        const end = a.effect.getComputedTiming().endTime;
-        if (Math.abs((a.currentTime ?? -1e9) - t) > 60) a.currentTime = Math.max(0, t);
-        if (playing && t < end) { if (a.playState !== 'running') a.play(); }
-        else if (a.playState === 'running') a.pause();
+        if (playing) {
+          if (a.startTime == null || Math.abs(a.startTime - (now - t)) > 2) a.startTime = now - t;
+        } else {
+          a.pause();
+          a.currentTime = t;
+        }
       }
       const nl = this.lines[i + 1];
-      return nl ? nl.t - 120 - pos : null;
+      return nl ? nl.t - LEAD - pos : null;
     }
 
     /** Re-measures (after a size change) without animating. */

@@ -244,7 +244,7 @@ internal sealed partial class FlowApp
         });
     }
 
-    public async Task SearchAsync(string query)
+    public async Task SearchAsync(string query, string? requestId = null)
     {
         var page = string.IsNullOrWhiteSpace(query) ? null : await Pear.SearchAsync(query);
         var items = page?.Shelves.SelectMany(s => s.Items)
@@ -261,8 +261,8 @@ internal sealed partial class FlowApp
                 duration = i.Duration,
             })
             .ToArray() ?? [];
-        // A search already in flight must finish even if its view was hidden in the meantime.
-        var reply = new { type = "results", query, items, error = page == null && !string.IsNullOrWhiteSpace(query) };
+        // Home and panel can search for the same text concurrently. Only the requesting page accepts the reply.
+        var reply = new { type = "results", requestId, query, items, error = page == null && !string.IsNullOrWhiteSpace(query) };
         _home?.Post(reply);
         _panel?.Post(reply);
     }

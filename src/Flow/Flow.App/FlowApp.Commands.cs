@@ -12,7 +12,7 @@ internal sealed partial class FlowApp
         string? Str(string k) => msg.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         switch (type)
         {
-            case "search": _ = SearchAsync(Str("q") ?? ""); return true;
+            case "search": _ = SearchAsync(Str("q") ?? "", Str("requestId")); return true;
             case "play": _ = Pear.PlayAsync(Str("videoId"), Str("playlistId")); return true;
             case "openList" when Str("browseId") is { Length: > 0 } bid && _home != null:
                 _ = OpenListAsync(_home, bid, Str("title"), Str("playlistId"));

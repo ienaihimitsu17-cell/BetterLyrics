@@ -66,7 +66,13 @@ internal sealed partial class FlowApp
         Broadcast(ThemeMessage());
     }
 
-    object ModesMessage() => new { type = "modes", mode = S.Mode, auto = S.AutoMode, desired = _desired, hidden = S.HiddenAll, locked = S.WidgetLocked, widgetClosed = S.WidgetClosed };
+    object ModesMessage() => new
+    {
+        type = "modes", mode = S.Mode, auto = S.AutoMode, desired = _desired, hidden = S.HiddenAll,
+        locked = S.WidgetLocked, widgetClosed = S.WidgetClosed,
+        modeKeys = "ABCD".ToDictionary(k => k.ToString(), k =>
+            _hotkeys?.Failed.Contains("mode" + k) == true ? "" : S.Hotkeys.GetValueOrDefault("mode" + k, "")),
+    };
 
     public void PushModes() => Broadcast(ModesMessage());
 }

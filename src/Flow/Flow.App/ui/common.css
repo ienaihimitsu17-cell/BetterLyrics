@@ -143,5 +143,10 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
 .mood[data-mood="calm"] .shade { background: linear-gradient(rgba(0,0,0,.05), rgba(0,0,0,.25)); }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  /* Keep completion events for show/hide cleanup, without looping at .01ms. */
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; transition-delay: 0s !important;
+  }
+  .flowing, .eq i, .spin, .spin svg, #findBtn.busy svg { animation: none !important; }
 }

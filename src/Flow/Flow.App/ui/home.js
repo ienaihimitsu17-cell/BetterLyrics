@@ -22,10 +22,10 @@
   P.watchInView($('#hero'));
 
   const MODES = [
-    ['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'],
-    ['B', '작업형', '위젯 + 작업표시줄', 'Ctrl Alt 2'],
-    ['C', '게임형', '게임 위에 자막처럼', 'Ctrl Alt 3'],
-    ['D', '숨김', '전부 숨기기', 'Ctrl Alt 4'],
+    ['A', '감상형', '바탕화면에 크게'],
+    ['B', '작업형', '위젯 + 작업표시줄'],
+    ['C', '게임형', '게임 위에 자막처럼'],
+    ['D', '숨김', '전부 숨기기'],
   ];
   const sketch = k => {
     const bar = '<div style="position:absolute;left:0;right:0;bottom:0;height:9px;background:rgba(0,0,0,.45)"></div>';
@@ -34,9 +34,9 @@
     if (k === 'C') return `<div style="position:absolute;inset:0;background:linear-gradient(160deg,#3A5A2A,#14240F)"></div><div style="position:absolute;left:22px;top:26px;width:26px;height:26px;border-radius:4px;background:rgba(255,255,255,.16);transform:rotate(45deg)"></div><div style="position:absolute;right:8px;top:8px;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.5);font-size:8px;font-weight:700;color:#9FE89C">게임 중</div><div style="position:absolute;left:0;right:0;bottom:12px;display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:62%;height:7px;border-radius:4px;background:#fff;box-shadow:0 0 6px rgba(0,0,0,.6)"></div><div style="width:40%;height:4px;border-radius:2px;background:rgba(255,255,255,.5)"></div></div>`;
     return `<div style="position:absolute;left:10px;top:10px;width:124px;height:62px;border-radius:5px;background:rgba(255,255,255,.1)"></div><div style="position:absolute;right:12px;top:12px;width:26px;height:26px;border-radius:13px;border:2px solid rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center"><div style="width:14px;height:2px;background:rgba(255,255,255,.7);transform:rotate(-45deg)"></div></div>${bar}`;
   };
-  $('#mgrid').innerHTML = MODES.map(([k, name, desc, key]) => `
+  $('#mgrid').innerHTML = MODES.map(([k, name, desc]) => `
     <button class="mcard" data-mode="${k}">
-      <div class="mscr"><span class="key">${key}</span>${sketch(k)}</div>
+      <div class="mscr"><span class="key"></span>${sketch(k)}</div>
       <div class="mrow"><span class="mletter">${k}</span><span class="mname"><b>${name}</b><span>${desc}</span></span><span class="mnow">지금</span></div>
     </button>`).join('');
 
@@ -47,7 +47,7 @@
   const TILES = [
     ['#E39A1C', 'pen', '가사 고치기', '싱크 맞추기 · 다른 가사', 'fix'],
     ['#C2407A', 'brush', '배경 무드', '앨범 · 그라데이션 · 시간대', 'mood'],
-    ['#2F9E5B', 'key', '단축키', 'Ctrl Alt 1~4', 'keys'],
+    ['#2F9E5B', 'key', '단축키', '모드 전환 · 재생 제어', 'keys'],
     ['#9B4DCA', 'compass', '둘러보기', '1분 사용법', 'tour'],
     ['#5B7BD9', 'gear', '설정', '모든 설정', 'settings'],
   ];
@@ -66,9 +66,8 @@
   const renderSizes = () => {
     const btns = $$('#sizes button');
     btns.forEach(b => b.classList.toggle('on', b.dataset.size === state.look.size));
-    const on = btns.find(b => b.classList.contains('on'));
-    const pill = $('#sizes .segpill');
-    if (on && on.offsetWidth) { pill.style.left = on.offsetLeft + 'px'; pill.style.width = on.offsetWidth + 'px'; }
+    const i = btns.findIndex(b => b.classList.contains('on'));
+    if (i >= 0) $('#sizes .segpill').style.setProperty('--index', i);
   };
   P.on('theme', m => {
     state.look = { size: m.size || state.look.size, style: m.style || state.look.style };
@@ -79,7 +78,11 @@
   // ---- modes ----
   P.on('modes', m => {
     state.mode = m.mode; state.auto = !!m.auto;
-    $$('.mcard').forEach(c => c.classList.toggle('on', c.dataset.mode === m.mode));
+    $$('.mcard').forEach(c => {
+      c.classList.toggle('on', c.dataset.mode === m.mode);
+      c.querySelector('.key').textContent = P.modeKey(c.dataset.mode).replaceAll('+', ' ');
+    });
+    $('[data-tile="keys"] .tt span').textContent = P.modeHint().replaceAll('+', ' ') || '모드 전환 · 재생 제어';
     $('#auto').classList.toggle('on', state.auto);
     $('#modeHint').textContent = state.auto
       ? '자동: 게임을 켜면 C, 한동안 쉬면 A로 알아서 바뀌어요. 직접 고르면 자동이 꺼져요.'
@@ -87,22 +90,16 @@
   });
 
   // ---- motion ----
-  const playAnim = cls => { win.classList.remove('intro', 'showing', 'hiding'); void win.offsetWidth; win.classList.add('ready', cls); };
+  const playAnim = P.entrance(win, regions);
   flow.on('intro', () => playAnim('intro'));
   P.on('visible', m => {
     if (m.value) {
       greet();
       if (m.animate) playAnim('showing');
       else requestAnimationFrame(() => requestAnimationFrame(() => { if (!win.classList.contains('intro')) win.classList.add('ready'); }));
-      setTimeout(() => { renderSizes(); lyrics.relayout(); P.sync(); regions(); }, 50);
-      setTimeout(regions, 700);
-    } else if (m.animate) playAnim('hiding');
+      setTimeout(() => { lyrics.relayout(); P.sync(); regions(); }, 50);
+    } else { closeResults(); if (m.animate) playAnim('hiding'); }
   });
-  win.addEventListener('animationend', e => {
-    if (e.target === win) win.classList.remove('intro', 'showing');
-    if (e.target === win || e.target.id === 'top') regions(); // rects measured mid-animation are off
-  });
-
   // ---- song ----
   P.on('song', (m, changed) => {
     $('#hcover').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
@@ -151,21 +148,17 @@
 
   // ---- search ----
   const q = $('#q'), results = $('#results');
-  let searchTimer = 0, sel = -1, items = [];
-  const closeResults = () => { results.hidden = true; regions(); };
-  q.addEventListener('input', () => {
-    clearTimeout(searchTimer);
-    const text = q.value.trim();
-    if (!text) { closeResults(); return; }
-    searchTimer = setTimeout(() => {
-      results.hidden = false;
-      results.innerHTML = '<div class="empty">찾는 중…</div>';
-      regions();
-      flow.send('search', { q: text });
-    }, 280);
-  });
-  flow.on('results', m => {
-    if (m.query !== q.value.trim()) return;
+  let sel = -1, items = [];
+  const closeResults = () => {
+    cancelSearch();
+    items = []; sel = -1;
+    if (!results.hidden) { results.hidden = true; regions(); }
+  };
+  const cancelSearch = P.searchBox(q, closeResults, () => {
+    results.hidden = false;
+    results.innerHTML = '<div class="empty">찾는 중…</div>';
+    regions();
+  }, m => {
     items = m.items || [];
     sel = -1;
     results.hidden = false;
@@ -182,7 +175,7 @@
   };
   results.addEventListener('click', e => { const r = e.target.closest('.row'); if (r) playItem(items[+r.dataset.i]); });
   q.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { q.value = ''; q.blur(); closeResults(); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); q.value = ''; q.blur(); closeResults(); return; }
     if (!items.length || results.hidden) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -275,7 +268,7 @@
     flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null });
     toast(i >= 0 ? `${it.title} 재생` : '전체 재생');
   };
-  document.addEventListener('mousedown', e => { if (!e.target.closest('.searchwrap') && !results.hidden) closeResults(); });
+  document.addEventListener('mousedown', e => { if (!e.target.closest('.searchwrap')) closeResults(); });
 
   // ---- toast ----
   let toastTimer = 0;
@@ -335,7 +328,7 @@
     const nodrag = [...$$('.top button, .top .search'), ...(results.hidden ? [] : [results])].map(rect);
     flow.send('regions', { drag: [rect($('#top'))], nodrag });
   }
-  new ResizeObserver(() => { regions(); renderSizes(); }).observe(win);
+  new ResizeObserver(regions).observe(win);
 
   renderSwatches();
   renderSizes();
@@ -350,7 +343,7 @@
     flow.demoCommand = (type, data) => {
       window.__sent.push({ type, ...data });
       const s = P.song;
-      if (type === 'search') setTimeout(() => flow.emit({ type: 'results', query: data.q, items: [
+      if (type === 'search') setTimeout(() => flow.emit({ type: 'results', requestId: data.requestId, query: data.q, items: [
         { title: data.q + ' (Live)', sub: 'Paper Moons', image: cover2, videoId: 'a', kind: '노래', duration: '3:41' },
         { title: data.q, sub: 'Lumen · Afterglow', image: art, videoId: 'b', kind: '노래', duration: '3:21' },
         { title: data.q + ' 모음', sub: 'Flow', image: art, playlistId: 'c', kind: '재생목록' }] }), 300);

@@ -83,8 +83,8 @@
   const pop = $('pop');
   P.followAppearance();
   P.enableKeys(); // Space, ←/→, ↑/↓, L like in the main menu
-  const MODES = [['A', '감상형', '바탕화면에 크게', 'Ctrl Alt 1'], ['B', '작업형', '위젯 + 작업표시줄', 'Ctrl Alt 2'], ['C', '게임형', '게임 위에 자막처럼', 'Ctrl Alt 3'], ['D', '숨김', '전부 숨기기', 'Ctrl Alt 4']];
-  $('modes').innerHTML = MODES.map(([k, n, d, kc]) => `<button class="row" data-mode="${k}"><span class="lt">${k}</span><span class="nm"><b>${n}</b><span>${d}</span></span><span class="kc">${kc}</span><span class="now">지금</span></button>`).join('');
+  const MODES = [['A', '감상형', '바탕화면에 크게'], ['B', '작업형', '위젯 + 작업표시줄'], ['C', '게임형', '게임 위에 자막처럼'], ['D', '숨김', '전부 숨기기']];
+  $('modes').innerHTML = MODES.map(([k, n, d]) => `<button class="row" data-mode="${k}"><span class="lt">${k}</span><span class="nm"><b>${n}</b><span>${d}</span></span><span class="kc"></span><span class="now">지금</span></button>`).join('');
   $('autoIc').innerHTML = flow.icon('auto', 14, 2.2);
   $('ck').innerHTML = flow.icon('check', 13, 3);
   $('lockIc').innerHTML = flow.icon('lock', 14, 2);
@@ -96,6 +96,7 @@
     state = { ...state, ...m };
     document.querySelectorAll('[data-mode]').forEach(b => {
       b.classList.toggle('on', b.dataset.mode === m.mode);
+      b.querySelector('.kc').textContent = P.modeKey(b.dataset.mode).replaceAll('+', ' ');
       b.classList.toggle('want', !!m.auto && m.desired && b.dataset.mode === m.desired && m.desired !== m.mode);
     });
     $('auto').classList.toggle('on', !!m.auto);
