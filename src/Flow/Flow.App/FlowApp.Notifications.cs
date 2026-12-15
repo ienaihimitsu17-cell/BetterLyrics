@@ -65,6 +65,7 @@ internal sealed partial class FlowApp
             }
             if (n == null || n.VideoId == Media.Current.VideoId || (Media.Current.VideoId == null && Matches(Media.Current, n))) return;
             if (n.Image is { Length: > 0 } small) n = n with { Image = BiggerThumb(small) };
+            PrefetchLyrics(n);
             var up = new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image };
             foreach (var screen in new WebSurface?[] { _widget, _strip })
             {

@@ -18,7 +18,7 @@
     </div>
   </nav>
   <main class="main" id="main">
-    <div class="topbar" id="bar"><button class="x" id="close" title="닫기"></button></div>
+    <div class="topbar" id="bar"><button class="x" id="close" aria-label="닫기"></button></div>
 
     <!-- 일반 -->
     <section class="page" data-page="general">
@@ -58,7 +58,7 @@
       <div class="group"><h3>자동 전환</h3>
         <div class="row"><span>게임 · 전체화면이 켜지면 → C 게임형</span><i class="tog" data-key="autoGame"></i></div>
         <div class="row"><span>입력이 없으면 → A 감상형 <em>· <span id="idleLabel">5분</span></em></span>
-          <div class="right"><div class="stepper"><button data-step="-1" title="1분 줄이기">−</button><b id="idleVal">5</b><button data-step="1" title="1분 늘리기">+</button></div><i class="tog" data-key="autoIdle"></i></div></div>
+          <div class="right"><div class="stepper"><button data-step="-1" aria-label="1분 줄이기">−</button><b id="idleVal">5</b><button data-step="1" aria-label="1분 늘리기">+</button></div><i class="tog" data-key="autoIdle"></i></div></div>
         <div class="row dis"><span>화면 공유를 시작하면 → D 숨김 <em>· 나중에</em></span><i class="tog disabled"></i></div>
         <div class="row"><span>자동 전환 켜기</span><i class="tog" data-key="autoMode"></i></div>
         <div class="row"><span>모드를 고를 때 어느 모니터에 띄울지 묻기 <em>· 단축키로 바꿀 땐 지난번 모니터</em></span><i class="tog" data-key="askMonitor"></i></div>
@@ -107,7 +107,7 @@
           </div>
           <div class="group"><h3>타이밍 <em>· 모든 곡에 같이</em></h3>
             <div class="row"><span>가사가 늘 늦거나 빠르면 <em>· + 당기기 / − 미루기</em></span>
-              <div class="stepper"><button data-goff="-100" title="0.1초 미루기">−</button><b id="goff" style="min-width:52px">0.0초</b><button data-goff="100" title="0.1초 당기기">+</button></div></div>
+              <div class="stepper"><button data-goff="-100" aria-label="0.1초 미루기">−</button><b id="goff" style="min-width:52px">0.0초</b><button data-goff="100" aria-label="0.1초 당기기">+</button></div></div>
             <p class="note">한 곡만 안 맞으면 가사를 오른쪽 클릭 → 가사 고치기, 또는 Ctrl+Alt+PageUp / PageDown.</p>
           </div>
           <div class="group"><h3>저장</h3>

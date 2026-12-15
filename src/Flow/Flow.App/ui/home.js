@@ -141,7 +141,7 @@
         const url = paintCache[key] ||= flow.art(kind, { seed: c.playlistId || '' });
         artHtml = `<div class="qart" style="background-image:url('${url}')">${playable ? `<span class="pbtn">${playIcon()}</span>` : ''}</div>`;
       }
-      return `<div class="qcard${i === 0 ? ' first' : ''}" data-video="${flow.esc(c.videoId || '')}" data-list="${flow.esc(c.playlistId || '')}" data-browse="${flow.esc(c.browseId || '')}" title="${flow.esc(c.title)}">${artHtml}<div class="qtext"><b>${flow.esc(c.title)}</b><span>${flow.esc(c.sub)}</span></div></div>`;
+      return `<div class="qcard${i === 0 ? ' first' : ''}" data-video="${flow.esc(c.videoId || '')}" data-list="${flow.esc(c.playlistId || '')}" data-browse="${flow.esc(c.browseId || '')}" aria-label="${flow.esc(c.title)}">${artHtml}<div class="qtext"><b>${flow.esc(c.title)}</b><span>${flow.esc(c.sub)}</span></div></div>`;
     }).join('');
     regions();
   });
@@ -205,9 +205,9 @@
       sh.items.map(it => {
         const i = shelfItems.push(it) - 1;
         const canPlay = it.videoId || it.playlistId;
-        return `<div class="it ${it.kind}" data-i="${i}" title="${flow.esc(it.title)}"><div class="im" style="background-image:url('${flow.esc(big(it.image)).replace(/'/g, '%27')}')">${canPlay ? `<span class="pb">${flow.iconFilled('play', 13)}</span>` : ''}</div><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div>`;
+        return `<div class="it ${it.kind}" data-i="${i}" aria-label="${flow.esc(it.title)}"><div class="im" style="background-image:url('${flow.esc(big(it.image)).replace(/'/g, '%27')}')">${canPlay ? `<span class="pb">${flow.iconFilled('play', 13)}</span>` : ''}</div><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div>`;
       }).join('')}</div></div>`).join('');
-    const head = `<div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span><button class="link refresh" id="refreshFeed" title="YouTube Music 추천을 새로 받기">${flow.icon('refresh', 12, 2.4)} 새로고침</button></div>`;
+    const head = `<div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span><button class="link refresh" id="refreshFeed" aria-label="YouTube Music 추천을 새로 받기">${flow.icon('refresh', 12, 2.4)} 새로고침</button></div>`;
     $('#shelves').innerHTML = html ? head + html : head + `<div class="shelf"><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
     refreshWatch = P.watchInView($('#refreshFeed'));
   });

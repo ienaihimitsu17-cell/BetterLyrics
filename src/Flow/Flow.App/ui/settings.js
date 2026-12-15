@@ -159,7 +159,7 @@
   let sources = [];
   const renderSources = () => {
     $('#sources').innerHTML = sources.map((s, i) => `<div class="src${s.available ? '' : ' na'}" data-i="${i}">
-      <span class="hd" title="끌어서 순서 바꾸기">${flow.icon('drag', 14, 2.6)}</span>
+      <span class="hd" aria-label="끌어서 순서 바꾸기">${flow.icon('drag', 14, 2.6)}</span>
       <span class="tx"><b>${flow.esc(s.name)}</b><span>${flow.esc(s.desc)}</span></span>
       <i class="tog${s.on && s.available ? ' on' : ''}${s.available ? '' : ' disabled'}" data-src="${s.id}"></i></div>`).join('');
   };

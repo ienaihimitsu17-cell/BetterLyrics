@@ -98,11 +98,11 @@
   </div>
   <div class="part player" id="player">
     <div class="top">
-      <div class="cv" id="cv" title="음악 패널"></div>
+      <div class="cv" id="cv" aria-label="음악 패널"></div>
       <div class="meta"><b id="t">재생 중인 곡 없음</b><span id="a"></span></div>
       <button class="heart" data-like data-size="17"></button>
     </div>
-    <div class="stack" id="lyr" title="가사 창 열기"></div>
+    <div class="stack" id="lyr" aria-label="가사 창 열기"></div>
     <div class="row2"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
     <div class="ctl">
       <div class="vbox"><button data-mute data-size="14"></button><div class="bar volbar"><div class="vfill"></div></div></div>
@@ -199,7 +199,16 @@
   // ---------- hover ----------
   isl.addEventListener('mouseenter', () => { hovering = true; clearTimeout(leaveT); render(); });
   let leaveT = 0;
-  isl.addEventListener('mouseleave', () => { clearTimeout(leaveT); leaveT = setTimeout(() => { hovering = false; render(); }, 350); });
+  function leavePlayer() {
+    clearTimeout(leaveT);
+    leaveT = setTimeout(() => {
+      if (isl.querySelector('.bar.dragging')) return;
+      hovering = false;
+      render();
+    }, 350);
+  }
+  isl.addEventListener('mouseleave', leavePlayer);
+  P.on('barEnd', () => { if (!isl.matches(':hover')) leavePlayer(); });
   $('cv').addEventListener('click', () => flow.send('cover'));
   $('lyr').addEventListener('click', () => flow.send('openLyricsWindow'));
   $('plyr').addEventListener('click', () => flow.send('openLyricsWindow'));
@@ -221,7 +230,7 @@
     $('vl').textContent = fading ? '잠자기 · 음량 줄이는 중' : (system ? '시스템' : 'Pear') + (m.muted ? ' 음소거' : ' 음량');
     $('vf').style.transform = known ? 'scaleX(' + level / 100 + ')' : '';
     $('vn').textContent = known ? level : '—';
-    vol.title = m.pending ? '음량 확인 중' : !known ? '음량을 알 수 없어요' : '';
+    vol.ariaLabel = m.pending ? '음량 확인 중' : !known ? '음량을 알 수 없어요' : '';
   }
   P.on('volume', m => {
     // A Pear readback must never change a Windows speaker notification.
@@ -234,7 +243,7 @@
       $('vol').classList.toggle('offset', offset);
       if (offset) {
         $('vol').classList.remove('system', 'fading', 'unknown', 'pending');
-        $('vol').title = '';
+        $('vol').ariaLabel = '';
         $('vic').innerHTML = flow.icon('sliders', 18, 2);
         $('vl').textContent = '가사 싱크 · 이 곡만';
         $('vn').textContent = P.offsetText(m.value);

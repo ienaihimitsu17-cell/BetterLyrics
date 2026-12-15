@@ -54,8 +54,8 @@
   background: rgba(255,255,255,.09); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12);
   color: var(--dim); cursor: text; transition: background-color .2s ease, box-shadow .2s ease;
 }
-.search:focus-within { background: rgba(255,255,255,.14); box-shadow: inset 0 0 0 1.5px rgba(255,160,130,.75); }
-.search input { all: unset; flex: 1; font: 500 13.5px 'Noto Sans KR', sans-serif; color: var(--text); cursor: text; }
+.search:focus-within { background: rgba(255,255,255,.14); }
+.search input { all: unset; flex: 1; min-width: 0; font: 500 13.5px 'Noto Sans KR', sans-serif; color: var(--text); cursor: text; }
 .search input::placeholder { color: var(--dim); }
 kbd { font: 700 11px 'Noto Sans KR', sans-serif; padding: 3px 8px; border-radius: 7px; background: rgba(255,255,255,.1); color: var(--sub); }
 .results {
@@ -200,8 +200,7 @@ footer { padding: 16px 22px 14px; display: flex; flex-direction: column; gap: 10
 .tile .chev { color: var(--dim); }
 .foot { font-size: 11px; color: var(--dim); text-align: center; }
 
-.toast { position: absolute; left: 50%; bottom: 74px; transform: translate(-50%, 16px); opacity: 0; padding: 10px 16px; border-radius: 12px; background: rgba(20,14,26,.95); box-shadow: 0 12px 30px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.14); font-size: 13px; font-weight: 700; pointer-events: none; transition: opacity .25s ease, transform .45s var(--spring); z-index: 40; }
-.toast.on { opacity: 1; transform: translate(-50%, 0); }
+.toast { bottom: 74px; z-index: 40; }
 
 @media (prefers-reduced-motion: reduce) { .win.intro .splash { display: none; } }
 
@@ -298,7 +297,6 @@ body.light .seg button.on { color: #fff; }
 body.light .tile:hover { background: #fff; }
 body.light .qart, body.light .it .im { box-shadow: 0 8px 18px rgba(60,30,50,.18); }
 body.light .playall { background: #24161F; color: #fff; }
-body.light .toast { background: rgba(36,22,31,.92); color: #fff; }
 body.light .left::-webkit-scrollbar-thumb, body.light .slist::-webkit-scrollbar-thumb, body.light .shelf .row::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
 body.light .skel { background-image: linear-gradient(100deg, rgba(36,22,31,.05) 30%, rgba(36,22,31,.1) 50%, rgba(36,22,31,.05) 70%); }
-body.light .srow.now b { color: #D0532F; }
+body.light .srow.now b { color: #ac4226; }

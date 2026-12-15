@@ -73,14 +73,15 @@ internal sealed class PearClient : IVolumeTransport
 
     // ---- music: what's playing, what's next, search, browse, play ----
 
-    public sealed record SongRef(string VideoId, string Title, string Artist, string? Image, string? PlaylistId);
+    public sealed record SongRef(string VideoId, string Title, string Artist, string? Image, string? PlaylistId, string? Duration = null);
 
     static SongRef? ReadSong(JsonElement r)
     {
         string? S(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var id = S("videoId");
         if (string.IsNullOrEmpty(id)) return null;
-        return new SongRef(id, S("alternativeTitle") ?? S("title") ?? "", S("artist") ?? "", S("imageSrc"), S("playlistId"));
+        return new SongRef(id, S("alternativeTitle") ?? S("title") ?? "", S("artist") ?? YtMusicParser.FieldText(r, "shortBylineText"),
+            S("imageSrc"), S("playlistId"), YtMusicParser.FieldText(r, "lengthText"));
     }
 
     /// <summary>Pear's own playback clock: whole seconds played and whether it is paused.</summary>

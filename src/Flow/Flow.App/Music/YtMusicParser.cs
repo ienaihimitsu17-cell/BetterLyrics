@@ -481,6 +481,8 @@ internal static partial class YtMusicParser
     private static string? Str(JsonElement? element) =>
         element is { ValueKind: JsonValueKind.String } e && !string.IsNullOrEmpty(e.GetString()) ? e.GetString() : null;
 
+    internal static string FieldText(JsonElement item, string field) => Text(Get(item, field));
+
     private static string Text(JsonElement? element)
     {
         if (element is not { } e || e.ValueKind != JsonValueKind.Object) return string.Empty;

@@ -166,6 +166,8 @@ internal sealed partial class FlowApp
         _quitting = true;
         _track.Lifetime.Cancel();
         _lyricsCts?.Cancel();
+        _search?.Cancel();
+        Lyrics.ForgetNext();
         WebSurface.Reshown -= Replay;
         WebSurface.LostSurface -= OnSurfaceLost;
         try { MediaKeys.Stop(); _beat?.Dispose(); } catch (Exception) { }

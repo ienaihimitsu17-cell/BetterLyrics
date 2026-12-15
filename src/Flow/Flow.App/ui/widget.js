@@ -138,6 +138,7 @@
     if (!expanded || sizing) return;
     clearTimeout(collapseTimer);
     collapseTimer = setTimeout(() => {
+      if (card.querySelector('.bar.dragging')) return;
       holdShape(look.w, look.h, 380);
       expanded = false;
       card.classList.remove('expanded');
@@ -153,6 +154,7 @@
     clearTimeout(collapseTimer);
     if (canExpand() && !expanded) { expanded = true; flow.send('expand', { on: true }); }
   });
+  P.on('barEnd', () => { if (!card.matches(':hover')) scheduleCollapse(); });
   document.documentElement.addEventListener('mouseleave', () => { setHover(false); scheduleCollapse(); });
 
   $('homeBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('home'); });

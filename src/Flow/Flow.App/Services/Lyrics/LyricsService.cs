@@ -6,9 +6,8 @@ using System.Text.RegularExpressions;
 namespace Flow.Services.Lyrics;
 
 /// <summary>
-/// Finds lyrics for the playing song: asks the enabled sources in the user's order and takes the first good
-/// match (word-synced beats line-synced at the same source). Remembers per song: the user's timing offset,
-/// a source the user picked by hand, or "no lyrics". Found lyrics are cached on disk if the setting is on.
+/// Shows a confident timed match while slower sources finish. Ranks by recording fit,
+/// timing, language and source preferences. Manual choices always win.
 /// </summary>
 internal sealed partial class LyricsService
 {
@@ -78,59 +77,172 @@ internal sealed partial class LyricsService
 
     // ---------------------------------------------------------------- automatic search
 
-    public Task<LyricsState> GetAsync(NowPlaying song, CancellationToken ct)
+    // One set of source requests survives Pear resolving the video id a moment after
+    // Windows reports the title. A speculative set is never published under a guessed disk key.
+    internal sealed class Search(bool speculative = false)
+    {
+        public bool Speculative => speculative;
+        readonly CancellationTokenSource _stop = new();
+        readonly Dictionary<LyricsSource, Task<List<LyricsResult>>> _jobs = [];
+
+        public void RetryMisses()
+        {
+            lock (_jobs)
+            {
+                // Don't repeat a whole set of empty lookups when we already have a strong match.
+                if (_jobs.Values.Any(job => job.IsCompletedSuccessfully &&
+                    job.Result.Any(r => r.Synced && r.Score >= .88))) return;
+                foreach (var (id, job) in _jobs)
+                    if (job.IsCompletedSuccessfully && job.Result.Count == 0) _jobs.Remove(id);
+            }
+        }
+
+        public void Cancel() => _stop.Cancel();
+
+        public Task<List<LyricsResult>> Start(ILyricsSource source, SongQuery q)
+        {
+            lock (_jobs)
+            {
+                if (!_jobs.TryGetValue(source.Id, out var job))
+                    _jobs[source.Id] = job = Task.Run(() => FetchAsync(source, q, _stop.Token));
+                return job;
+            }
+        }
+
+        static async Task<List<LyricsResult>> FetchAsync(ILyricsSource source, SongQuery q, CancellationToken ct)
+        {
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                return await source.SearchAsync(q with { Automatic = true }, 3, timeout.Token).WaitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException) { if (!ct.IsCancellationRequested) Log.Write($"lyrics: {source.Id} timed out"); }
+            catch (Exception ex) { Log.Write($"lyrics: {source.Id} failed: {ex.Message}"); }
+            return [];
+        }
+    }
+
+    (NowPlaying Song, Search Jobs)? _next;
+
+    public void ForgetNext()
+    {
+        _next?.Jobs.Cancel();
+        _next = null;
+    }
+
+    public void Prefetch(NowPlaying song)
+    {
+        if (!FlowSettings.Current.LyricsCache || string.IsNullOrEmpty(song.VideoId) ||
+            string.IsNullOrWhiteSpace(song.Title) || string.IsNullOrWhiteSpace(song.Artist) ||
+            _prefs.Picks.ContainsKey(song.Key) || _next?.Song.VideoId == song.VideoId) return;
+        ForgetNext();
+        var jobs = new Search(speculative: true);
+        _next = (song, jobs);
+        var q = Query(song);
+        foreach (var src in EnabledSources())
+            if (src != LyricsSource.Local) _ = jobs.Start(_sources[src], q);
+    }
+
+    public Search Begin(NowPlaying song, Search? previous)
+    {
+        if (song.VideoId != null && _next is { } next)
+        {
+            _next = null;
+            if (next.Song.VideoId != song.VideoId || !FlowSettings.Current.LyricsCache)
+            {
+                next.Jobs.Cancel();
+                return previous ?? new Search();
+            }
+            previous?.Cancel();
+            next.Jobs.RetryMisses();
+            return next.Jobs;
+        }
+        return previous ?? new Search();
+    }
+
+    public Task<LyricsState> GetAsync(NowPlaying song, CancellationToken ct, Search? search = null, Action<LyricsState>? preview = null)
     {
         if (string.IsNullOrWhiteSpace(song.Title)) return Task.FromResult(LyricsState.None(song.Key));
-        // Snapshot UI-owned collections before moving cache I/O, source startup and ranking off the UI thread.
         var pick = _prefs.Picks.GetValueOrDefault(song.Key);
         if (pick == "none") return Task.FromResult(LyricsState.Hidden(song.Key));
         var order = EnabledSources().ToArray();
         int epoch;
         lock (_cacheEpoch) epoch = _cacheEpoch.GetValueOrDefault(song.Key);
-        return Task.Run(() => FindAsync(Query(song), song.RecordingKey, pick != null, order, epoch, ct), ct);
+        // A predicted title alone isn't proof of the recording. Give only that case
+        // a short grace period to claim the warm results before duplicating requests.
+        var predicted = song.VideoId == null && _next?.Song.Key == song.Key;
+        return Task.Run(async () =>
+        {
+            var jobs = search ?? new Search();
+            using var registration = search == null ? ct.Register(jobs.Cancel) : default;
+            var q = Query(song);
+            if (pick != null && await FromPickAsync(q, ct) is { } picked) return new LyricsState(q.Key, picked, "ok");
+            if (FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached && !IsRomanized(cached, q))
+                return new LyricsState(q.Key, cached, "ok");
+            if (predicted) await Task.Delay(200, ct);
+            return await FindAsync(q, song.RecordingKey, jobs, order, epoch, preview, ct);
+        }, ct);
     }
 
-    async Task<LyricsState> FindAsync(SongQuery q, string recording, bool hasPick, LyricsSource[] order, int epoch, CancellationToken ct)
+    async Task<LyricsState> FindAsync(SongQuery q, string recording, Search jobs, LyricsSource[] order, int epoch,
+        Action<LyricsState>? preview, CancellationToken ct)
     {
-        if (hasPick)
+        var pending = order.Where(src => src != LyricsSource.YouTubeMusic || !string.IsNullOrEmpty(q.VideoId))
+            .Select(src => jobs.Start(_sources[src], q)).ToList();
+        LyricsResult? best = null, shown = null;
+        double rank = double.NegativeInfinity, shownRank = rank;
+        while (pending.Count > 0)
         {
-            var picked = await FromPickAsync(q, ct);
-            if (picked != null) return new LyricsState(q.Key, picked, "ok");
-        }
-
-        var settings = FlowSettings.Current;
-        if (settings.LyricsCache && ReadCache(recording) is { } cached && !IsRomanized(cached, q)) return new LyricsState(q.Key, cached, "ok");
-
-        // Ask every enabled source at once, then take the version that fits THIS recording best:
-        // timed lyrics whose length matches the song beat a better-known source with a different cut (MV, live …).
-        var lists = await Task.WhenAll(order.Select(async (src, i) =>
-        {
-            try
+            await Task.WhenAny(pending).WaitAsync(ct);
+            LyricsResult? fast = null;
+            double fastRank = double.NegativeInfinity;
+            // Drain completed batches together so a warm cache produces a single update.
+            foreach (var task in pending.Where(t => t.IsCompleted).ToArray())
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(8));
-                var found = await _sources[src].SearchAsync(q, 3, timeout.Token).WaitAsync(timeout.Token);
-                return found.Select(r => (r, i)).ToList();
+                pending.Remove(task);
+                foreach (var candidate in await task)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var r = jobs.Speculative ? ForRecording(candidate, q) : candidate;
+                    if (r.Score < .62 || IsRomanized(r, q) || (Fit(r, q) == "다름" && r.Score < .95)) continue;
+                    var score = Rank(r, q, Array.IndexOf(order, r.Source));
+                    if (score > rank) (best, rank) = (r, score);
+                    if (score > fastRank && r.Synced && r.Score >= .88 &&
+                        (Fit(r, q) == "맞음" || (Fit(r, q) == "모름" && r.Score >= .9)))
+                        (fast, fastRank) = (r, score);
+                }
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { Log.Write($"lyrics: {src} timed out"); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"lyrics: {src} failed: {ex.Message}"); }
-            return [];
-        }));
+            var (choice, value) = pending.Count > 0 ? (fast, fastRank) : (best, rank);
+            if (choice == null || value <= shownRank) continue;
+            // Don't move lines under the reader just because equivalent providers traded places.
+            if (shown != null && (choice.Score < .88 || (value < shownRank + 8 && !(choice.WordSynced && !shown.WordSynced)))) continue;
+            shown = choice;
+            shownRank = value;
+            // Publish before disk I/O, including on a fully warmed switch.
+            preview?.Invoke(new LyricsState(q.Key, shown, "ok"));
+        }
         ct.ThrowIfCancellationRequested();
-        var best = lists.SelectMany(x => x)
-            .Where(x => x.r.Score >= .62)
-            .Where(x => !IsRomanized(x.r, q)) // a Korean/Japanese song written out in Latin letters is not its lyrics
-            // a different length and a name that only half matches: most likely another song with the same title
-            // ("떠나" by someone else). No lyrics is better than the wrong ones; 가사 고치기 still lists it.
-            .Where(x => !(Fit(x.r, q) == "다름" && x.r.Score < .95))
-            .Select(x => (x.r, rank: Rank(x.r, q, x.i)))
-            .OrderByDescending(x => x.rank)
-            .FirstOrDefault();
-        if (best.r == null) return LyricsState.None(q.Key);
-        Log.Write($"lyrics: {best.r.Source} ({best.r.SyncLabel}, match {best.r.Score:0.00}, length {Fit(best.r, q)}) for {q.Title}");
-        ct.ThrowIfCancellationRequested();
-        if (settings.LyricsCache) WriteCache(best.r, recording, epoch, ct);
-        return new LyricsState(q.Key, best.r, "ok");
+        if (shown == null) return LyricsState.None(q.Key);
+        Log.Write($"lyrics: {shown.Source} ({shown.SyncLabel}, match {shown.Score:0.00}, length {Fit(shown, q)}) for {q.Title}");
+        if (FlowSettings.Current.LyricsCache) WriteCache(shown, recording, epoch, ct);
+        return new LyricsState(q.Key, shown, "ok");
+    }
+
+    // Queue metadata often lacks the full artist list and exact duration. The video id has
+    // been verified by now, but all name-based matches must still pass the real song's filters.
+    static LyricsResult ForRecording(LyricsResult r, SongQuery q)
+    {
+        if (r.Source == LyricsSource.YouTubeMusic)
+            r = r with { Title = q.Title, Artist = q.Artist, DurationMs = q.DurationMs > 0 ? q.DurationMs : null };
+        var score = r.Source switch
+        {
+            LyricsSource.Local => r.Score,
+            LyricsSource.Amll => LyricsConvert.TitleScore(q.Title, r.Title) * .6 + LyricsConvert.ArtistScore(q.Artist, r.Artist) * .4,
+            _ => LyricsConvert.Score(q, r.Title, r.Artist, r.DurationMs),
+        };
+        return r with { Key = q.Key, Score = score };
     }
 
     /// <summary>How well a lyrics version fits the song that is playing (bigger is better).</summary>
@@ -330,7 +442,7 @@ internal sealed partial class LyricsService
     }
 
     /// <summary>For a Korean or Japanese song: lyrics in its own script come before anything in Latin letters.</summary>
-    static double ScriptBonus(LyricsResult r, SongQuery q)
+    internal static double ScriptBonus(LyricsResult r, SongQuery q)
     {
         var who = q.Title + " " + q.Artist;
         if (HasHangul(who)) return r.Lines.Any(l => HasHangul(l.Text)) ? 25 : -40;

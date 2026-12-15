@@ -9,10 +9,10 @@
 <body>
 <!-- hover bar above the card: main menu, music panel, more, hide -->
 <div class="bar-top" id="bartop">
-  <button class="tb wide" id="homeBtn" title="메인 메뉴 열기"></button>
-  <button class="tb wide" id="panelBtn" title="음악 패널 (대기열 · 둘러보기 · 내 음악)"></button>
-  <button class="tb" id="menuBtn" title="메뉴 (모드 · 크기 · 스타일 · 잠금)"></button>
-  <button class="tb" id="hideBtn" title="위젯 숨기기"></button>
+  <button class="tb wide" id="homeBtn" aria-label="메인 메뉴 열기"></button>
+  <button class="tb wide" id="panelBtn" aria-label="음악 패널 (대기열 · 둘러보기 · 내 음악)"></button>
+  <button class="tb" id="menuBtn" aria-label="메뉴 (모드 · 크기 · 스타일 · 잠금)"></button>
+  <button class="tb" id="hideBtn" aria-label="위젯 숨기기"></button>
 </div>
 
 <div class="card" id="card" data-size="normal" data-style="cover">
@@ -20,9 +20,9 @@
   <div class="bg" id="bg"></div>
 
   <!-- edges: drag up/left for a bigger card, down/right for a smaller one -->
-  <div class="edge top" id="edgeTop" title="누르면 메뉴 · 위아래로 끌면 높이 바꾸기"></div>
- <div class="edge corner" id="edgeCorner" title="끌면 가로세로 크기 바꾸기"></div>
-  <div class="edge left" id="edgeLeft" title="좌우로 끌면 너비 바꾸기"></div>
+  <div class="edge top" id="edgeTop" aria-label="누르면 메뉴 · 위아래로 끌면 높이 바꾸기"></div>
+ <div class="edge corner" id="edgeCorner" aria-label="끌면 가로세로 크기 바꾸기"></div>
+  <div class="edge left" id="edgeLeft" aria-label="좌우로 끌면 너비 바꾸기"></div>
 
   <!-- launch intro (widget-only start with Windows) -->
   <div class="splash" aria-hidden="true">
@@ -37,7 +37,7 @@
 
   <!-- 작게: one row, hover opens it to 보통 -->
   <div class="layer small">
-    <div class="cover rise" style="--i:0" id="coverSmall" title="음악 패널 열기"></div>
+    <div class="cover rise" style="--i:0" id="coverSmall" aria-label="음악 패널 열기"></div>
     <div class="meta rise" style="--i:1">
       <div class="sub" id="subSmall"></div>
       <div id="lyrSmall"></div>
@@ -48,11 +48,11 @@
   <!-- 보통 / 크게 -->
   <div class="layer full">
     <div class="head">
-      <div class="cover rise" style="--i:0" id="cover" title="음악 패널 열기"></div>
+      <div class="cover rise" style="--i:0" id="cover" aria-label="음악 패널 열기"></div>
       <div class="meta rise" style="--i:1"><div class="title" id="title"></div><div class="artist" id="artist"></div></div>
       <div class="tools rise" style="--i:2">
         <button class="heart" data-like data-size="18"></button>
-        <button class="modes" id="modesBtn" title="모드 (A B C D)"></button>
+        <button class="modes" id="modesBtn" aria-label="모드 (A B C D)"></button>
       </div>
     </div>
     <div class="lyr"></div>

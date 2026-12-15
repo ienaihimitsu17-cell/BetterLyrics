@@ -106,6 +106,93 @@
     el.style.setProperty('--tint', flow.tint(p0));
   };
 
+  // Reserve windows can be much bigger than their visible, hit-tested shape.
+  // Keep both the drag preview and delayed hints inside the actual card.
+  let bubble, owner, timer, size;
+  const dismiss = () => {
+    clearTimeout(timer);
+    owner = size = null;
+    if (bubble) bubble.hidden = true;
+  };
+  flow.preview = (x, y, time, line) => {
+    if (time == null) { dismiss(); return; }
+    showBubble(x, y, y, line, time, true);
+  };
+
+  function showBubble(x, top, bottom, text, key, seeking) {
+    if (!bubble) {
+      bubble = document.createElement('div');
+      bubble.className = 'flow-bubble';
+      bubble.setAttribute('aria-hidden', 'true');
+      bubble.innerHTML = '<span></span><kbd></kbd>';
+      document.body.append(bubble);
+    }
+    const label = bubble.firstChild, chip = bubble.lastChild;
+    if (!size || label.textContent !== text || chip.textContent !== key) {
+      label.textContent = text;
+      chip.textContent = key;
+      bubble.classList.toggle('seeking', seeking);
+      const card = document.querySelector('body > :is(#card,#isl,#slot,#win,#pan,#pop,#t)');
+      bubble.classList.toggle('light-card', card?.dataset.style === 'minimal');
+      const r = card?.getBoundingClientRect();
+      const pad = r && r.height < 60 ? 3 : 10;
+      const l = Math.max(0, r?.left ?? 0) + 12, t = Math.max(0, r?.top ?? 0) + pad;
+      const right = Math.min(innerWidth, r?.right ?? innerWidth) - 12;
+      const b = Math.min(innerHeight, r?.bottom ?? innerHeight) - pad;
+      bubble.style.maxWidth = Math.max(0, Math.min(seeking ? 350 : 300, right - l)) + 'px';
+      bubble.classList.toggle('compact', b - t < 34);
+      bubble.hidden = false;
+      const { width, height } = bubble.getBoundingClientRect();
+      if (width > right - l || height > b - t) { dismiss(); return; }
+      size = { l, t, right, b, width, height };
+    }
+    const { l, t, right, b, width, height } = size;
+    const left = Math.max(l, Math.min(right - width, x - width / 2));
+    const above = top - height - 10;
+    const y = Math.max(t, Math.min(b - height, above >= t ? above : bottom + 10));
+    bubble.style.transform = 'translate(' + Math.round(left) + 'px,' + Math.round(y) + 'px)';
+  }
+
+  function hint(e) {
+    if (e.buttons) return;
+    const el = e.target.closest?.('[aria-label]:not(svg):not(.interlude)');
+    if (!el?.ariaLabel || el === owner || el.matches(':disabled,.off') || document.querySelector('.bar.dragging')) return;
+    dismiss();
+    owner = el;
+    timer = setTimeout(() => {
+      if (!el.ariaLabel || !el.getClientRects().length || !el.matches(':hover,:focus-visible')) return dismiss();
+      const rect = el.getBoundingClientRect();
+      const P = flow.player;
+      const shortcut = el.dataset.mode ? P?.modeKey(el.dataset.mode) :
+        P?.keysEnabled && Object.entries({ play: 'Space', prev: 'Ctrl + ←', next: 'Ctrl + →', mute: 'M', like: 'L' })
+          .find(([action]) => action in el.dataset)?.[1];
+      const label = el.ariaLabel.replace(/ \(Esc\)$/, '');
+      showBubble(rect.left + rect.width / 2, rect.top, rect.bottom, label,
+        shortcut || (label !== el.ariaLabel ? 'Esc' : ''), false);
+    }, 430);
+  }
+  document.addEventListener('mouseover', hint);
+  document.addEventListener('mouseout', e => {
+    if (owner && !owner.contains(e.relatedTarget)) dismiss();
+  });
+  document.addEventListener('focusin', e => {
+    if (e.target.matches(':focus-visible') && document.documentElement.classList.contains('keyboard')) hint(e);
+  });
+  const hideHint = () => { if (owner) dismiss(); };
+  document.addEventListener('focusout', hideHint);
+  document.addEventListener('scroll', hideHint, true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Tab' || e.key.startsWith('Arrow')) document.documentElement.classList.add('keyboard');
+    hideHint();
+  }, true);
+  document.addEventListener('pointerdown', () => {
+    document.documentElement.classList.remove('keyboard');
+    hideHint();
+  }, true);
+  addEventListener('resize', dismiss);
+  addEventListener('blur', dismiss);
+  flow.on('visible', m => { if (!m.value) dismiss(); });
+
   document.addEventListener('contextmenu', e => e.preventDefault());
   // Stop the browser's own drag of images/links, which would fight Windows' window dragging.
   document.addEventListener('dragstart', e => e.preventDefault());

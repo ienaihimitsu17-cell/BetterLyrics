@@ -124,6 +124,7 @@ internal sealed partial class FlowApp
         next ??= await NextFromQueueAsync();
         if (!Current(track)) return;
         _nextSong = next;
+        PrefetchLyrics(next);
         if (_home is { IsShown: true }) _home.Post(NextMessage());
     }
 
@@ -133,10 +134,30 @@ internal sealed partial class FlowApp
     async Task<PearClient.SongRef?> NextFromQueueAsync()
     {
         var q = await Pear.QueueAsync();
+        return QueuedNext(q);
+    }
+
+    static PearClient.SongRef? QueuedNext(List<MusicItem>? q)
+    {
         if (q is not { Count: > 0 }) return null;
         var cur = q.FindIndex(i => i.IsCurrent);
         var n = cur >= 0 && cur + 1 < q.Count ? q[cur + 1] : null;
-        return n?.VideoId is { } id ? new PearClient.SongRef(id, n.Title, n.Artist ?? "", n.ThumbnailUrl, null) : null;
+        return n?.VideoId is { } id ? new PearClient.SongRef(id, n.Title, n.Artist ?? "", n.ThumbnailUrl, null, n.Duration) : null;
+    }
+
+    void PrefetchLyrics(PearClient.SongRef? next)
+    {
+        if (!Media.Current.IsPear || next == null || next.VideoId == Media.Current.VideoId) return;
+        double seconds = 0;
+        foreach (var part in (next.Duration ?? "").Split(':'))
+        {
+            if (!int.TryParse(part, out var n) || n < 0) { seconds = 0; break; }
+            seconds = seconds * 60 + n;
+        }
+        Lyrics.Prefetch(NowPlaying.Empty with
+        {
+            Title = next.Title, Artist = next.Artist, DurationMs = seconds * 1000, VideoId = next.VideoId, IsPear = true,
+        });
     }
 
     /// <summary>Panel opened: queue, related and (if not loaded yet) YouTube Music home.</summary>
@@ -154,6 +175,7 @@ internal sealed partial class FlowApp
         var request = ++track.QueueRequest;
         var q = await Pear.QueueAsync();
         if (!to.IsShown || !Current(track) || request != track.QueueRequest) return;
+        PrefetchLyrics(QueuedNext(q));
         to.Post(new
         {
             type = "queue",

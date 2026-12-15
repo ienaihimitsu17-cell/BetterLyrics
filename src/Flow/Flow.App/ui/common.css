@@ -38,8 +38,44 @@ button {
   transition: transform .18s var(--spring), background-color .2s ease, opacity .2s ease, color .2s ease, box-shadow .25s ease;
 }
 button:active { transform: scale(.94); }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+:focus { outline: none; }
+html.keyboard { --ring: #ff9879; }
+html.keyboard :is(body.light, .card[data-style="minimal"]) { --ring: #bc4627; }
+html.keyboard :focus-visible, html.keyboard :is(.sbox,.search):has(input:focus-visible) {
+  outline: 2px solid var(--ring); outline-offset: -2px;
+}
+html.keyboard :is(.sbox,.search) input:focus-visible { outline: none; }
+
+.flow-bubble {
+  position: fixed; z-index: 2147483647; top: 0; left: 0; pointer-events: none;
+  display: flex; align-items: center; gap: 8px; width: max-content; padding: 7px 11px;
+  border-radius: 11px; color: #fffaf9; background: rgba(37,30,43,.98);
+  box-shadow: 0 4px 12px #08051238, inset 0 0 0 1px #ffffff26;
+  font: 600 12px/18px 'Noto Sans KR', sans-serif; white-space: nowrap;
+}
+.flow-bubble span { overflow: hidden; text-overflow: ellipsis; }
+.flow-bubble kbd { flex: none; font: 700 11px/18px 'Noto Sans KR', sans-serif; background: #ffffff1a; padding: 0 6px; border-radius: 5px; }
+.flow-bubble :empty { display: none; }
+.flow-bubble.compact { padding: 2px 9px; }
+.flow-bubble.seeking kbd { order: -1; color: #ffab90; background: #ff7a591c; font-variant-numeric: tabular-nums; }
+:is(body.light .flow-bubble,.flow-bubble.light-card) {
+  color: #291a26; background: rgba(255,252,250,.99);
+  box-shadow: 0 4px 14px #39182e22, inset 0 0 0 1px #39182e20;
+}
+:is(body.light .flow-bubble,.flow-bubble.light-card) kbd { background: #39182e0e; }
+:is(body.light .flow-bubble,.flow-bubble.light-card).seeking kbd { color: #ad3c21; background: #ff7a5924; }
+
 button.off, button:disabled { opacity: .35; pointer-events: none; }
+/* Inline notices on the home, settings and music pages share the same readable measure. */
+.toast {
+  position: absolute; left: 50%; transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
+  width: max-content; max-width: calc(100% - 40px); padding: 10px 16px; border-radius: 12px;
+  color: #fff; background: rgba(24,17,30,.96); box-shadow: 0 8px 22px #09051242, inset 0 0 0 1px #ffffff21;
+  font-size: 13px; font-weight: 700; text-align: center; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere;
+  transition: opacity .25s ease, transform .4s var(--spring);
+}
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+body.light .toast { background: rgba(36,22,31,.94); box-shadow: 0 8px 22px #38162d22; }
 .ic { display: inline-flex; }
 
 /* toggle switch */

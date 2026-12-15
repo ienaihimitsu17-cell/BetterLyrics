@@ -68,7 +68,7 @@
   .row.cur .tx b { color: #FFB08F; }
   .row .hd { width: 18px; color: rgba(255,255,255,.35); cursor: grab; display: flex; justify-content: center; flex: none; }
   .row .rm { width: 26px; height: 26px; border-radius: 13px; color: var(--sub); opacity: 0; }
-  .row:hover .rm { opacity: 1; }
+  .row:hover .rm, .row .rm:focus-visible { opacity: 1; }
   .row .rm:hover { background: rgba(255,255,255,.12); color: #fff; }
   .row.dragging { background: rgba(255,255,255,.14); box-shadow: 0 10px 24px rgba(0,0,0,.4); z-index: 3; cursor: grabbing; }
   .qrows .row { transition: transform .3s var(--spring); }
@@ -126,8 +126,7 @@
   .tabs button.on { color: #1A1020; }
   .tabs .pill { position: absolute; top: 4px; bottom: 4px; border-radius: 14px; background: #fff; padding: 0; left: 4px;
     width: calc((100% - 8px) / 3); transition: transform .45s var(--spring); }
-  .toast { position: absolute; left: 50%; bottom: 120px; transform: translate(-50%, 12px); opacity: 0; padding: 9px 14px; border-radius: 12px; background: rgba(20,14,26,.95); font-size: 12.5px; font-weight: 700; pointer-events: none; transition: opacity .25s ease, transform .4s var(--spring); z-index: 9; white-space: nowrap; }
-  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .toast { bottom: 120px; z-index: 9; }
 
   /* 지금 나오는 곡 찾기 */
   #findBtn.busy { color: #7CE0A8; }
@@ -193,19 +192,21 @@
   body.light .row.dragging { background: #fff; box-shadow: 0 10px 24px rgba(60,30,50,.18); }
   body.light .it .im { box-shadow: 0 6px 14px rgba(60,30,50,.16); }
   body.light .kind { background: rgba(36,22,31,.07); }
-  body.light .toast { background: rgba(36,22,31,.92); color: #fff; }
   body.light .liked-card { box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
   body.light .tab::-webkit-scrollbar-thumb, body.light .view::-webkit-scrollbar-thumb, body.light .hrow::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
   body.light .sbox input { color: var(--text); }
-  body.light .ctl button { color: var(--text); }
+  body.light .sbox kbd { background: rgba(36,22,31,.08); }
+  body.light .sbox:focus-within { background: #fff; }
+  body.light .ctl button:where(:not(.liked)) { color: var(--text); }
   body.light .ctl .play { background: #24161F; color: #fff; }
-  body.light .row:hover, body.light .ctl button:hover { background: rgba(36,22,31,.06); }
+  body.light .row:not(.cur):hover, body.light .ctl button:not(.play):hover { background: rgba(36,22,31,.06); }
   body.light .tabs button { color: var(--sub); }
   body.light .tabs .pill { background: #24161F; }
   body.light .tabs button.on { color: #fff; }
   body.light .vh .all { background: #24161F; color: #fff; }
   body.light .liked-card span { color: rgba(36,22,31,.7); }
-  body.light .row.cur .tx b { color: #D0532F; }
+  body.light .row.cur .tx b { color: #ac4226; }
+  body.light .row.cur:hover { background: rgba(255,122,89,.22); }
 </style>
 </head>
 <body>
@@ -213,10 +214,10 @@
   <div id="bg"></div>
   <header class="ph" id="ph">
     <span class="kicker"><span class="ic" id="kIc"></span><span id="kicker">지금 재생 중</span></span>
-    <button class="moon" id="findBtn" title="지금 나오는 곡 찾기 (10초 들어요)"><span id="findIc"></span></button>
-    <button class="moon" id="sleepBtn" title="잠자기 타이머"><span id="sleepIc"></span><span id="sleepLeft"></span></button>
+    <button class="moon" id="findBtn" aria-label="지금 나오는 곡 찾기 (10초 들어요)"><span id="findIc"></span></button>
+    <button class="moon" id="sleepBtn" aria-label="잠자기 타이머"><span id="sleepIc"></span><span id="sleepLeft"></span></button>
     <label class="sbox" id="sbox"><span id="sIc"></span><input id="q" placeholder="검색" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
-    <button class="x" id="close" title="닫기 (Esc)"></button>
+    <button class="x" id="close" aria-label="닫기 (Esc)"></button>
   </header>
 
   <div class="mid">
@@ -225,8 +226,8 @@
       <div class="found" id="found" hidden>
         <div class="fcv" id="fcv"></div>
         <div class="ft"><span class="fk" id="fk">찾은 곡</span><b id="ftt"></b><span id="fta"></span></div>
-        <button class="fplay" id="fplay" title="YouTube Music에서 듣기"></button>
-        <button class="fx" id="fx" title="닫기"></button>
+        <button class="fplay" id="fplay" aria-label="YouTube Music에서 듣기"></button>
+        <button class="fx" id="fx" aria-label="닫기"></button>
       </div>
       <div class="np">
         <div class="cv" id="cv"></div>
@@ -234,13 +235,13 @@
       </div>
       <div class="prog"><div class="bar seek"><div class="pfill"></div></div><div class="times"><span class="pcur">0:00</span><span class="pdur">0:00</span></div></div>
       <div class="ctl">
-        <button id="shuffle" title="섞기"></button>
+        <button id="shuffle" aria-label="섞기"></button>
         <button data-prev data-size="22"></button>
         <button class="play" data-play data-size="22"></button>
         <button data-next data-size="22"></button>
         <button class="heart" data-like data-size="20"></button>
       </div>
-      <h3>이어서 재생 <span><button id="shuffle2" class="only-docked" title="대기열 섞기">섞기</button><button id="allQueue">전체 보기</button></span></h3>
+      <h3>이어서 재생 <span><button id="shuffle2" class="only-docked" aria-label="대기열 섞기">섞기</button><button id="allQueue">전체 보기</button></span></h3>
       <div id="upnext"><div class="msg">대기열을 불러오는 중…</div></div>
       <h3>이 곡에서 이어지는</h3>
       <div class="chips" id="chips"></div>
@@ -248,7 +249,7 @@
 
     <!-- 둘러보기 -->
     <section class="tab" data-tab="browse">
-      <h3>YouTube Music 추천 <button class="refresh" id="refresh" title="추천 새로 받기"></button></h3>
+      <h3>YouTube Music 추천 <button class="refresh" id="refresh" aria-label="추천 새로 받기"></button></h3>
       <div id="shelves"><div class="msg">추천을 불러오는 중…</div></div>
     </section>
 
@@ -265,12 +266,12 @@
 
     <!-- song list / full queue / search results -->
     <section class="view" id="view">
-      <div class="vh"><button class="back" id="back" title="뒤로 (Esc)"></button><div class="vt"><b id="vtitle"></b><span id="vsub"></span></div><button class="all" id="vall" hidden></button></div>
+      <div class="vh"><button class="back" id="back" aria-label="뒤로 (Esc)"></button><div class="vt"><b id="vtitle"></b><span id="vsub"></span></div><button class="all" id="vall" hidden></button></div>
       <div id="vbody"></div>
     </section>
   </div>
 
-  <div class="mini" id="mini" title="지금 재생 중으로">
+  <div class="mini" id="mini" aria-label="지금 재생 중으로">
     <div class="th" id="mcv"></div>
     <div class="tx"><b id="mt">재생 중인 곡 없음</b><span id="ma"></span></div>
     <button data-prev data-size="15"></button><button data-play data-size="15"></button><button data-next data-size="15"></button>
@@ -340,7 +341,7 @@
     if (sleep.on && sleep.endOfSong) left = '곡 끝';
     else if (sleep.on && sleep.endsAt) { const m = Math.max(0, Math.ceil((sleep.endsAt - Date.now()) / 60000)); left = m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60 ? (m % 60) + '분' : ''}`.trim() : `${m}분`; }
     $('sleepLeft').textContent = left;
-    btn.title = sleep.on ? `잠자기 타이머 · ${left === '곡 끝' ? '이 곡 끝나면' : left + ' 남음'}` : '잠자기 타이머';
+    btn.ariaLabel = sleep.on ? `잠자기 타이머 · ${left === '곡 끝' ? '이 곡 끝나면' : left + ' 남음'}` : '잠자기 타이머';
     const min = sleep.endOfSong ? -1 : null;
     document.querySelectorAll('.sm-grid button').forEach(b => b.classList.toggle('on', min != null && +b.dataset.min === min));
   };
@@ -397,7 +398,7 @@
   $('shuffle2').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
   let queue = [], docked = false, lastQueue = null;
   flow.on('docked', m => { docked = !!m.value; document.body.classList.toggle('docked', docked); if (lastQueue) flow.emit(lastQueue); });
-  const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" title="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" title="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
+  const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" aria-label="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" aria-label="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
   flow.on('queue', m => {
     lastQueue = m;
     queue = m.items || [];
@@ -422,7 +423,7 @@
 
   // ---------- 둘러보기 ----------
   let shelvesLoaded = false, items = [];
-  const itemHtml = (it, i) => `<div class="it ${it.kind}" data-i="${i}" title="${esc(it.title)}"><div class="im" style="background-image:${bgUrl(big(it.image))}"></div><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div>`;
+  const itemHtml = (it, i) => `<div class="it ${it.kind}" data-i="${i}" aria-label="${esc(it.title)}"><div class="im" style="background-image:${bgUrl(big(it.image))}"></div><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div>`;
   const keep = it => items.push(it) - 1;
   flow.on('shelves', m => {
     $('refresh').classList.remove('spin');

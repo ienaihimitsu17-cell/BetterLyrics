@@ -13,7 +13,7 @@
     liked: false,
     visible: flow.demo, // native screens can be prewarmed long before their first show
     engines: [],
-    hooks: { song: [], lyrics: [], theme: [], modes: [], volume: [], liked: [], visible: [], next: [] },
+    hooks: { song: [], lyrics: [], theme: [], modes: [], volume: [], liked: [], visible: [], next: [], barEnd: [] },
   };
   flow.player = P;
   document.body.classList.toggle('flow-visible', P.visible);
@@ -110,7 +110,7 @@
   // ---- progress bars (.pfill inside a bar) ----
   const bars = [...document.querySelectorAll('.pfill')].map(fill => ({ fill, width: 0, scale: -1 }));
   const clocks = document.querySelectorAll('.pcur');
-  let preview = null;
+  let preview = null, cancelDrag;
   function updateClock(pos, exact = false) {
     const duration = P.song?.duration || 0;
     const fraction = preview ?? (duration > 0 ? pos / duration : 0);
@@ -177,7 +177,7 @@
   flow.on('song', m => {
     const prev = P.song;
     const changed = !prev || prev.playback !== m.playback || prev.title !== m.title || prev.artist !== m.artist;
-    if (changed || !m.duration) preview = null;
+    if (changed || !m.duration) cancelPreview();
     P.song = m;
     if (prev?.isPear !== m.isPear) {
       document.body.classList.toggle('system-volume', m.isPear === false);
@@ -188,7 +188,10 @@
     }
     document.querySelectorAll('.pdur').forEach(e => e.textContent = flow.time(m.duration));
     document.querySelectorAll('[data-play]').forEach(setPlayIcon);
-    document.querySelectorAll('[data-like]').forEach(b => b.classList.toggle('off', !m.isPear));
+    document.querySelectorAll('[data-like]').forEach(b => {
+      b.disabled = !m.isPear;
+      b.classList.toggle('off', !m.isPear);
+    });
     if (changed) { P.liked = false; document.querySelectorAll('[data-like]').forEach(b => b.classList.remove('liked')); }
     fire('song', m, changed, prev);
     P.kick(changed || prev?.playing !== m.playing || prev?.duration !== m.duration);
@@ -231,7 +234,7 @@
     document.body.classList.toggle('muted', muted);
     document.querySelectorAll('[data-mute]').forEach(b => {
       b.innerHTML = flow.icon(muted ? 'volmute' : 'vol', +(b.dataset.size || 14), 2, label);
-      b.title = label + ' (M)';
+      b.ariaLabel = label;
     });
   };
   const toggleMute = () => {
@@ -252,7 +255,7 @@
   flow.on('visible', m => {
     P.visible = m.value;
     document.body.classList.toggle('flow-visible', P.visible);
-    if (!P.visible) preview = null;
+    if (!P.visible) cancelDrag?.();
     watchBars();
     fire('visible', m);
     P.kick(true);
@@ -288,16 +291,15 @@
     const playing = !!P.song?.playing;
     btn.innerHTML = playing ? flow.icon('pause', size, 2.4, '일시정지') : flow.iconFilled('play', size, '재생');
     btn.setAttribute('aria-label', playing ? '일시정지' : '재생');
-    btn.title = playing ? '일시정지' : '재생';
   }
 
   /** Wires every control inside `root`: [data-play] [data-prev] [data-next] [data-like] .seek .volbar. */
   P.bind = root => {
     root.querySelectorAll?.('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
     root.querySelectorAll('[data-play]').forEach(b => { setPlayIcon(b); b.addEventListener('click', e => { e.stopPropagation(); flow.send('toggle'); }); });
-    root.querySelectorAll('[data-prev]').forEach(b => { b.innerHTML = flow.icon('prev', +(b.dataset.size || 18), 2, '이전 곡'); b.title = '이전 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('prev'); }); });
-    root.querySelectorAll('[data-next]').forEach(b => { b.innerHTML = flow.icon('next', +(b.dataset.size || 18), 2, '다음 곡'); b.title = '다음 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('next'); }); });
-    root.querySelectorAll('[data-like]').forEach(b => { b.innerHTML = flow.icon('heart', +(b.dataset.size || 18), 2, '좋아요'); b.title = '좋아요'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('like'); }); });
+    root.querySelectorAll('[data-prev]').forEach(b => { b.innerHTML = flow.icon('prev', +(b.dataset.size || 18), 2, '이전 곡'); b.ariaLabel = '이전 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('prev'); }); });
+    root.querySelectorAll('[data-next]').forEach(b => { b.innerHTML = flow.icon('next', +(b.dataset.size || 18), 2, '다음 곡'); b.ariaLabel = '다음 곡'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('next'); }); });
+    root.querySelectorAll('[data-like]').forEach(b => { b.innerHTML = flow.icon('heart', +(b.dataset.size || 18), 2, '좋아요'); b.ariaLabel = '좋아요'; b.addEventListener('click', e => { e.stopPropagation(); flow.send('like'); }); });
     root.querySelectorAll('[data-mute]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); toggleMute(); }));
     showMute();
     root.querySelectorAll('.seek').forEach(bindSeek);
@@ -305,42 +307,65 @@
   };
 
   // Drag along a bar: calls move(fraction) while dragging and end(fraction) on release.
-  const dragBar = (bar, move, end) => {
+  const dragBar = (bar, move, end, cancel) => {
     bar.addEventListener('mousedown', e => {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      cancelDrag?.();
       const r = bar.getBoundingClientRect();
       const frac = x => Math.max(0, Math.min(1, (x - r.left) / r.width));
       bar.classList.add('dragging');
-      move(frac(e.clientX), true);
-      const mm = ev => move(frac(ev.clientX));
+      move(frac(e.clientX), true, r);
+      const mm = ev => move(frac(ev.clientX), false, r);
       const mu = ev => {
         window.removeEventListener('mousemove', mm, true);
         window.removeEventListener('mouseup', mu, true);
+        window.removeEventListener('blur', mu);
+        window.removeEventListener('pointercancel', mu);
         bar.classList.remove('dragging');
-        end(frac(ev.clientX));
+        cancelDrag = null;
+        if (ev?.type === 'mouseup') end(frac(ev.clientX));
+        else cancel();
+        fire('barEnd');
       };
+      cancelDrag = mu;
       window.addEventListener('mousemove', mm, true);
       window.addEventListener('mouseup', mu, true);
+      window.addEventListener('blur', mu);
+      window.addEventListener('pointercancel', mu);
     });
   };
 
+  let previewFrame;
+  function cancelPreview() {
+    if (preview == null) return;
+    cancelAnimationFrame(previewFrame);
+    previewFrame = preview = null;
+    flow.preview();
+    updateClock(P.position(), true);
+  }
+
   function bindSeek(bar) {
-    dragBar(bar, (f, start) => {
+    dragBar(bar, (f, start, r) => {
       if (!P.song?.duration || (!start && preview == null)) return;
       preview = f;
       updateClock(P.position(), true);
+      previewFrame ??= requestAnimationFrame(() => {
+        previewFrame = null;
+        const ms = preview * P.song.duration;
+        flow.preview(r.left + preview * r.width, r.top, flow.time(ms), P.engines[0]?.previewAt(ms) || '');
+      });
     }, f => {
       if (preview == null) return;
-      preview = null;
+      cancelPreview();
       const s = P.song;
       const ms = f * s.duration;
       s.position = ms; s.at = Date.now();
       flow.send('seek', { ms });
       P.engines.forEach(e => { e.index = -2; });
       P.kick(true);
-    });
+    }, cancelPreview);
   }
 
   let volDragging = false, volSendTimer = 0, lastVolumeSent = 0;
@@ -366,6 +391,10 @@
       P.volume = v;
       showLevel(v);
       flow.send('volume', { value: v });
+    }, () => {
+      clearTimeout(volSendTimer);
+      volDragging = false;
+      showLevel(P.volume);
     });
   }
 
@@ -374,20 +403,23 @@
    * Space = play/pause, ←/→ = 5 s back/forward, Ctrl or Shift + ←/→ = previous/next song,
    * ↑/↓ = volume ±5, L = like, M = mute.
    */
-  P.enableKeys = (when = () => true) => document.addEventListener('keydown', e => {
-    if (!when() || e.target.closest?.('input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
-    const k = e.key;
-    let done = true;
-    if (k === ' ' || k === 'Spacebar') { if (!e.repeat) flow.send('toggle'); }
-    else if (k === 'ArrowLeft') { if (e.ctrlKey || e.shiftKey) { if (!e.repeat) flow.send('prev'); } else P.seekTo(P.position() - 5000); }
-    else if (k === 'ArrowRight') { if (e.ctrlKey || e.shiftKey) { if (!e.repeat) flow.send('next'); } else P.seekTo(P.position() + 5000); }
-    else if (k === 'ArrowUp' && !e.ctrlKey) P.volumeBy(5);
-    else if (k === 'ArrowDown' && !e.ctrlKey) P.volumeBy(-5);
-    else if (e.code === 'KeyL' && !e.ctrlKey && !e.repeat) flow.send('like');
-    else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) toggleMute();
-    else done = false;
-    if (done) e.preventDefault(); // also stops Space from pressing a focused button again
-  }, true);
+  P.enableKeys = (when = () => true) => {
+    P.keysEnabled = true;
+    document.addEventListener('keydown', e => {
+      if (!when() || e.target.closest?.('input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
+      const k = e.key;
+      let done = true;
+      if (k === ' ' || k === 'Spacebar') { if (!e.repeat) flow.send('toggle'); }
+      else if (k === 'ArrowLeft') { if (e.ctrlKey || e.shiftKey) { if (!e.repeat) flow.send('prev'); } else P.seekTo(P.position() - 5000); }
+      else if (k === 'ArrowRight') { if (e.ctrlKey || e.shiftKey) { if (!e.repeat) flow.send('next'); } else P.seekTo(P.position() + 5000); }
+      else if (k === 'ArrowUp' && !e.ctrlKey) P.volumeBy(5);
+      else if (k === 'ArrowDown' && !e.ctrlKey) P.volumeBy(-5);
+      else if (e.code === 'KeyL' && P.song?.isPear && !e.ctrlKey && !e.repeat) flow.send('like');
+      else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) toggleMute();
+      else done = false;
+      if (done) e.preventDefault(); // also stops Space from pressing a focused button again
+    }, true);
+  };
 
   P.volumeBy = d => {
     // Flow counts the step from its own value (a screen may have been asleep and missed a change); this only

@@ -66,6 +66,7 @@
   .meta span { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
   .ctl { display: flex; align-items: center; gap: 14px; }
   .ctl .play { width: 34px; height: 34px; border-radius: 17px; background: #fff; color: #1A1020; }
+  .ctl .play:hover { transform: scale(1.05); }
   .ctl button:not(.play):hover { opacity: .75; }
   .heart.liked { color: #FF5A7A; } .heart.liked svg { fill: #FF5A7A; }
   .vol { display: flex; align-items: center; gap: 8px; color: var(--sub); }
@@ -77,16 +78,16 @@
 <div class="win" id="win">
   <div id="bg"></div>
   <div class="tb" id="tb">
-    <button class="b" id="home" title="메인 메뉴"></button>
-    <button class="b" id="gear" title="설정"></button>
+    <button class="b" id="home" aria-label="메인 메뉴"></button>
+    <button class="b" id="gear" aria-label="설정"></button>
     <span class="sep"></span>
-    <div class="seg" id="seg"><button data-mode="A" title="A 감상형">A</button><button data-mode="B" title="B 작업형">B</button><button data-mode="C" title="C 게임형">C</button><button data-mode="D" title="D 숨김">D</button></div>
+    <div class="seg" id="seg"><button data-mode="A" aria-label="A 감상형">A</button><button data-mode="B" aria-label="B 작업형">B</button><button data-mode="C" aria-label="C 게임형">C</button><button data-mode="D" aria-label="D 숨김">D</button></div>
     <div class="grow" id="grab"></div>
-    <button class="b pb" id="panelBtn" title="음악 패널 (대기열 · 둘러보기 · 내 음악)"></button>
+    <button class="b pb" id="panelBtn" aria-label="음악 패널 (대기열 · 둘러보기 · 내 음악)"></button>
     <span class="sep"></span>
-    <button class="b" id="lock" title="위치 잠금"></button>
-    <button class="b" id="pin" title="항상 위에"></button>
-    <button class="b x" id="close" title="닫기"></button>
+    <button class="b" id="lock" aria-label="위치 잠금"></button>
+    <button class="b" id="pin" aria-label="항상 위에"></button>
+    <button class="b x" id="close" aria-label="닫기"></button>
   </div>
   <div class="content">
     <aside class="side">
@@ -98,7 +99,7 @@
   <div class="player">
     <div class="progress"><span class="pcur">0:00</span><div class="bar seek"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
     <div class="row">
-      <div class="cv" id="cv" title="메인 메뉴"></div>
+      <div class="cv" id="cv" aria-label="메인 메뉴"></div>
       <div class="meta"><b id="title">재생 중인 곡 없음</b><span id="artist"></span></div>
       <div class="vol"><button data-mute data-size="14"></button><div class="bar volbar"><div class="vfill"></div></div></div>
       <div class="ctl"><button data-prev data-size="18"></button><button class="play" data-play data-size="16"></button><button data-next data-size="18"></button><button class="heart" data-like data-size="17"></button></div>
@@ -119,13 +120,13 @@
   $('home').innerHTML = flow.icon('home', 16, 2);
   $('panelBtn').innerHTML = flow.icon('layers', 14, 2.2) + '<span>음악</span>';
   $('panelBtn').addEventListener('click', () => flow.send('panel'));
-  flow.on('panel', m => { $('panelBtn').classList.toggle('on', !!m.value); $('panelBtn').title = m.value ? '음악 패널 닫기' : '음악 패널 (대기열 · 둘러보기 · 내 음악)'; });
+  flow.on('panel', m => { $('panelBtn').classList.toggle('on', !!m.value); $('panelBtn').ariaLabel = m.value ? '음악 패널 닫기' : '음악 패널 (대기열 · 둘러보기 · 내 음악)'; });
   P.followAppearance();
   $('gear').innerHTML = flow.icon('gear', 16, 2);
   $('pin').innerHTML = flow.icon('pin', 16, 2);
   $('close').innerHTML = flow.icon('close', 15, 2.2);
   let locked = false;
-  const setLock = on => { locked = on; $('lock').innerHTML = flow.icon(on ? 'lock' : 'unlock', 16, 2); $('lock').classList.toggle('on', on); $('lock').title = on ? '위치 잠금 풀기' : '위치 잠금'; regions(); };
+  const setLock = on => { locked = on; $('lock').innerHTML = flow.icon(on ? 'lock' : 'unlock', 16, 2); $('lock').classList.toggle('on', on); $('lock').ariaLabel = on ? '위치 잠금 풀기' : '위치 잠금'; regions(); };
 
   const SIZES = { small: 24, normal: 30, large: 38 };
   const cfg = () => {

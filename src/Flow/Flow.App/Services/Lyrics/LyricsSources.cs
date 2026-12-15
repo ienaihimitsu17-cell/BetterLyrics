@@ -10,7 +10,7 @@ using Lyricify.Lyrics.Searchers;
 namespace Flow.Services.Lyrics;
 
 /// <summary>What we know about the song we look lyrics up for.</summary>
-internal sealed record SongQuery(string Key, string Title, string CleanTitle, string Artist, string MainArtist, string Album, double DurationMs, string? VideoId = null);
+internal sealed record SongQuery(string Key, string Title, string CleanTitle, string Artist, string MainArtist, string Album, double DurationMs, string? VideoId = null, bool Automatic = false);
 
 internal interface ILyricsSource
 {
@@ -147,21 +147,18 @@ internal sealed class QQSource : ILyricsSource
     public async Task<List<LyricsResult>> SearchAsync(SongQuery q, int max, CancellationToken ct)
     {
         var found = await SearcherHelper.QQMusicSearcher.SearchForResults(LibQuery.Track(q));
-        var list = new List<LyricsResult>();
-        foreach (var r in found.OfType<QQMusicSearchResult>().Take(max))
+        return await LibQuery.Download(q, found.OfType<QQMusicSearchResult>().Take(max), async r =>
         {
-            ct.ThrowIfCancellationRequested();
             var resp = await ProviderHelper.QQMusicApi.GetLyricsAsync(r.Id);
-            if (string.IsNullOrWhiteSpace(resp?.Lyrics)) continue;
+            if (string.IsNullOrWhiteSpace(resp?.Lyrics)) return null;
             // QRC lines look like "[1234,567]word(1234,100)…"; otherwise it is plain LRC.
             var isQrc = Regex.IsMatch(resp.Lyrics, @"^\[\d+,\d+\]", RegexOptions.Multiline);
             var data = isQrc ? QrcParser.Parse(resp.Lyrics) : LrcParser.Parse(resp.Lyrics);
             var lines = LyricsConvert.FromData(data, q.DurationMs, timedEnds: isQrc);
             if (lines.Count == 0) lines = LyricsConvert.FromData(LrcParser.Parse(resp.Lyrics), q.DurationMs);
             lines = LyricsConvert.Attach(lines, resp.Trans, romanization: false);
-            if (lines.Count > 0) list.Add(LyricsConvert.Make(q, Id, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines));
-        }
-        return list;
+            return lines.Count == 0 ? null : LyricsConvert.Make(q, Id, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines);
+        }, ct);
     }
 }
 
@@ -173,14 +170,8 @@ internal sealed class NeteaseSource : ILyricsSource
     public async Task<List<LyricsResult>> SearchAsync(SongQuery q, int max, CancellationToken ct)
     {
         var found = await SearcherHelper.NeteaseSearcher.SearchForResults(LibQuery.Track(q));
-        var list = new List<LyricsResult>();
-        foreach (var r in found.OfType<NeteaseSearchResult>().Take(max))
-        {
-            ct.ThrowIfCancellationRequested();
-            var res = await Fetch(q, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs);
-            if (res != null) list.Add(res);
-        }
-        return list;
+        return await LibQuery.Download(q, found.OfType<NeteaseSearchResult>().Take(max),
+            r => Fetch(q, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs), ct);
     }
 
     public async Task<LyricsResult?> Fetch(SongQuery q, string id, string title, string artist, double? durationMs)
@@ -213,15 +204,14 @@ internal sealed class KugouSource : ILyricsSource
     public async Task<List<LyricsResult>> SearchAsync(SongQuery q, int max, CancellationToken ct)
     {
         var found = await SearcherHelper.KugouSearcher.SearchForResults(LibQuery.Track(q));
-        var list = new List<LyricsResult>();
-        foreach (var r in found.OfType<KugouSearchResult>().Take(max))
+        return await LibQuery.Download(q, found.OfType<KugouSearchResult>().Take(max), async r =>
         {
-            ct.ThrowIfCancellationRequested();
             var search = await ProviderHelper.KugouApi.GetSearchLyrics(hash: r.Hash);
             var c = search?.Candidates?.FirstOrDefault();
-            if (c == null) continue;
+            if (c == null) return null;
+            ct.ThrowIfCancellationRequested();
             var krc = await Lyricify.Lyrics.Decrypter.Krc.Helper.GetLyricsAsync(c.Id, c.AccessKey);
-            if (string.IsNullOrWhiteSpace(krc)) continue;
+            if (string.IsNullOrWhiteSpace(krc)) return null;
             var lines = LyricsConvert.FromData(KrcParser.Parse(krc), q.DurationMs, timedEnds: true);
             try
             {
@@ -230,9 +220,8 @@ internal sealed class KugouSource : ILyricsSource
                     lines = lines.Select((l, i) => string.IsNullOrWhiteSpace(tr[i]) ? l : l with { Tr = tr[i] }).ToList();
             }
             catch (Exception) { }
-            if (lines.Count > 0) list.Add(LyricsConvert.Make(q, Id, r.Hash, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines));
-        }
-        return list;
+            return lines.Count == 0 ? null : LyricsConvert.Make(q, Id, r.Hash, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines);
+        }, ct);
     }
 }
 
@@ -313,6 +302,35 @@ internal sealed class LocalSource : ILyricsSource
 
 internal static class LibQuery
 {
+    // At most three hits. A failed second or third download mustn't discard a good first match.
+    public static async Task<List<LyricsResult>> Download<T>(SongQuery q, IEnumerable<T> hits, Func<T, Task<LyricsResult?>> fetch, CancellationToken ct)
+    {
+        var requests = hits.Select(async hit =>
+        {
+            ct.ThrowIfCancellationRequested();
+            try { return await fetch(hit).WaitAsync(ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Log.Write($"lyrics candidate: {typeof(T).Name} failed: {ex.Message}");
+                return null;
+            }
+        }).ToArray();
+        // Don't lose a perfect KRC/YRC/QRC to a stalled alternate cut. Manual searches
+        // still collect the full list in provider order.
+        if (q.Automatic)
+        {
+            var waiting = requests.ToList();
+            while (waiting.Count > 1)
+            {
+                var completed = await Task.WhenAny(waiting);
+                waiting.Remove(completed);
+                if (await completed is { WordSynced: true, Score: >= .999 } hit && LyricsService.Fit(hit, q) == "맞음"
+                    && !LyricsService.IsRomanized(hit, q) && LyricsService.ScriptBonus(hit, q) >= 0) return [hit];
+            }
+        }
+        return (await Task.WhenAll(requests)).OfType<LyricsResult>().ToList();
+    }
+
     public static TrackMultiArtistMetadata Track(SongQuery q) => new()
     {
         Title = q.CleanTitle,

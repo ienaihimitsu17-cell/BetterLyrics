@@ -149,8 +149,8 @@ internal sealed partial class FlowApp
                 S.LyricsHideCredits = B();
                 if (_lyrics?.Result != null) SendLyrics(_lyrics);
                 break;
-            case "lyricsCache": S.LyricsCache = B(); break;
-            case "clearCache": LyricsService.ClearCache(); break;
+            case "lyricsCache": S.LyricsCache = B(); if (!S.LyricsCache) Lyrics.ForgetNext(); break;
+            case "clearCache": Lyrics.ForgetNext(); LyricsService.ClearCache(); break;
             // 단축키
             case "hotkey":
                 var action = msg.GetProperty("action").GetString() ?? "";

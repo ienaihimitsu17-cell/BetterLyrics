@@ -8,26 +8,48 @@ namespace Flow;
 // Lyric searches, page updates, timing offsets and manual choices.
 internal sealed partial class FlowApp
 {
-    async Task LoadLyricsAsync(NowPlaying song, TrackContext track)
+    LyricsService.Search? _search;
+
+    async Task LoadLyricsAsync(NowPlaying song, TrackContext track, bool refining = false)
     {
         _lyricsCts?.Cancel();
         var cts = _lyricsCts = new CancellationTokenSource();
-        SendLyrics(LyricsState.Loading(song.Key));
+        if (!refining)
+        {
+            _search?.Cancel();
+            _search = null;
+            if (!song.IsPear) Lyrics.ForgetNext();
+            SendLyrics(LyricsState.Loading(song.Key));
+        }
+        _search = Lyrics.Begin(song, _search);
+        var finished = false;
+        void Show(LyricsState state)
+        {
+            if (finished || !Current(track) || cts.IsCancellationRequested) return;
+            if (_lyrics?.Status == state.Status && _lyrics?.Result?.Source == state.Result?.Source &&
+                _lyrics?.Result?.CandidateId == state.Result?.CandidateId) return;
+            if (state.Result is { } r)
+                Log.Write($"lyrics displayed: {r.Source} after {(DateTime.UtcNow - _songStarted).TotalMilliseconds:0}ms for {song.Title}");
+            SendLyrics(state);
+        }
         try
         {
-            // Normally identification wins within one local round trip. Never
-            // hold the other sources up for a slow Pear authorization dialog.
-            if (song.IsPear && song.VideoId == null) await Task.Delay(450, cts.Token);
-            var found = await Lyrics.GetAsync(song, cts.Token);
-            if (!Current(track) || cts.IsCancellationRequested) return;
-            SendLyrics(found);
+            var found = await Lyrics.GetAsync(song, cts.Token, _search, state => UiThread.Run(() => Show(state)));
+            Show(found);
+            if (Current(track) && !cts.IsCancellationRequested && song.VideoId != null)
+            {
+                // A disk hit can win while the provisional name-based search is still running.
+                _search?.Cancel();
+                _search = null;
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Log.Write($"lyrics failed: {ex}");
-            if (Current(track) && !cts.IsCancellationRequested) SendLyrics(LyricsState.None(song.Key));
+            if (_lyrics?.Result == null) Show(LyricsState.None(song.Key));
         }
+        finally { finished = true; }
     }
 
     // Selection indices belong to one cleaned set of lines. Offset deltas don't invalidate them.
@@ -110,7 +132,18 @@ internal sealed partial class FlowApp
             .Where(l => l.t >= 0 && !string.IsNullOrWhiteSpace(l.text) && l.text != "♪").ToArray() ?? [];
         var pos = Media.PositionNow() + LyricsOffset(_lyricsKey);
         var line = selected ?? lines.LastOrDefault(l => l.t <= pos)?.index;
-        fix.Post(new { type = "syncState", revision = _lyricsRevision, lines, line, offset = Lyrics.OffsetFor(_lyricsKey) });
+        var current = _lyrics?.Result;
+        fix.Post(new
+        {
+            type = "syncState", revision = _lyricsRevision, lines, line, offset = Lyrics.OffsetFor(_lyricsKey),
+            status = _lyrics?.Status,
+            info = current == null ? null : new
+            {
+                key = $"{current.Source}|{current.CandidateId}",
+                name = LyricsSourceInfo.Name(current.Source), sync = current.SyncLabel,
+                fit = LyricsService.Fit(current, LyricsService.Query(Media.Current)),
+            },
+        });
     }
 
     public void AdjustSync(FixSurface fix, string type, JsonElement msg)
@@ -187,6 +220,8 @@ internal sealed partial class FlowApp
         var picked = Lyrics.Pick(song, source, id);
         if (picked.Status == "none") return; // the candidate is no longer available
         _lyricsCts?.Cancel();
+        _search?.Cancel();
+        _search = null;
         SendLyrics(picked);
     }
 

@@ -179,6 +179,15 @@
 
     /** data: the 'lyrics' message from Flow ({status, lines, synced, offset}) */
     set(data) {
+      // A better timed source can arrive while the user is reading ahead. Anchor
+      // that view to a timestamp, since the new version may split the lines differently.
+      let anchor;
+      if (this.browse && this.synced && data?.synced && data.key && data.key === this.key) {
+        const cur = Math.max(0, this.index);
+        const row = Math.min(this.lines.length - 1, this.rowAt(this.browse.y, cur));
+        anchor = { time: this.lines[row].t, top: this.topAt(row, cur) - this.browse.y };
+      }
+      this.key = data?.key;
       this.lines = (data && data.lines) || [];
       this.synced = !!(data && data.synced);
       this.status = !data ? 'empty' : data.status === 'ok' ? (this.lines.length ? null : 'none') : data.status;
@@ -187,6 +196,12 @@
       this.gaps = this.synced && !this.status ? interludes(this.lines) : [];
       this.stack.classList.remove('in-gap', 'gap-static');
       this.build();
+      if (anchor && !this.plain) {
+        const row = Math.max(0, this.find(anchor.time, 0));
+        this.browse = { y: this.tops[row] - anchor.top };
+        this.stack.classList.add('browsing');
+        this.armReturn(2600);
+      }
     }
 
     setOffset(ms) { this.offset = ms || 0; this.index = -2; }
@@ -246,7 +261,7 @@
         const back = document.createElement('button');
         back.className = 'lyr-back';
         back.innerHTML = (flow.icon ? flow.icon('chev', 12, 2.6) : '') + '지금 가사로';
-        back.title = '지금 부르는 줄로 돌아가기';
+        back.ariaLabel = '지금 부르는 줄로 돌아가기';
         back.addEventListener('click', e => { e.stopPropagation(); this.endBrowse(); });
         back.addEventListener('mousedown', e => e.preventDefault());
         s.append(back);
@@ -322,11 +337,19 @@
       }
     }
 
+    // Drag previews use the actual timestamp and the same verified gaps as playback.
+    previewAt(ms) {
+      if (this.plain) return '';
+      const pos = ms + this.offset;
+      const i = this.find(pos, 0);
+      return pos >= this.gaps[i]?.start ? '간주' : this.lines[i]?.text || '';
+    }
+
     /** Line under the position, with a small lead so the change lands on the beat. */
-    find(pos) {
+    find(pos, lead = LEAD) {
       const L = this.lines;
       let lo = 0, hi = L.length - 1, ans = -1;
-      while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m].t <= pos + LEAD) { ans = m; lo = m + 1; } else hi = m - 1; }
+      while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m].t <= pos + lead) { ans = m; lo = m + 1; } else hi = m - 1; }
       const gap = this.gaps[ans];
       return gap && pos >= gap.start ? gap.next - 1 : ans;
     }

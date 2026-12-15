@@ -28,7 +28,12 @@
   .sync .lb { flex: 1; flex-direction: column; align-items: start; line-height: 1.45; }
   .sync .lb svg { vertical-align: middle; margin-left: 4px; transform: rotate(90deg); transition: transform .25s ease; }
   .tuning .lb svg { transform: rotate(-90deg); }
-  .tuning .sh, .tuning .list, .tuning .none { display: none; }
+  .current { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .current b { color: var(--sub); margin-right: 2px; }
+  .current .source, .cand .src { overflow: hidden; text-overflow: ellipsis; }
+  .current .source { flex: 1; }
+  .current .tag { flex: none; }
+  .tuning .current, .tuning .sh, .tuning .list, .tuning .none { display: none; }
   .sync .lb b { font-size: 13px; display: block; }
   .sync .lb span { font-size: 10.5px; color: var(--dim); }
   .sync button.st { width: 32px; height: 32px; border-radius: 10px; background: rgba(255,255,255,.1); }
@@ -59,8 +64,9 @@
   .cand { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 9px 11px; border-radius: 12px; background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); text-align: left; }
   .cand:hover { background: rgba(255,255,255,.1); }
   .cand.on { background: rgba(255,122,89,.13); box-shadow: inset 0 0 0 1.5px #FF7A59; }
-  .cand .r1 { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+  .cand .r1 { white-space: nowrap; display: flex; align-items: center; gap: 6px; font-size: 11px; }
   .cand .src { font-weight: 900; }
+  .cand .r1 :is(.tag,.m) { flex: none; }
   .tag { padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.1); color: var(--sub); font-weight: 700; font-size: 10px; }
   .tag.word { background: rgba(64,201,121,.2); color: #94E8B4; }
   .tag.line { background: rgba(91,123,217,.22); color: #B5C6FF; }
@@ -84,6 +90,10 @@
   body.light .cand.on { background: rgba(255,122,89,.10); box-shadow: inset 0 0 0 1.5px #FF7A59; }
   body.light .sync button.st { background: rgba(36,22,31,.07); }
   body.light .tag { background: rgba(36,22,31,.07); }
+  body.light .tag.bad { background: #ff6b6b26; color: #ac302f; }
+  body.light .none.on { color: #ac4226; }
+  body.light .list::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
+  body.light .sync button.st:hover { background: rgba(36,22,31,.13); }
   body.light .tag.word { background: rgba(47,158,91,.14); color: #1F7A45; }
   body.light .tag.line { background: rgba(91,123,217,.14); color: #3C58B0; }
   body.light .none { background: rgba(36,22,31,.04); }
@@ -93,24 +103,25 @@
 </head>
 <body>
 <div class="pop" id="pop">
-  <div class="hd"><span class="ic" id="penIc"></span><div class="tx"><b>가사가 안 맞아요?</b><span id="song">재생 중인 곡 없음</span></div><button class="x" id="x" title="닫기"></button></div>
+  <div class="hd"><span class="ic" id="penIc"></span><div class="tx"><b>가사가 안 맞아요?</b><span id="song">재생 중인 곡 없음</span></div><button class="x" id="x" aria-label="닫기"></button></div>
+  <div class="current" id="current"><b>지금 가사</b><span class="source" id="source"></span><span class="tag" id="timing" hidden></span><span class="tag" id="fit" hidden></span></div>
   <div class="sync">
     <button class="lb" id="disclose" aria-expanded="false" aria-controls="tune"><b>싱크 맞추기<i id="arrow"></i></b><span>이 곡만 · 0.1초씩</span></button>
-    <button class="st" id="minus" title="0.1초 늦게"></button>
+    <button class="st" id="minus" aria-label="0.1초 늦게"></button>
     <div class="val zero" id="val">0.0초</div>
-    <button class="st" id="plus" title="0.1초 빠르게"></button>
+    <button class="st" id="plus" aria-label="0.1초 빠르게"></button>
   </div>
   <section class="tune" id="tune" hidden>
     <div class="selection">
-      <button id="linePrev" title="이전 줄"></button>
+      <button id="linePrev" aria-label="이전 줄"></button>
       <div><small id="lineNumber"></small><b id="line"></b></div>
-      <button id="lineNext" title="다음 줄"></button>
+      <button id="lineNext" aria-label="다음 줄"></button>
     </div>
     <p id="guide">줄을 고르고 노래에서 이 줄이 시작될 때 눌러 주세요.<br>가사가 늦으면 +, 빠르면 −로 조절해요.</p>
     <button id="tap"></button>
-    <div class="actions"><button id="undo" disabled>되돌리기</button><button id="reset" title="이 곡의 조절값만 0으로">초기화</button></div>
+    <div class="actions"><button id="undo" disabled>되돌리기</button><button id="reset" aria-label="이 곡의 조절값만 0으로">초기화</button></div>
   </section>
-  <div class="sh"><span>다른 가사 고르기</span><button id="research" title="저장된 선택을 지우고 다시 찾기"></button></div>
+  <div class="sh"><span>다른 가사 고르기</span><button id="research" aria-label="저장된 선택을 지우고 다시 찾기"></button></div>
   <div class="list" id="list"><div class="empty"><div class="spin"></div>가사를 찾는 중이에요…</div></div>
   <button class="none" id="none">가사 없이 보기</button>
 </div>
@@ -147,7 +158,7 @@
     const line = lines[selected];
     $('lineNumber').textContent = line ? (selected + 1) + ' / ' + lines.length + '줄' : '';
     $('line').textContent = line?.text || '시간 정보가 있는 가사가 필요해요';
-    $('line').title = line?.text || '';
+    $('line').ariaLabel = line?.text || '';
     $('linePrev').disabled = !selected;
     $('lineNext').disabled = selected >= lines.length - 1;
     $('tap').disabled = !line;
@@ -167,7 +178,23 @@
     $('val').classList.toggle('zero', offset === 0);
     $('reset').disabled = !offset;
   };
+  const timingClass = sync => sync === '글자 싱크' ? 'word' : sync === '줄 싱크' ? 'line' : '';
   flow.on('syncState', m => {
+    const info = m.info;
+    $('source').textContent = info?.name || (m.status === 'loading' ? '찾는 중…' : m.status === 'hidden' ? '가사 없이 보기' : '가사 없음');
+    $('timing').hidden = $('fit').hidden = !info;
+    if (info) {
+      $('timing').className = 'tag ' + timingClass(info.sync);
+      $('timing').textContent = info.sync;
+      $('fit').className = 'tag ' + (info.fit === '맞음' ? 'word' : info.fit === '다름' ? 'bad' : '');
+      $('fit').textContent = '곡 길이 ' + info.fit;
+    }
+    current = info?.key || (m.status === 'hidden' ? 'none' : '');
+    $('none').classList.toggle('on', current === 'none');
+    $('list').querySelectorAll('.cand').forEach(b => {
+      const c = items[b.dataset.i];
+      b.classList.toggle('on', current === c.source + '|' + c.id);
+    });
     lines = m.lines || [];
     revision = m.revision;
     select(lines.findIndex(l => l.index === m.line));
@@ -186,7 +213,7 @@
   flow.on('candidates', m => {
     items = m.items || [];
     $('list').innerHTML = items.length ? items.map((c, i) => {
-      const tagClass = c.sync === '글자 싱크' ? 'word' : c.sync === '줄 싱크' ? 'line' : '';
+      const tagClass = timingClass(c.sync);
       return `<button class="cand${current === c.source + '|' + c.id ? ' on' : ''}" data-i="${i}">
         <span class="r1"><span class="src">${flow.esc(c.sourceName)}</span><span class="tag ${tagClass}">${flow.esc(c.sync)}</span>${c.translation ? '<span class="tag">번역</span>' : ''}${c.fit === '맞음' ? '<span class="tag word">길이 맞음</span>' : c.fit === '다름' ? '<span class="tag bad">다른 버전</span>' : ''}<span class="m">${c.match}% 일치</span></span>
         <span class="first">${flow.esc(c.first || '(첫 줄 없음)')}</span>
@@ -239,12 +266,12 @@
       flow.emit({ type: 'offset', value, undo: undo != null });
     };
     flow.emit({ type: 'song', title: '밤양갱', position: 23700, duration: 146000, playing: false, at: Date.now(), isPear: true });
-    flow.emit({ type: 'syncState', revision: 1, offset: 500, line: 1, lines: [
+    flow.emit({ type: 'syncState', info: { key: 'QQ|123', name: 'QQ뮤직', sync: '글자 싱크', fit: '맞음' }, revision: 1, offset: 500, line: 1, lines: [
       { index: 0, t: 21000, text: '떠나는 길에 니가 내게 말했지' }, { index: 1, t: 24000, text: '아 그러니까 내 말은' }, { index: 2, t: 28000, text: '딱 한 가지뿐이었어' }] });
     flow.emit({ type: 'fixState', title: '밤양갱 · 비비 (BIBI)', offset: 500, current: 'QQ|123', loading: true });
     flow.emit({ type: 'visible', value: true });
     setTimeout(() => flow.emit({ type: 'candidates', items: [
-      { source: 'QQ', sourceName: 'QQ 음악', id: '123', title: '밤양갱', artist: 'BIBI', first: '떠나는 길에 니가 내게 말했지', sync: '글자 싱크', translation: true, match: 96 },
+      { source: 'QQ', sourceName: 'QQ뮤직', id: '123', title: '밤양갱', artist: 'BIBI', first: '떠나는 길에 니가 내게 말했지', sync: '글자 싱크', translation: true, match: 96 },
       { source: 'Netease', sourceName: '넷이즈', id: '9', title: '밤양갱', artist: 'BIBI', first: '아 그러니까 내 말은', sync: '글자 싱크', translation: false, match: 92 },
       { source: 'LrcLib', sourceName: 'LRCLIB', id: '77', title: 'Bam Yang Gang', artist: 'BIBI', first: '떠나는 길에 니가 내게 말했지', sync: '줄 싱크', translation: false, match: 81 }] }), 400);
   }

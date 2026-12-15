@@ -72,7 +72,7 @@ internal sealed partial class FlowApp
         if (changed)
         {
             _lyricsKey = now.Key;
-            _ = LoadLyricsAsync(now, track);
+            _ = LoadLyricsAsync(now, track, refining);
             if (_fix is { IsShown: true }) _ = LoadCandidatesAsync(_fix);
             if (now.IsPear)
             {
