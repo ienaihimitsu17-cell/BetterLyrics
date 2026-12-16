@@ -219,6 +219,7 @@
     current = m.current || '';
     showOffset(m.offset);
     $('none').classList.toggle('on', current === 'none');
+    items = [];
     if (m.loading) $('list').innerHTML = '<div class="empty"><div class="spin"></div>가사를 찾는 중이에요…</div>';
   });
   flow.on('candidates', m => {
@@ -250,9 +251,9 @@
   };
   hold($('minus'), -100);
   hold($('plus'), 100);
-  $('list').addEventListener('click', e => { const c = e.target.closest('.cand'); if (c) { const it = items[+c.dataset.i]; flow.send('pick', { source: it.source, id: it.id }); } });
-  $('none').addEventListener('click', () => flow.send('none'));
-  $('research').addEventListener('click', () => flow.send('research'));
+  $('list').addEventListener('click', e => { const c = e.target.closest('.cand'); if (c) { const it = items[+c.dataset.i]; flow.send('pick', { revision, source: it.source, id: it.id }); } });
+  $('none').addEventListener('click', () => flow.send('none', { revision }));
+  $('research').addEventListener('click', () => flow.send('research', { revision }));
   $('x').addEventListener('click', () => flow.send('close'));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('tune').hidden) flow.send('close'); else disclose(false); } });
 

@@ -62,6 +62,7 @@ internal sealed record LyricsResult(
     IReadOnlyList<LyricLine> Lines,
     double Score)
 {
+    public string? CacheOrder { get; init; }
     [JsonIgnore] public bool HasTranslation => Lines.Any(l => !string.IsNullOrEmpty(l.Tr));
     [JsonIgnore] public string SyncLabel => WordSynced ? "글자 싱크" : Synced ? "줄 싱크" : "싱크 없음";
 }

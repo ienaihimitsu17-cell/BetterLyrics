@@ -161,10 +161,17 @@ internal sealed partial class FlowApp
                 var order = v.EnumerateArray().Select(x => Enum.TryParse<LyricsSource>(x.GetString(), out var s) ? s : (LyricsSource?)null).OfType<LyricsSource>().Distinct().ToList();
                 foreach (var s in LyricsSourceInfo.DefaultOrder) if (!order.Contains(s)) order.Add(s);
                 S.LyricsOrder = order;
+                Lyrics.ForgetNext();
                 break;
             case "lyricsSource":
                 if (Enum.TryParse<LyricsSource>(msg.GetProperty("source").GetString(), out var src) && src != LyricsSource.AppleMusic)
-                { if (B()) S.LyricsEnabled.Add(src); else S.LyricsEnabled.Remove(src); }
+                {
+                    if (B()) S.LyricsEnabled.Add(src); else S.LyricsEnabled.Remove(src);
+                    Lyrics.ForgetNext();
+                    if (_lyrics?.Status == "loading" || (!B() && (_lyrics?.Result?.Source == src || _search != null)))
+                        _ = LoadLyricsAsync(Media.Current, _track);
+                    if (_fix is { IsShown: true }) _ = LoadCandidatesAsync(_fix);
+                }
                 break;
             case "lyricsGlobalOffset":
                 S.LyricsGlobalOffset = Math.Clamp((int)Math.Round(msg.GetProperty("value").GetDouble() / 100) * 100, -3000, 3000);
@@ -177,7 +184,7 @@ internal sealed partial class FlowApp
                 if (_lyrics?.Result != null) SendLyrics(_lyrics);
                 break;
             case "lyricsCache": S.LyricsCache = B(); if (!S.LyricsCache) Lyrics.ForgetNext(); break;
-            case "clearCache": Lyrics.ForgetNext(); LyricsService.ClearCache(); break;
+            case "clearCache": Lyrics.ForgetNext(); Lyrics.ClearCache(); break;
             // 단축키
             case "hotkey":
                 var action = msg.GetProperty("action").GetString() ?? "";

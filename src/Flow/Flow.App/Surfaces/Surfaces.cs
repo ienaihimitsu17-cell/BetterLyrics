@@ -1086,9 +1086,12 @@ internal sealed class FixSurface : WebSurface
         switch (type)
         {
             case "offset" or "tapSync" or "resetOffset" or "undoOffset": _app.AdjustSync(this, type, msg); break;
-            case "pick": _app.PickLyrics(Str("source") ?? "", Str("id") ?? ""); Hide(); break;
-            case "none": _app.PickLyrics("none", ""); Hide(); break;
-            case "research": _app.ResearchLyrics(); Hide(); break;
+            case "pick" or "none" or "research":
+                if (!_app.CurrentFix(this, msg)) return;
+                if (type == "research") _app.ResearchLyrics();
+                else if (!_app.PickLyrics(type == "none" ? "none" : Str("source") ?? "", Str("id") ?? "")) return;
+                Hide();
+                break;
             case "close": Hide(); break;
             default: _app.HandlePlayback(type, msg); break; // Space, arrows, M, L work here too
         }

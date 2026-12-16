@@ -14,6 +14,7 @@ internal sealed partial class LyricsService
     readonly Dictionary<LyricsSource, ILyricsSource> _sources;
     readonly Dictionary<string, List<LyricsResult>> _candidates = [];
     readonly Dictionary<string, int> _cacheEpoch = [];
+    int _cleared, _candidateRequest;
     Prefs _prefs;
     Timer? _offsetSave;
 
@@ -185,7 +186,7 @@ internal sealed partial class LyricsService
         if (pick == "none") return Task.FromResult(LyricsState.Hidden(song.Key));
         var order = EnabledSources().ToArray();
         int epoch;
-        lock (_cacheEpoch) epoch = _cacheEpoch.GetValueOrDefault(song.Key);
+        lock (_cacheEpoch) epoch = _cacheEpoch.GetValueOrDefault(song.Key, _cleared);
         // A predicted title alone isn't proof of the recording. Give only that case
         // a short grace period to claim the warm results before duplicating requests.
         var predicted = song.VideoId == null && _next?.Song.Key == song.Key;
@@ -195,7 +196,9 @@ internal sealed partial class LyricsService
             using var registration = search == null ? ct.Register(jobs.Cancel) : default;
             var q = Query(song);
             if (pick != null && await FromPickAsync(q, pick, ct) is { } picked) return new LyricsState(q.Key, picked, "ok");
-            if (!jobs.Fresh && FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached && !IsRomanized(cached, q))
+            if (!jobs.Fresh && FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached &&
+                cached.Key == q.Key && order.Contains(cached.Source) && cached.CacheOrder == string.Join(",", order) &&
+                !IsRomanized(cached, q))
                 return new LyricsState(q.Key, cached, "ok");
             if (predicted) await Task.Delay(200, ct);
             return await FindAsync(q, song.RecordingKey, jobs, order, epoch, preview, ct);
@@ -243,7 +246,7 @@ internal sealed partial class LyricsService
         ct.ThrowIfCancellationRequested();
         if (shown == null) return LyricsState.None(q.Key);
         Log.Write($"lyrics: {shown.Source} ({shown.SyncLabel}, match {shown.Score:0.00}, length {Fit(shown, q)}) for {q.Title}");
-        if (FlowSettings.Current.LyricsCache) WriteCache(shown, recording, epoch, ct);
+        if (FlowSettings.Current.LyricsCache) WriteCache(shown with { CacheOrder = string.Join(",", order) }, recording, epoch, ct);
         return new LyricsState(q.Key, shown, "ok");
     }
 
@@ -301,8 +304,11 @@ internal sealed partial class LyricsService
     public async Task<List<LyricsResult>> CandidatesAsync(NowPlaying song, CancellationToken ct)
     {
         var order = EnabledSources().ToArray();
+        var request = ++_candidateRequest;
         var all = await Task.Run(() => CandidatesAsync(Query(song), order, ct), ct);
         ct.ThrowIfCancellationRequested();
+        if (request != _candidateRequest) throw new OperationCanceledException();
+        _candidates.Clear();
         _candidates[song.RecordingKey] = all;
         return all;
     }
@@ -356,7 +362,7 @@ internal sealed partial class LyricsService
         if (_prefs.Picks.Remove(key)) SavePrefs();
         lock (_cacheEpoch)
         {
-            _cacheEpoch[key] = _cacheEpoch.GetValueOrDefault(key) + 1;
+            _cacheEpoch[key] = _cacheEpoch.GetValueOrDefault(key, _cleared) + 1;
             try { File.Delete(CacheFile(song.RecordingKey)); } catch (Exception) { }
         }
     }
@@ -515,7 +521,7 @@ internal sealed partial class LyricsService
             tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(r, Json));
             lock (_cacheEpoch)
-                if (!ct.IsCancellationRequested && epoch == _cacheEpoch.GetValueOrDefault(r.Key))
+                if (!ct.IsCancellationRequested && epoch == _cacheEpoch.GetValueOrDefault(r.Key, _cleared))
                     File.Move(tmp, path, overwrite: true);
         }
         catch (Exception ex) { Log.Write($"lyrics cache write failed: {ex.Message}"); }
@@ -528,8 +534,13 @@ internal sealed partial class LyricsService
         catch (Exception) { return 0; }
     }
 
-    public static void ClearCache()
+    public void ClearCache()
     {
+        lock (_cacheEpoch)
+        {
+            _cleared = _cacheEpoch.Values.DefaultIfEmpty(_cleared).Max() + 1;
+            _cacheEpoch.Clear();
+        }
         try { foreach (var f in Directory.EnumerateFiles(CacheFolder, "*.json")) if (!f.EndsWith(".pick.json")) File.Delete(f); }
         catch (Exception ex) { Log.Write($"cache clear failed: {ex.Message}"); }
     }

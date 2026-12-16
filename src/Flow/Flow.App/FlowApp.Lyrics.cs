@@ -146,10 +146,14 @@ internal sealed partial class FlowApp
         });
     }
 
+    public bool CurrentFix(FixSurface fix, JsonElement msg) =>
+        fix == _fix && fix.IsShown && msg.TryGetProperty("revision", out var revision) &&
+        revision.TryGetInt32(out var n) && n == _lyricsRevision && _lyrics?.Key == Media.Current.Key &&
+        !string.IsNullOrEmpty(Media.Current.Title);
+
     public void AdjustSync(FixSurface fix, string type, JsonElement msg)
     {
-        if (!fix.IsShown || !msg.TryGetProperty("revision", out var revision) || revision.GetInt32() != _lyricsRevision ||
-            _lyrics?.Key != Media.Current.Key || string.IsNullOrEmpty(Media.Current.Title)) return;
+        if (!CurrentFix(fix, msg)) return;
         var before = Lyrics.OffsetFor(_lyricsKey);
         switch (type)
         {
@@ -213,16 +217,17 @@ internal sealed partial class FlowApp
         });
     }
 
-    public void PickLyrics(string source, string id)
+    public bool PickLyrics(string source, string id)
     {
         var song = Media.Current;
-        if (string.IsNullOrEmpty(song.Title)) return;
+        if (string.IsNullOrEmpty(song.Title)) return false;
         var picked = Lyrics.Pick(song, source, id);
-        if (picked.Status == "none") return; // the candidate is no longer available
+        if (picked.Status == "none") return false; // the candidate is no longer available
         _lyricsCts?.Cancel();
         _search?.Cancel();
         _search = null;
         SendLyrics(picked);
+        return true;
     }
 
     public void ResearchLyrics()
