@@ -82,6 +82,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     DateTime _firstZero;
     bool _fadeCancelled, _fadeReading;
     int _pauseTicks, _pausedSamples;
+    public event Action<FadeRecovery?>? RecoveryChanged;
     public FadeRecovery? Recovery { get; private set; } = recovery is { From: > 0 and <= 100, Output: >= 0 } && recovery.Output < recovery.From ? recovery : null;
     public bool Fading { get; private set; }
     public Func<bool>? SameProcess { get; init; }
@@ -174,7 +175,10 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         ObservedAt = DateTime.UtcNow;
         _sentMute = report.Muted;
         if (Recovery != null && report.Level is int actual && actual != Recovery.Output)
+        {
             Recovery = null;
+            RecoveryChanged?.Invoke(null);
+        }
         Display(report.Muted && Recovery != null ? Recovery.From : report.Level, report.Muted);
     }
 
@@ -312,6 +316,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         if (target >= limit) return;
         Fading = true;
         Recovery = new(from, target);
+        RecoveryChanged?.Invoke(Recovery);
         await RequestAsync(Kind.Fade, target, false);
     }
 
@@ -543,6 +548,8 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         }
         // Only the current operation's settled sample can replace the optimistic display.
         Observe(report);
+        if (!mismatch && op.Kind is (Kind.Level or Kind.Preview) && report.Level != null)
+            RecoveryChanged?.Invoke(null);
         if (mismatch)
         {
             Divergences++;

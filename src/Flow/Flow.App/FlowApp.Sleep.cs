@@ -7,7 +7,7 @@ internal sealed partial class FlowApp
 {
     // After the chosen time (or at the end of this song) the music fades out over a few seconds and pauses;
     // the volume is then put back, so the next play starts as loud as before.
-    string? _pauseSource;
+    string? _pauseSource, _sleepSource;
     const double SleepFadeSeconds = 8;
 
     /// <summary>minutes &gt; 0: after that long; -1: when this song ends; 0: off.</summary>
@@ -16,6 +16,7 @@ internal sealed partial class FlowApp
         _volume.EndFade(cancelWait: true);
         _sleepEndOfSong = minutes < 0;
         _sleepAt = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
+        _sleepSource = Media.Current.Source;
         _sleepPlayback = _track.Playback;
         Log.Write(minutes == 0 ? "sleep timer off" : minutes < 0 ? "sleep timer: end of this song" : $"sleep timer: {minutes} min");
         PushSleep();
@@ -45,8 +46,14 @@ internal sealed partial class FlowApp
         double left;
         if (_sleepEndOfSong)
         {
+            if (now.Source.Length == 0) return; // transient session gap
+            if (now.Source != _sleepSource)
+            {
+                SetSleep(0);
+                return;
+            }
             if (_track.Playback != _sleepPlayback) left = 0; // the next song already began: stop right away
-            else left = now.DurationMs > 0 ? (now.DurationMs - Media.PositionNow()) / 1000 : double.MaxValue;
+            else left = now.DurationMs > 0 ? (now.DurationMs - Media.PositionNow()) / 1000 / now.Rate : double.MaxValue;
         }
         else left = (_sleepAt!.Value - DateTime.UtcNow).TotalSeconds;
 

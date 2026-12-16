@@ -144,7 +144,14 @@ internal sealed partial class FlowApp
         {
             if (!_quitting && !_volume.Pending) _ = _volume.RefreshAsync();
         };
-        S.InterruptedFade = null;
+        _volume.RecoveryChanged += recovery =>
+        {
+            if (S.InterruptedFade == recovery) return;
+            S.InterruptedFade = recovery;
+            // A mixer gain survives a crash. Save the matching restore guard before lowering it.
+            if (recovery != null) FlowSettings.SaveNow();
+            else FlowSettings.Save();
+        };
         _volume.Changed += ShowVolume;
         _volume.Confirmed += level => { S.LastVolume = level; FlowSettings.Save(); };
 
@@ -162,7 +169,7 @@ internal sealed partial class FlowApp
         _tray.LeftClick += ShowHome;
         _tray.RightClick += ShowTrayMenu;
 
-        Startup.Apply(S.StartWithWindows);
+        if (!FlowSettings.SaveBlocked) Startup.Apply(S.StartWithWindows);
 
         Media.Changed += now => OnSongChanged(now);
         Media.ArtworkChanged += SendSong;
@@ -178,11 +185,14 @@ internal sealed partial class FlowApp
 
         if (!_autostart)
         {
-            if (!S.FirstRunDone) OpenFirstRun();
+            if (!FlowSettings.SaveBlocked && !S.FirstRunDone) OpenFirstRun();
             else OpenHome(true);
         }
 
-        if (S.PearWithFlow) EnsurePear();
+        // Unknown preferences are not consent to launch or stop a separate app.
+        if (FlowSettings.SaveBlocked && Screens.Available)
+            Toast?.Pop(Screens.Roles().Work, S.ToastPosition, "설정을 읽지 못해 변경 사항을 저장하지 않아요");
+        if (!FlowSettings.SaveBlocked && S.PearWithFlow) EnsurePear();
         else Pear.Connection.RefreshProcess();
 
         // YouTube Music's own lyrics: found by the playing video (from Pear), so they are always this recording
@@ -255,7 +265,6 @@ internal sealed partial class FlowApp
         _volumeTimer?.Dispose();
         _volume.Player(false, false, false);
         _volumeProcess?.Dispose();
-        S.InterruptedFade = _volume.Recovery;
         _syncTimer?.Dispose();
         _hotkeys?.Release();
         _tray?.Dispose();
@@ -263,7 +272,7 @@ internal sealed partial class FlowApp
         Lyrics.FlushOffsets();
         FlowSettings.SaveNow();
 
-        if (S.PearWithFlow && PearProcess.IsRunning())
+        if (!FlowSettings.SaveBlocked && S.PearWithFlow && PearProcess.IsRunning())
         {
             // Ask Pear to quit; if its API isn't up (e.g. it was just started) or it doesn't listen, close it.
             try { await Pear.QuitAsync().WaitAsync(TimeSpan.FromSeconds(2)); } catch (Exception) { }

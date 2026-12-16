@@ -41,6 +41,15 @@ internal sealed class MediaService
 
     GlobalSystemMediaTransportControlsSessionManager? _manager;
     GlobalSystemMediaTransportControlsSession? _session;
+    int _selection, _published;
+    // The worker can already see a different session (even of the same app) while
+    // the user is still looking at the previous one.
+    GlobalSystemMediaTransportControlsSession? CommandSession()
+    {
+        var session = _session;
+        try { return Volatile.Read(ref _selection) == _published && session?.SourceAppUserModelId == Current.Source ? session : null; }
+        catch (Exception) { return null; }
+    }
     CancellationTokenSource? _cover;
     IRandomAccessStreamReference? _thumbnail;
     int _coverGeneration, _identifiedCover, _appliedCover;
@@ -176,6 +185,7 @@ internal sealed class MediaService
             _session.PlaybackInfoChanged -= OnSessionEvent;
             _session.TimelinePropertiesChanged -= OnSessionEvent;
         }
+        Interlocked.Increment(ref _selection);
         _session = next;
         if (_session != null)
         {
@@ -250,10 +260,13 @@ internal sealed class MediaService
                 if (Interlocked.Exchange(ref _pickQueued, 0) == 1) PickSession();
                 var metadata = Interlocked.Exchange(ref _metadataQueued, 0) != 0;
                 var started = Stopwatch.GetTimestamp();
+                var selection = _selection;
                 var (now, thumb) = await ReadAsync();
                 var tags = Stopwatch.GetElapsedTime(started);
                 UiThread.Run(() =>
                 {
+                    if (selection != Volatile.Read(ref _selection)) return;
+                    _published = selection;
                     if (now.MetadataKey != Current.MetadataKey) Log.Trace($"media: tags {tags.TotalMilliseconds:0}ms");
                     Publish(now, metadata, thumb);
                 });
@@ -350,7 +363,7 @@ internal sealed class MediaService
         {
             try
             {
-                var session = _session;
+                var session = CommandSession();
                 if (session == null || session.SourceAppUserModelId != Current.Source) return false;
                 return session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused;
             }
@@ -360,7 +373,7 @@ internal sealed class MediaService
 
     public async Task PauseAsync()
     {
-        var session = _session;
+        var session = CommandSession();
         try
         {
             if (session == null || session.SourceAppUserModelId != Current.Source || IsPaused) return;
@@ -369,13 +382,13 @@ internal sealed class MediaService
         catch (Exception ex) { Log.Write($"sleep timer: pause failed: {ex.Message}"); }
     }
 
-    public async Task TogglePlayAsync() { if (_session != null) await _session.TryTogglePlayPauseAsync(); }
-    public async Task NextAsync() { if (_session != null) await _session.TrySkipNextAsync(); }
-    public async Task PreviousAsync() { if (_session != null) await _session.TrySkipPreviousAsync(); }
+    public async Task TogglePlayAsync() { if (CommandSession() is { } session) await session.TryTogglePlayPauseAsync(); }
+    public async Task NextAsync() { if (CommandSession() is { } session) await session.TrySkipNextAsync(); }
+    public async Task PreviousAsync() { if (CommandSession() is { } session) await session.TrySkipPreviousAsync(); }
     int _seek;
     public async Task SeekAsync(double ms)
     {
-        var session = _session;
+        var session = CommandSession();
         var request = ++_seek;
         var key = Current.MetadataKey;
         try
@@ -388,7 +401,7 @@ internal sealed class MediaService
         }
         catch (Exception ex) { Log.Trace($"seek: {ex.Message}"); }
         // Roll back the optimistic WebView seek even when Windows sends no event.
-        if (request == _seek && session == _session && key == Current.MetadataKey)
+        if (request == _seek && session == CommandSession() && key == Current.MetadataKey)
         {
             Changed?.Invoke(Current);
             Refresh();
