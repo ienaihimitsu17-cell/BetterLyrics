@@ -76,7 +76,7 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
     public event Action? Diverged;
 
     Operation? _pending;
-    long _id, _read;
+    long _id, _read, _poll = -1;
     bool _writing, _sentMute, _everReported, _playing;
     DateTime _startupUntil, _trackChanged;
     DateTime _firstZero;
@@ -192,8 +192,11 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
         var generation = Generation;
         for (var i = 0; ; i++)
         {
-            var read = ++_read;
+            // Dropping an overlapping poll must not invalidate the only real sample.
+            if (_poll == _read) return;
+            var read = _poll = ++_read;
             var r = (await ReadAsync(refresh: Recovery == null && !AwaitingPause)).Value;
+            if (_poll == read) _poll = -1;
             if (read != _read || generation != Generation) return;
             if (r is { } report && Valid(report))
             {
@@ -423,8 +426,11 @@ internal sealed class VolumeController(IVolumeTransport pear, int? saved, bool c
                     }
                     if (!op.LevelSent && op.Level is int target)
                     {
-                        op.LevelSent = true;
                         ok = await pear.SetVolumeAsync(target);
+                        op.LevelSent = ok;
+                        // A queued mute can reuse a completed write, never a pending or failed one.
+                        if (ok && _pending is { Kind: Kind.Mute } next && next.Generation == op.Generation && next.Level == target)
+                            next.LevelSent = true;
                     }
                     // A lower target must reach Pear before an unmute. Never toggle
                     // after a failed level write, or after a newer request took over.
