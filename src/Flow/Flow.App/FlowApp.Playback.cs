@@ -15,7 +15,7 @@ internal sealed partial class FlowApp
         public readonly string Key = key;
         public readonly long Playback = playback;
         public readonly CancellationTokenSource Lifetime = new();
-        public int Probe, LikeRequest, QueueRequest, RelatedRequest;
+        public int Probe, LikeRequest, QueueRequest, QueueRevision, RelatedRequest;
         public bool UpNextBusy, UpNextShown;
         public NextBanner? Banner;
         public PearClient.SongRef? Info;

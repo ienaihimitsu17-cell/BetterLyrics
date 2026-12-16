@@ -135,6 +135,7 @@
     flow.player.on('song', (_, changed) => {
       if (changed) document.getElementById('upnext').classList.remove('on');
     });
+    flow.on('clearNext', () => document.getElementById('upnext').classList.remove('on'));
     flow.on('upnext', m => {
       const el = document.getElementById('upnext');
       document.getElementById('unT').textContent = [m.title, m.artist].filter(Boolean).join(' · ');

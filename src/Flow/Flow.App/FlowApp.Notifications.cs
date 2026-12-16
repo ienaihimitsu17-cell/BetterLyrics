@@ -65,21 +65,22 @@ internal sealed partial class FlowApp
     void UpNextTick()
     {
         var track = _track;
-        if (track.UpNextShown || track.UpNextBusy || !CanShowNext(track)) return;
+        if (_editingQueue || track.UpNextShown || track.UpNextBusy || !CanShowNext(track)) return;
         if (Media.Current.DurationMs - Media.PositionNow() >= 7000) _ = ShowUpNextAsync(track);
     }
 
     async Task ShowUpNextAsync(TrackContext track)
     {
+        var revision = track.QueueRevision;
         track.UpNextBusy = true;
         try
         {
             var n = await Pear.NextSongAsync();
-            if (!CanShowNext(track)) return;
+            if (track.QueueRevision != revision || !CanShowNext(track)) return;
             if (n == null || string.IsNullOrEmpty(n.Image))
             {
                 var queued = await NextFromQueueAsync();
-                if (!CanShowNext(track)) return;
+                if (track.QueueRevision != revision || !CanShowNext(track)) return;
                 n ??= queued ?? _nextSong;
                 if (queued?.Image is { Length: > 0 } image && n != null && queued.VideoId == n.VideoId) n = n with { Image = image };
             }
@@ -95,7 +96,7 @@ internal sealed partial class FlowApp
             if (_island is { Persistent: true, IsShown: true } || !track.UpNextShown)
             {
                 var island = await ReadyAsync(Island);
-                if (island == null || !CanShowNext(track)) return;
+                if (island == null || track.QueueRevision != revision || !CanShowNext(track)) return;
                 var screen = FlyoutScreen();
                 if (!Screens.Available || Covered(screen)) return;
                 island.Flash(new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 }, screen);

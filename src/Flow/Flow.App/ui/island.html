@@ -297,6 +297,12 @@
     // A Pear readback must never change a Windows speaker notification.
     if (flash === 'vol' && volumeSource === 'pear') paintVolume(m);
   });
+  flow.on('clearNext', () => {
+    if (flash !== 'next' || $('next').classList.contains('found')) return;
+    clearTimeout(flashTimer);
+    flash = null;
+    render();
+  });
   flow.on('flash', m => {
     if (m.kind === 'pear') {
       notice = { state: m.state, ms: m.ms || (m.state === 'Connected' ? 2000 : 8500) };

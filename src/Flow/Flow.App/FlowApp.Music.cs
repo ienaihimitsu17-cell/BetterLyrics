@@ -135,13 +135,14 @@ internal sealed partial class FlowApp
 
     async Task RefreshNextAsync(TrackContext track)
     {
+        var revision = track.QueueRevision;
         // Queue and like-state don't need the current recording's video id.
         await Task.Delay(1500);
-        if (!Current(track)) return;
+        if (!Current(track) || revision != track.QueueRevision) return;
         var next = await Pear.NextSongAsync();
-        if (!Current(track)) return;
+        if (!Current(track) || revision != track.QueueRevision) return;
         next ??= await NextFromQueueAsync();
-        if (!Current(track)) return;
+        if (!Current(track) || revision != track.QueueRevision) return;
         _nextSong = next;
         PrefetchLyrics(next);
         if (_home is { IsShown: true }) _home.Post(NextMessage());
@@ -256,7 +257,8 @@ internal sealed partial class FlowApp
             return;
         }
         // An earlier read can arrive during the edit and unlock obsolete indices.
-        ++_track.QueueRequest;
+        var track = _track;
+        ++track.QueueRequest;
         _editingQueue = true;
         try
         {
@@ -264,6 +266,17 @@ internal sealed partial class FlowApp
             try { ok = await action(); } catch (Exception) { }
             if (!ok) to.Post(new { type = "toast", text = "Pear가 그 요청을 받지 않았어요" });
             else if (success != null) to.Post(new { type = "toast", text = success });
+            if (ok && Current(track))
+            {
+                ++track.QueueRevision;
+                track.Banner = null;
+                track.UpNextShown = false;
+                _nextSong = null;
+                Lyrics.ForgetNext();
+                if (_home is { IsShown: true }) _home.Post(NextMessage());
+                Broadcast(new { type = "clearNext" });
+                _ = RefreshNextAsync(track);
+            }
             await Task.Delay(350);
         }
         finally { _editingQueue = false; }
@@ -296,13 +309,25 @@ internal sealed partial class FlowApp
     }
 
     /// <summary>내 음악: liked songs, saved playlists and albums.</summary>
-    public async Task SendLibraryAsync(WebSurface to)
+    Task? _library;
+    WebSurface? _libraryTarget;
+    public Task SendLibraryAsync(WebSurface to)
+    {
+        if (_libraryTarget == to && _library is { IsCompleted: false }) return _library;
+        _libraryTarget = to;
+        return _library = LoadLibraryAsync(to);
+    }
+
+    async Task LoadLibraryAsync(WebSurface to)
     {
         var pl = Pear.BrowseAsync("FEmusic_liked_playlists");
         var al = Pear.BrowseAsync("FEmusic_liked_albums");
         MusicPage? p = null, a = null;
         try { p = await pl; } catch (Exception) { }
         try { a = await al; } catch (Exception) { }
+        if (_libraryTarget != to) return;
+        _libraryTarget = null;
+        if (to.IsClosed) return;
         object[] Items(MusicPage? page) => page?.Shelves.SelectMany(sh => sh.Items)
             .Where(i => i.BrowseId != null && i.BrowseId != "VLLM" && i.PlaylistId != "LM").Take(60).Select(ItemJson).ToArray() ?? [];
         to.Post(new { type = "library", playlists = Items(p), albums = Items(a), error = p == null && a == null });

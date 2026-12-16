@@ -22,6 +22,7 @@
 
   // 다음 곡 (Flow sends it about 10 s before the end of a song)
   let upT = 0;
+  flow.on('clearNext', () => document.getElementById('upnext').classList.remove('on'));
   flow.on('upnext', m => {
     $('unT').textContent = [m.title, m.artist].filter(Boolean).join(' · ');
     $('unCv').style.backgroundImage = m.image ? `url("${String(m.image).replace(/"/g, '%22')}")` : '';

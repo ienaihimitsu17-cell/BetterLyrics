@@ -122,7 +122,12 @@ internal sealed class PearClient : IPearVolume
     public async Task<SongRef?> CurrentSongAsync() => await GetJsonAsync("/api/v1/song-info") is { } r ? ReadSong(r) : null;
     public async Task<SongRef?> NextSongAsync() => await GetJsonAsync("/api/v1/queue/next") is { } r ? ReadSong(r) : null;
 
-    public async Task<MusicPage?> SearchAsync(string query, string? filterParams = null, CancellationToken ct = default)
+    public Task<MusicPage?> SearchAsync(string query, string? filterParams = null, CancellationToken ct = default) =>
+        SearchSerialAsync(query, filterParams, ct).WaitAsync(ct);
+
+    // Pear broadcasts one untagged IPC result. Let a cancelled caller leave immediately,
+    // but drain a search already issued before allowing the next one onto that channel.
+    async Task<MusicPage?> SearchSerialAsync(string query, string? filterParams, CancellationToken ct)
     {
         var body = new Dictionary<string, string> { ["query"] = query.Trim() };
         if (!string.IsNullOrEmpty(filterParams)) body["params"] = filterParams;
@@ -130,7 +135,7 @@ internal sealed class PearClient : IPearVolume
         try
         {
             ct.ThrowIfCancellationRequested();
-            var reply = await PostJsonAsync("/api/v1/search", body);
+            var reply = await PostJsonAsync("/api/v1/search", body, ct);
             ct.ThrowIfCancellationRequested();
             return reply is { } r ? YtMusicParser.ParsePage(r) : null;
         }
@@ -323,21 +328,23 @@ internal sealed class PearClient : IPearVolume
         catch (JsonException) { return null; }
     }
 
-    async Task<JsonElement?> PostJsonAsync(string path, Dictionary<string, string> body)
+    async Task<JsonElement?> PostJsonAsync(string path, Dictionary<string, string> body, CancellationToken beforeSend = default)
     {
-        using var r = await SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), 15);
+        using var r = await SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), 15, beforeSend: beforeSend);
         if (r is not { IsSuccessStatusCode: true }) return null;
         try { using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); return doc.RootElement.Clone(); }
         catch (JsonException) { return null; }
     }
 
-    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3, CancellationToken ct = default)
+    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3, CancellationToken ct = default, CancellationToken beforeSend = default)
     {
         if (DateTime.UtcNow < _unreachableUntil) return null;
         var connection = _connection;
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var token = await TokenAsync(connection);
+            beforeSend.ThrowIfCancellationRequested();
+            var token = await TokenAsync(connection, beforeSend).WaitAsync(beforeSend);
+            beforeSend.ThrowIfCancellationRequested();
             if (ct.IsCancellationRequested || connection != _connection || token == null) return null;
             var revision = Connection.Revision;
             try
@@ -379,10 +386,10 @@ internal sealed class PearClient : IPearVolume
         return null;
     }
 
-    async Task<string?> TokenAsync(int connection)
+    async Task<string?> TokenAsync(int connection, CancellationToken waiting)
     {
         if (FlowSettings.Current.PearToken is { Length: > 0 } saved) return saved;
-        await _authLock.WaitAsync();
+        await _authLock.WaitAsync(waiting);
         var revision = Connection.Revision;
         try
         {
