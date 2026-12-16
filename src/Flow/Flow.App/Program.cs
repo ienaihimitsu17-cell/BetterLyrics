@@ -51,9 +51,9 @@ internal static partial class Program
 
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
-    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, nint hWnd, uint min, uint max);
+    [DllImport("user32.dll", EntryPoint = "GetMessageW", ExactSpelling = true)] static extern int GetMessage(out MSG msg, nint hWnd, uint min, uint max);
     [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG msg);
-    [DllImport("user32.dll")] static extern nint DispatchMessage(ref MSG msg);
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW", ExactSpelling = true)] static extern nint DispatchMessage(ref MSG msg);
     [DllImport("user32.dll")] static extern void PostQuitMessage(int code);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint FindWindow(string cls, string? title);
 }

@@ -54,7 +54,20 @@ internal static class MediaKeys
     {
         lock (Gate)
         {
-            if (_threadId != 0) PostThreadMessage(_threadId, 0x0012 /* WM_QUIT */, 0, 0);
+            if (_threadId != 0 && !PostThreadMessage(_threadId, 0x0012 /* WM_QUIT */, 0, 0))
+            {
+                Log.Write("media keys: stop post failed, retrying");
+                var owner = _worker;
+                var id = _threadId;
+                _ = Task.Run(async () =>
+                {
+                    for (int retry = 0; retry < 3 && owner?.IsAlive == true; retry++)
+                    {
+                        await Task.Delay(100);
+                        if (!owner.IsAlive || PostThreadMessage(id, 0x0012, 0, 0)) return;
+                    }
+                });
+            }
             _threadId = 0;
             _worker = null;
         }
@@ -91,12 +104,12 @@ internal static class MediaKeys
     [StructLayout(LayoutKind.Sequential)]
     struct MSG { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public int x, y; public uint reserved; }
 
-    [DllImport("user32.dll")] static extern bool PeekMessage(out MSG msg, nint hwnd, uint min, uint max, uint remove);
-    [DllImport("user32.dll")] static extern int GetMessage(out MSG msg, nint hwnd, uint min, uint max);
-    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint threadId, uint msg, nint wParam, nint lParam);
+    [DllImport("user32.dll", EntryPoint = "PeekMessageW", ExactSpelling = true)] static extern bool PeekMessage(out MSG msg, nint hwnd, uint min, uint max, uint remove);
+    [DllImport("user32.dll", EntryPoint = "GetMessageW", ExactSpelling = true)] static extern int GetMessage(out MSG msg, nint hwnd, uint min, uint max);
+    [DllImport("user32.dll", EntryPoint = "PostThreadMessageW", ExactSpelling = true)] static extern bool PostThreadMessage(uint threadId, uint msg, nint wParam, nint lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
 
-    [DllImport("user32.dll", SetLastError = true)] static extern nint SetWindowsHookEx(int idHook, HookProc proc, nint hMod, uint threadId);
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "SetWindowsHookExW", ExactSpelling = true)] static extern nint SetWindowsHookEx(int idHook, HookProc proc, nint hMod, uint threadId);
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32.dll")] static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern nint GetModuleHandle(string? name);
