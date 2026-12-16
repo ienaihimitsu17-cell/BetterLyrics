@@ -140,7 +140,7 @@ internal sealed partial class FlowApp
     /// <summary>The song after the current one in Pear's queue.</summary>
     async Task<PearClient.SongRef?> NextFromQueueAsync()
     {
-        var q = await Pear.QueueAsync();
+        var q = await Pear.QueueAsync(Media.Current.VideoId);
         return QueuedNext(q);
     }
 
@@ -174,7 +174,7 @@ internal sealed partial class FlowApp
     {
         var track = _track;
         var request = ++track.QueueRequest;
-        var q = await Pear.QueueAsync();
+        var q = await Pear.QueueAsync(Media.Current.VideoId);
         if (!to.IsShown || !Current(track) || request != track.QueueRequest) return;
         PrefetchLyrics(QueuedNext(q));
         to.Post(new

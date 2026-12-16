@@ -174,9 +174,6 @@
   body.light .sm-grid button.on { background: #24161F; color: #fff; }
   body.light .sm-off:hover { background: rgba(36,22,31,.06); }
 
-  /* next to the lyrics window: it already shows the song and the controls, so the queue comes first */
-  body.docked .np, body.docked .prog, body.docked .ctl, body.docked .mini { display: none !important; }
-  body.docked .tab[data-tab="now"] h3:first-of-type { margin-top: 8px; }
   .only-docked { display: none !important; }
   body.docked .only-docked { display: inline-flex !important; }
 
@@ -397,15 +394,16 @@
   });
   $('shuffle').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
   $('shuffle2').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
-  let queue = [], docked = false, lastQueue = null;
-  flow.on('docked', m => { docked = !!m.value; document.body.classList.toggle('docked', docked); if (lastQueue) flow.emit(lastQueue); });
+  let queue = [], queueError = false;
+  flow.on('docked', m => document.body.classList.toggle('docked', !!m.value));
   const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" aria-label="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" aria-label="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
   flow.on('queue', m => {
-    lastQueue = m;
+    queueError = !!m.error;
     queue = m.items || [];
     const cur = queue.findIndex(x => x.current);
-    const next = queue.slice(cur + 1, cur + 1 + (docked ? 12 : 3));
+    const next = queue.slice(cur + 1, cur + 4);
     $('upnext').innerHTML = m.error ? '<div class="msg">Pear에서 대기열을 받지 못했어요.</div>'
+      : queue.length && cur < 0 ? '<div class="msg">현재 곡을 찾지 못했어요. 전체 보기에서 확인해 주세요.</div>'
       : next.length ? next.map(it => qRow(it, queue.indexOf(it), false)).join('') : '<div class="msg">다음 곡이 없어요.</div>';
     if (view === 'queue') renderQueue();
   });
@@ -504,7 +502,9 @@
     if (view === 'list' && list) { const it = list.items[0]; flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null }); toast('전체 재생'); }
   });
   $('allQueue').addEventListener('click', () => { view = 'queue'; showView('이어서 재생', '끌어서 순서 바꾸기 · ×로 빼기'); $('vall').hidden = true; renderQueue(); flow.send('queue'); });
-  function renderQueue() { $('vbody').innerHTML = `<div class="qrows">${queue.map((it, i) => qRow(it, i, true)).join('')}</div>` || '<div class="msg">대기열이 비어 있어요.</div>'; }
+  function renderQueue() { $('vbody').innerHTML = queue.length
+      ? `<div class="qrows">${queue.map((it, i) => qRow(it, i, true)).join('')}</div>`
+      : `<div class="msg">${queueError ? 'Pear에서 대기열을 받지 못했어요.' : '대기열이 비어 있어요.'}</div>`; }
 
   // search
   let results = [];

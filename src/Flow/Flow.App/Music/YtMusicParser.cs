@@ -133,10 +133,11 @@ internal static partial class YtMusicParser
         return (related, artist);
     }
 
-    public static List<MusicItem> ParseQueue(JsonElement root)
+    public static List<MusicItem> ParseQueue(JsonElement root, string? videoId = null)
     {
         var result = new List<MusicItem>();
-        if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) return result;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("items", out var items) ||
+            items.ValueKind != JsonValueKind.Array) throw new JsonException("Missing queue items");
 
         var index = 0;
         foreach (var item in items.EnumerateArray())
@@ -163,6 +164,13 @@ internal static partial class YtMusicParser
             });
             index++;
         }
+        // A missing selected flag is ambiguous for repeated songs.
+        if (!string.IsNullOrEmpty(videoId) && !result.Any(i => i.IsCurrent))
+        {
+            var matches = result.Where(i => i.VideoId == videoId).Take(2).ToArray();
+            if (matches.Length == 1) matches[0].IsCurrent = true;
+        }
+        if (index > 0 && result.Count == 0) throw new JsonException("Unknown queue renderer");
         return result;
     }
 

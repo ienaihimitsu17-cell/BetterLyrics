@@ -40,7 +40,7 @@ public sealed class MusicItem
 
     /// <summary>Queue only: position in the queue and whether it is playing.</summary>
     public int QueueIndex { get; init; } = -1;
-    public bool IsCurrent { get; init; }
+    public bool IsCurrent { get; internal set; }
 
     public bool CanPlay => VideoId != null || PlaylistId != null;
     public bool CanOpen => Kind is MusicItemKind.Album or MusicItemKind.Playlist or MusicItemKind.Artist && BrowseId != null;

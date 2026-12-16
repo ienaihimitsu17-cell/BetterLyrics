@@ -145,13 +145,26 @@ internal sealed class PearClient : IPearVolume
     // ---- queue (이어서 재생) ----
 
     /// <summary>Pear's play queue; IsCurrent marks the song playing now.</summary>
-    public async Task<List<MusicItem>?> QueueAsync()
+    public async Task<List<MusicItem>?> QueueAsync(string? videoId = null)
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/queue", null, 6);
-        if (r is not { IsSuccessStatusCode: true }) return null;
-        if (r.StatusCode == HttpStatusCode.NoContent) return [];
-        try { using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); return YtMusicParser.ParseQueue(doc.RootElement); }
-        catch (JsonException) { return null; }
+        if (r is not { IsSuccessStatusCode: true } || r.StatusCode == HttpStatusCode.NoContent)
+        {
+            Log.Write($"queue: no data HTTP {(int?)r?.StatusCode}");
+            return null;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            var items = YtMusicParser.ParseQueue(root, videoId);
+            var cur = items.FindIndex(i => i.IsCurrent);
+            Log.Write($"queue: raw={root.GetProperty("items").GetArrayLength()} parsed={items.Count} current={cur} " +
+                $"autoPlaying={root.TryGetProperty("autoPlaying", out var auto) && auto.ValueKind == JsonValueKind.True} " +
+                $"continuation={root.TryGetProperty("continuation", out var more) && more.ValueKind == JsonValueKind.String}");
+            return items;
+        }
+        catch (JsonException) { Log.Write("queue: unexpected response"); return null; }
     }
 
     public async Task<bool> PlayQueueIndexAsync(int index)
