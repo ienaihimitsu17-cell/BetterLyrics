@@ -1,0 +1,18 @@
+/* Connection indicators use the surface's text and button colours. */
+.pc-mark { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #f4af40; }
+.pc-mark[data-tone=bad] { background: #fa6b69; }
+.pc-mark[data-tone=good] { background: #4bd48a; }
+.light .pc-mark { background: #db8209; }
+.light .pc-mark[data-tone=bad] { background: #da393b; }
+.light .pc-mark[data-tone=good] { background: #239b5b; }
+.pc-mark[data-tone=wait] { width: 14px; height: 14px; background: none; border: 2px solid var(--line); border-top-color: currentColor; }
+@keyframes pc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .flow-visible .on .pc-mark[data-tone=wait], .flow-visible .ph .pc-mark[data-tone=wait] { animation: pc-spin .85s linear infinite; }
+}
+.pc-buttons { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+.pc-buttons button, .pc-secondary { border-radius: 99px; padding: 0 13px; min-height: 30px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.pc-buttons .pc-main { color: #221927; background: #fff; }
+.light .pc-buttons .pc-main { color: #fff; background: #24161f; }
+.pc-secondary, .pc-cancel { color: var(--text); background: var(--surface); }
+.pc-buttons button:hover:not(:disabled), .pc-secondary:hover { box-shadow: inset 0 0 0 30px #8882; }

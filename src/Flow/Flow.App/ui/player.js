@@ -450,7 +450,7 @@
   P.enableKeys = (when = () => true) => {
     P.keysEnabled = true;
     document.addEventListener('keydown', e => {
-      if (!when() || e.target.closest?.('input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
+      if (!when() || e.target.closest?.('.pc-buttons, [data-pear], input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
       const k = e.key;
       let done = true;
       if (k === ' ' || k === 'Spacebar') { if (!e.repeat) flow.send('toggle'); }

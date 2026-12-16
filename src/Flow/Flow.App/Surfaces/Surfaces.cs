@@ -831,7 +831,9 @@ internal sealed class IslandSurface : WebSurface
     }
 
     object? _flash;
-    protected override void OnHidden() => _flash = null;
+    bool _repairButton;
+    protected override bool TakesKeysOnClick => _repairButton;
+    protected override void OnHidden() { _flash = null; _repairButton = false; }
 
     static FlowSettings S => FlowSettings.Current;
 
@@ -944,6 +946,7 @@ internal sealed class IslandSurface : WebSurface
                 if (list.Count == 0) list.Add((0, 0, 1, 1, 0)); // nothing to click: a 1-px corner (an empty region would mean "everything")
                 SetShape(list);
                 return;
+            case "pearButton": _repairButton = IsShown && msg.TryGetProperty("on", out var button) && button.ValueKind == JsonValueKind.True; return;
             case "idle": if (!_persistent) HideNow(); return; // the flyout is over
             case "cover": _app.TogglePanel(); return;
         }

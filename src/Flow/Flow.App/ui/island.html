@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <title>Flow 섬</title>
 <link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="pear.css">
 <style>
+  .connection { padding: 0 14px; gap: 11px; display: flex; align-items: center; justify-content: center; white-space: nowrap; font-size: 13px; font-weight: 750; }
+  .connection .pc-buttons { flex-wrap: nowrap; }
+  .connection .pc-buttons:has(button:not([hidden])) { margin-left: 3px; }
+  .connection .pc-buttons:not(:has(button:not([hidden]))) { display: none; }
+  .connection .pc-mark:not([data-tone=wait]) { box-shadow: 0 0 0 4px rgba(255,255,255,.09); }
+
   /* 섬: a small black pill at the top of the screen with the line being sung. Hover (or a media key, a volume
      change, the next song coming up) and it grows into a little player, then shrinks back. */
   /* positioned on whole pixels (no translate(-50%)): text stays sharp */
@@ -117,12 +124,18 @@
     <div class="bar"><div class="vf" id="vf"></div></div>
     <span class="n" id="vn">—</span>
   </div>
+  <div class="part connection" id="connection" inert>
+    <i class="pc-mark" id="statusMark" aria-hidden="true"></i>
+    <span id="statusText" role="status" aria-live="polite"></span>
+    <div class="pc-buttons" id="statusButtons"></div>
+  </div>
   <div class="part next" id="next">
     <div class="cv" id="ncv"></div>
     <div class="meta"><div class="k" id="nk">다음 곡</div><b id="nt"></b><span id="na"></span></div>
   </div>
 </div>
 <script src="flow.js"></script>
+<script src="pear.js"></script>
 <script src="player.js"></script>
 <script src="lyrics.js"></script>
 <script>
@@ -138,11 +151,40 @@
   // ---------- what shows ----------
   const SIZES = { pill: [300, 38], player: [420, 176], vol: [332, 48], next: [360, 62] };
   let persistent = false, hovering = false, flash = null, flashTimer = 0, lineWidth = 300;
-  const view = () => hovering ? 'player' : flash ? flash : persistent ? 'pill' : null;
+  // Direct input wins. A connection notice overlays the song without replacing
+  // its state, so the most recent song or still-live notification returns.
+  let notice, statusTimer, confirming = false;
+  const view = () => isl.querySelector('.bar.dragging') ? 'player'
+    : notice && (confirming || flash !== 'vol') ? 'connection'
+    : hovering ? 'player' : flash || (persistent ? 'pill' : null);
+  function dismissStatus() {
+    clearTimeout(statusTimer);
+    notice = null;
+    confirming = false;
+    render();
+  }
+  const statusButtons = flow.pear.controls($('statusButtons'), ask => {
+    if (!notice) return;
+    confirming = ask;
+    const info = flow.pear.info(notice.state);
+    $('statusText').textContent = ask ? 'API 서버를 켜고 Pear를 다시 시작할까요?' : info.title;
+    $('statusMark').dataset.tone = info.tone;
+    // The reserve and its shape must include the whole confirmation.
+    SIZES.connection = [Math.min(510, 58 + $('statusText').offsetWidth + $('statusButtons').offsetWidth), 46];
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(dismissStatus, ask ? 20000 : notice.ms);
+    render();
+  }, dismissStatus);
+  let buttonShown = false;
   function render() {
     const v = view();
+    const canRepair = v === 'connection' && !!flow.pear.info(notice.state).action;
+    if (buttonShown !== canRepair) flow.send('pearButton', { on: buttonShown = canRepair });
     isl.classList.toggle('gone', !v);
-    ['pill', 'player', 'vol', 'next'].forEach(p => $(p).classList.toggle('on', p === (v || 'pill')));
+    for (const p of ['pill', 'player', 'vol', 'next', 'connection']) {
+      $(p).classList.toggle('on', p === (v || 'pill'));
+      $(p).inert = p !== v;
+    }
     if (v === 'pill') lineWidth = pillWidth();
     const [w, h] = v === 'pill' ? [lineWidth, 38] : SIZES[v || 'pill'];
     isl.style.width = w + 'px'; isl.style.height = h + 'px';
@@ -226,7 +268,7 @@
     }, 350);
   }
   isl.addEventListener('mouseleave', leavePlayer);
-  P.on('barEnd', () => { if (!isl.matches(':hover')) leavePlayer(); });
+  P.on('barEnd', () => { if (notice) render(); if (!isl.matches(':hover')) leavePlayer(); });
   $('cv').addEventListener('click', () => flow.send('cover'));
   $('lyr').addEventListener('click', () => flow.send('openLyricsWindow'));
   $('plyr').addEventListener('click', () => flow.send('openLyricsWindow'));
@@ -255,6 +297,11 @@
     if (flash === 'vol' && volumeSource === 'pear') paintVolume(m);
   });
   flow.on('flash', m => {
+    if (m.kind === 'pear') {
+      notice = { state: m.state, ms: m.ms || (m.state === 'Connected' ? 2000 : 8500) };
+      statusButtons(m.state);
+      return;
+    }
     if (m.kind === 'volume' || m.kind === 'offset') {
       const offset = m.kind === 'offset';
       volumeSource = offset ? '' : m.source || 'pear';
@@ -294,6 +341,7 @@
   }
   P.on('visible', m => {
     document.body.classList.toggle('leaving', !m.value);
+    if (!m.value && notice) dismissStatus();
     if (m.value) { render(); pill.relayout(); big.relayout(); P.sync(); }
   });
 
