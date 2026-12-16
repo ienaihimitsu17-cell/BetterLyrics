@@ -170,7 +170,26 @@ internal sealed class FlowSettings
     // ---- 연결
     public int PearPort { get; set; } = 26538;
     /// <summary>Access token Pear hands out after the user allows Flow once. Local to this PC.</summary>
-    public string PearToken { get; set; } = "";
+    [JsonIgnore] public string PearToken { get; set; } = "";
+
+    // Disk only. Cache the protected value across frequent slider saves.
+    static string? _plain, _protected;
+    static void LoadToken(string text, FlowSettings loaded)
+    {
+        _plain = _protected = null;
+        using var doc = JsonDocument.Parse(text);
+        if (doc.RootElement.TryGetProperty("PearCredential", out var secret))
+        {
+            try
+            {
+                _protected = secret.GetString();
+                if (!string.IsNullOrEmpty(_protected)) loaded.PearToken = _plain = PearSecret.Unprotect(_protected);
+            }
+            catch (Exception) { Log.Write("Pear credential unavailable, approval required"); }
+        }
+        else if (doc.RootElement.TryGetProperty("PearToken", out var token) && token.ValueKind == JsonValueKind.String)
+            loaded.PearToken = token.GetString() ?? "";
+    }
     public bool PearWithFlow { get; set; } = true;
     public bool PearHidden { get; set; } = true;
     public bool PearOnly { get; set; } = true;
@@ -204,6 +223,7 @@ internal sealed class FlowSettings
                 var text = File.ReadAllText(FlowPaths.Settings);
                 var loaded = JsonSerializer.Deserialize<FlowSettings>(text, Json) ?? throw new JsonException();
                 loaded.Repair();
+                LoadToken(text, loaded);
                 Current = loaded;
                 return;
             }
@@ -312,7 +332,21 @@ internal sealed class FlowSettings
     static void Write(FlowSettings value)
     {
         if (SaveBlocked) return;
-        try { FlowPaths.WriteAtomic(FlowPaths.Settings, JsonSerializer.Serialize(value, Json)); }
+        try
+        {
+            var node = JsonSerializer.SerializeToNode(value, Json)!.AsObject();
+            if (value.PearToken.Length == 0) _plain = _protected = null;
+            else
+            {
+                if (_plain != value.PearToken)
+                {
+                    _protected = PearSecret.Protect(value.PearToken);
+                    _plain = value.PearToken;
+                }
+                node["PearCredential"] = _protected;
+            }
+            FlowPaths.WriteAtomic(FlowPaths.Settings, node.ToJsonString(Json));
+        }
         catch (Exception ex) { Log.Write($"settings save failed: {ex.Message}"); }
     }
 }
