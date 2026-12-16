@@ -167,7 +167,19 @@
     P.regions(drag, [...document.querySelectorAll('.tb button, .seg, .seek, .volbar, .cv, .ctl button')]);
   }
   const sizeClasses = () => { document.body.classList.toggle('narrow', innerWidth < 560); document.body.classList.toggle('wide', innerWidth >= 940); };
-  window.addEventListener('resize', () => { sizeClasses(); lyr.configure(cfg()); regions(); });
+  // Reuse the measured rows through native resize/glide frames. Wrap once at rest.
+  let resizeFrame = 0, reflowTimer = 0;
+  window.addEventListener('resize', () => {
+    if (resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      sizeClasses();
+      lyr.configure(cfg(), true);
+      regions();
+      clearTimeout(reflowTimer);
+      reflowTimer = setTimeout(() => { lyr.relayout(); regions(); }, 100);
+    });
+  });
   sizeClasses();
   setLock(false);
 

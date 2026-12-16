@@ -69,7 +69,7 @@ internal sealed partial class FlowApp
         ++_lyricsVersion;
         foreach (var s in Live)
         {
-            if (!s.IsShown || !s.IsReady || !UsesLyrics(s)) continue;
+            if (!s.Rendering || !UsesLyrics(s)) continue;
             // A delta only makes sense if this renderer received the preceding version.
             if (offset != null && s.LyricsVersion == _lyricsVersion - 1) s.Post(offset);
             else s.Post(_lastLyricsMessage ??= LyricsMessage(_lyrics!));

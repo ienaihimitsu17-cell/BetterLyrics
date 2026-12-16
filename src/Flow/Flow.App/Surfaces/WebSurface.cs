@@ -104,7 +104,9 @@ internal abstract partial class WebSurface
 
     public nint Hwnd { get; }
     public bool IsShown { get; private set; }
-    public bool Minimized => IsShown && IsIconic(Hwnd);
+    bool _minimized;
+    public bool Minimized => IsShown && (_minimized || IsIconic(Hwnd));
+    public bool Rendering => IsShown && !_minimized && IsReady;
     public bool IsClosed { get; private set; }
     public bool WasShown { get; private set; }
     public int LyricsVersion { get; set; }
@@ -178,7 +180,7 @@ internal abstract partial class WebSurface
             {
                 // A dead renderer must not leave a transparent window intercepting clicks.
                 ReleaseInput();
-                ShowWindow(Hwnd, Native.SW_HIDE);
+                if (!_minimized) ShowWindow(Hwnd, Native.SW_HIDE);
                 Wake();
                 _navigation = null;
                 Core!.Reload();
@@ -201,8 +203,12 @@ internal abstract partial class WebSurface
             _ready.TrySetResult();
             if (restore && IsShown && version == _visibilityVersion)
             {
-                Present(reloading: true);
-                if (version == _visibilityVersion) NotifyVisible(false);
+                if (_minimized) { SetVisible(false); SetMemoryLow(true); }
+                else
+                {
+                    Present(reloading: true);
+                    if (version == _visibilityVersion) NotifyVisible(false);
+                }
             }
         }
         catch (Exception ex)
@@ -422,7 +428,7 @@ internal abstract partial class WebSurface
 
     void NotifyVisible(bool animate)
     {
-        if (!IsShown || !IsReady) return;
+        if (!Rendering) return;
         if (_firstMessage != null && (this is WidgetSurface or HomeSurface or FirstRunSurface))
         {
             // ShowWindow preceded the compositor delay. Reassert the intended band
@@ -480,6 +486,7 @@ internal abstract partial class WebSurface
         ++_visibilityVersion;
         var was = IsShown;
         IsShown = false;
+        _minimized = false;
         HiddenSince ??= DateTime.UtcNow;
         ReleaseInput();
         if (!was) return;
@@ -912,7 +919,31 @@ internal abstract partial class WebSurface
                 Lost("its window was destroyed", destroying: true);
                 return false;
             case 0x0005: // WM_SIZE
-                if (wParam == 1 || _settingBounds) return false; // SIZE_MINIMIZED
+                if (wParam == 1) // SIZE_MINIMIZED: preserve the taskbar window, stop its page.
+                {
+                    if (IsShown && !_minimized)
+                    {
+                        _minimized = true;
+                        Post(new { type = "visible", value = false });
+                        SetVisible(false);
+                        SetMemoryLow(true);
+                    }
+                    return false;
+                }
+                if (_settingBounds) return false;
+                if (_minimized)
+                {
+                    _minimized = false;
+                    if (Rendering)
+                    {
+                        SetMemoryLow(false);
+                        OnShowing();
+                        KeepReachable();
+                        Reshown?.Invoke(this);
+                        SetVisible(true);
+                        NotifyVisible(false);
+                    }
+                }
                 ResizeBrowser();
                 OnBoundsChanged();
                 return false;

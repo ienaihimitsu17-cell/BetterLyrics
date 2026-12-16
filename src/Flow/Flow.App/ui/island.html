@@ -337,7 +337,7 @@
   // ---------- clicks only on the island (the rest of the window lets them through) ----------
   function sendShape(before) {
     const v = view();
-    if (!v) { flow.send('shape', { rects: [] }); return; }
+    if (!v) { if (!before) flow.send('shape', { rects: [] }); return; }
     const W = parseFloat(isl.style.width) || 300, H = parseFloat(isl.style.height) || 38;
     const bottom = document.body.classList.contains('bottom');
     const top = h => bottom ? innerHeight - 10 - h : 10;

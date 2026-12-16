@@ -8,7 +8,7 @@ internal sealed partial class FlowApp
 {
     void Broadcast(object message)
     {
-        foreach (var s in Live) if (s.IsShown && s.IsReady) s.Post(message);
+        foreach (var s in Live) if (s.Rendering) s.Post(message);
     }
 
     // Only the pages with a lyrics engine need the (potentially large) word timings.
