@@ -652,7 +652,7 @@ internal sealed class PanelSurface : WebSurface
             case "queuePlay": _ = _app.QueueActionAsync(this, () => _app.Pear.PlayQueueIndexAsync(Int("index"))); return;
             case "queueMove": _ = _app.QueueActionAsync(this, () => _app.Pear.MoveInQueueAsync(Int("from"), Int("to"))); return;
             case "queueRemove": _ = _app.QueueActionAsync(this, () => _app.Pear.RemoveFromQueueAsync(Int("index"))); return;
-            case "shuffle": _ = _app.QueueActionAsync(this, () => _app.Pear.ShuffleAsync()); return;
+            case "shuffle": _ = _app.QueueActionAsync(this, () => _app.Pear.ShuffleAsync(), "대기열을 섞었어요"); return;
             case "related": _ = _app.SendRelatedAsync(this); return;
             case "library": _ = _app.SendLibraryAsync(this); return;
             case "home": _app.SendShelves(this); return;

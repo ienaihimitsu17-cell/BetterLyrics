@@ -488,8 +488,15 @@
     $('t').textContent = $('mt').textContent = m.title || '재생 중인 곡 없음';
     $('a').textContent = $('ma').textContent = m.artist || '';
   });
-  $('shuffle').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
-  $('shuffle2').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
+  function queueBusy() {
+    if (moving) toast('대기열을 바꾸는 중이에요. 잠시 후 다시 시도해 주세요.');
+    return moving;
+  }
+  for (const id of ['shuffle', 'shuffle2']) $(id).addEventListener('click', () => {
+    if (queueBusy()) return;
+    moving = true;
+    flow.send('shuffle');
+  });
   let queue = [], queueError = false, moving = false;
   flow.on('docked', m => document.body.classList.toggle('docked', !!m.value));
   const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" aria-label="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" aria-label="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
@@ -504,7 +511,7 @@
       : next.length ? next.map(it => qRow(it, queue.indexOf(it), false)).join('') : '<div class="msg">다음 곡이 없어요.</div>';
     if (view === 'queue') renderQueue();
   });
-  $('upnext').addEventListener('click', e => { const r = e.target.closest('[data-q]'); if (r && !moving) flow.send('queuePlay', { index: queue[+r.dataset.q].index }); });
+  $('upnext').addEventListener('click', e => { const r = e.target.closest('[data-q]'); if (r && !queueBusy()) flow.send('queuePlay', { index: queue[+r.dataset.q].index }); });
   flow.on('related', m => {
     const chips = m.chips || [];
     const col = [['#FF8DC7', '#FF7A59'], ['#5EC8FF', '#7C6BFF'], ['#FFD27A', '#E2553F']];
@@ -635,7 +642,7 @@
     if (e.target.closest('.hd')) return;
     const rm = e.target.closest('.rm');
     const qr = e.target.closest('[data-q]');
-    if (qr && moving) return;
+    if (qr && queueBusy()) return;
     if (rm && qr) { moving = true; flow.send('queueRemove', { index: queue[+qr.dataset.q].index }); qr.style.opacity = .3; return; }
     if (qr) { flow.send('queuePlay', { index: queue[+qr.dataset.q].index }); return; }
     const rr = e.target.closest('[data-r]');
@@ -647,7 +654,7 @@
   });
   // drag to reorder the queue
   $('vbody').addEventListener('mousedown', e => {
-    const h = e.target.closest('.hd'); if (!h || moving || e.button !== 0) return;
+    const h = e.target.closest('.hd'); if (!h || e.button !== 0 || queueBusy()) return;
     e.preventDefault();
     const row = h.closest('.row'), rows = [...row.parentElement.children];
     const from = rows.indexOf(row), y0 = e.clientY, hgt = row.getBoundingClientRect().height + 2;
@@ -709,7 +716,8 @@
     let Q = [['Golden Hour Static', 'Paper Moons', A, true], ['Neon Harbor', 'Lumen Drive', B], ['Static Bloom', 'The Quiet Hours', C], ['밤양갱', 'BIBI', A], ['Supernova', 'aespa', B]].map(([title, sub, image, current], index) => ({ title, sub, image, current: !!current, index, videoId: 'v' + index, duration: '3:' + (20 + index) }));
     flow.demoCommand = (type, d) => {
       window.__sent.push({ type, ...d });
-      if (type === 'queue') flow.emit({ type: 'queue', items: Q });
+      if (type === 'shuffle') toast('대기열을 섞었어요');
+      if (type === 'queue' || type === 'shuffle') flow.emit({ type: 'queue', items: Q });
       if (type === 'queueMove') { const [m] = Q.splice(d.from, 1); Q.splice(Math.min(d.to, Q.length), 0, m); Q = Q.map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'queueRemove') { Q = Q.filter(x => x.index !== d.index).map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'home' || type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Ditto'].map((t, i) => ({ title: t, sub: 'Artist', kind: 'song', image: [A, B, C][i % 3], videoId: 's' + i })) }, { title: '다시 듣기', items: ['드라이브', '집중 모드', 'Afterglow'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [C, A, B][i], playlistId: 'PL' + i, browseId: 'VLPL' + i })) }] }), 300);

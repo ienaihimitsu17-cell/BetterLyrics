@@ -192,9 +192,14 @@ internal sealed partial class FlowApp
         });
     }
 
-    public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action)
+    public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action, string? success = null)
     {
-        if (_editingQueue) return;
+        // Replaying a pending index after a shuffle could remove a different song.
+        if (_editingQueue)
+        {
+            to.Post(new { type = "toast", text = "대기열을 바꾸는 중이에요. 잠시 후 다시 시도해 주세요." });
+            return;
+        }
         // An earlier read can arrive during the edit and unlock obsolete indices.
         ++_track.QueueRequest;
         _editingQueue = true;
@@ -203,6 +208,7 @@ internal sealed partial class FlowApp
             var ok = false;
             try { ok = await action(); } catch (Exception) { }
             if (!ok) to.Post(new { type = "toast", text = "Pear가 그 요청을 받지 않았어요" });
+            else if (success != null) to.Post(new { type = "toast", text = success });
             await Task.Delay(350);
         }
         finally { _editingQueue = false; }
