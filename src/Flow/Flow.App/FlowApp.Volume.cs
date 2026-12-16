@@ -17,8 +17,9 @@ internal sealed partial class FlowApp
     void WatchMix()
     {
         if (!OperatingSystem.IsWindows()) return;
+        if (ProbeEnabled) UpdateProbe();
         var measuring = Media.Current.Playing && (_testCancel != null || Environment.TickCount64 < _mixUntil);
-        if (_quitting || _gameActive || (_meter == null && !measuring))
+        if (_quitting || _gameActive || (_meter == null && !measuring && _probe == null))
         {
             _monitor?.Dispose();
             _monitor = null;
@@ -33,7 +34,9 @@ internal sealed partial class FlowApp
             _mix = new();
             _monitor = new Audio.Loopback(null, _mix);
         }
-        _monitor.OnSamples = _meter == null ? null : _meter.Add;
+        Action<float[], int, int>? consume = _meter == null ? null : _meter.Add;
+        if (_probe != null) consume += _probe.Add;
+        _monitor.OnSamples = consume;
     }
 
     string MixAt(long at)

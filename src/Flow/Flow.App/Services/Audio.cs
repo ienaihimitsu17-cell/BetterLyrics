@@ -278,6 +278,9 @@ internal static partial class Audio
                     if (hr != 0) { Log.Write($"loopback: initialize failed 0x{hr:X8}"); Failed = true; return; }
                 }
                 finally { Marshal.FreeCoTaskMem(fmt); }
+                // This bounds this capture stream, not Pear's render path or Bluetooth delay.
+                if (client.GetStreamLatency(out var latency) == 0)
+                    Log.Write($"loopback: maxStreamLatencyMs={latency / 10000d:0.0}");
                 var cid = typeof(IAudioCaptureClient).GUID;
                 if (client.GetService(ref cid, out var c) != 0) { Failed = true; return; }
                 capture = (IAudioCaptureClient)c;

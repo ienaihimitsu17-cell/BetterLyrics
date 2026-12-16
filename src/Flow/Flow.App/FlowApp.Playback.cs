@@ -319,6 +319,7 @@ internal sealed partial class FlowApp
             case "next": _ = Media.NextAsync(); return true;
             case "prev": _ = Media.PreviousAsync(); return true;
             case "seek":
+                if (_probe != null) { _probe = null; WatchMix(); }
                 _ = Media.SeekAsync(msg.GetProperty("ms").GetDouble());
                 ScheduleDrift();
                 return true;

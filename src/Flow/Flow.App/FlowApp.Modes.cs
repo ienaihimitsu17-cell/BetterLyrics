@@ -298,6 +298,7 @@ internal sealed partial class FlowApp
         var covered = _fullscreen.Sample(_covered);
         var fsChanged = before != _fullscreen.Exclusive || !_covered.SequenceEqual(covered);
         _covered = covered;
+        if (_probe != null) WatchMix();
         var fsNow = Fullscreen;
 
         var idle = Native.IdleSeconds();
