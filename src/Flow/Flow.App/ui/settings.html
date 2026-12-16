@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Flow 설정</title>
 <link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="pear.css">
 <link rel="stylesheet" href="settings.css">
 </head>
 <body>
@@ -131,16 +132,26 @@
     <!-- 연결 -->
     <section class="page" data-page="connect">
       <h1>연결</h1>
-      <div class="pear" id="pear">
-        <span class="pic" id="pearIc"></span>
-        <div class="ptx"><b id="pearTitle">Pear 확인 중…</b><span id="pearSub"></span></div>
-        <button class="gbtn" data-act="pearReconnect">다시 연결</button>
-        <button class="wbtn" data-act="pearShow">Pear 창 열기</button>
-      </div>
+      <section class="group pear" id="pear" aria-labelledby="pearHeading">
+        <h3 id="pearHeading">연결 상태</h3>
+        <dl>
+          <div><dt>음악 앱</dt><dd><i class="pc-mark" aria-hidden="true"></i><span id="pearApp">확인 중…</span></dd></div>
+          <div><dt>API</dt><dd><i class="pc-mark" aria-hidden="true"></i><span id="pearApi" role="status">확인 중…</span></dd></div>
+          <div><dt>음량 제어</dt><dd><i class="pc-mark" aria-hidden="true"></i><span id="pearMode">확인 중…</span></dd></div>
+          <div><dt>마지막 문제</dt><dd id="pearIssue">없음</dd></div>
+        </dl>
+        <p id="pearGuide" hidden></p>
+        <div class="btns" data-pear>
+          <div class="pc-buttons" id="pearAction" hidden></div>
+          <button class="wbtn" data-act="pearReconnect">다시 연결</button>
+          <button class="gbtn" data-act="diagnose" aria-label="음량 진단 시작, 약 15초">음량 진단</button>
+          <button class="gbtn" data-act="pearShow">Pear 창 열기</button>
+        </div>
+      </section>
       <div class="group"><h3>Pear</h3>
         <div class="row"><span>Flow와 같이 켜고 끄기</span><i class="tog" data-key="pearWithFlow"></i></div>
         <div class="row"><span>Pear 창 숨기기</span><i class="tog" data-key="pearHidden"></i></div>
-        <div class="row"><span>주소 <em>· 이 PC 안에서만</em></span><span class="addr">127.0.0.1:<input id="port" inputmode="numeric" maxlength="5" spellcheck="false"></span></div>
+        <div class="row"><span>주소 <em>· 이 PC 안에서만</em></span><span class="addr">127.0.0.1:<input id="port" aria-label="Pear API 포트" inputmode="numeric" maxlength="5" spellcheck="false"></span></div>
       </div>
       <div class="group"><h3>Pear 기능 <em>· 바꾸면 Pear가 잠깐 다시 켜져요 (음악이 멈춰요)</em></h3>
         <div class="row"><span>Discord에 듣는 곡 표시 <em>· 이 PC에 Discord 앱이 켜져 있어야 해요</em></span><i class="tog" data-key="pearDiscord"></i></div>
@@ -183,6 +194,7 @@
 </div>
 <script src="flow.js"></script>
 <script src="player.js"></script>
+<script src="pear.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>

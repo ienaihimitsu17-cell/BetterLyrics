@@ -18,12 +18,16 @@
   const go = id => {
     if (!PAGES.some(p => p[0] === id)) id = 'general';
     if (id !== 'keys') stopRecording();
+    if (page === 'connect' && id !== page && status) repair(status.state, !!status.busy);
     page = id;
     $$('.nav').forEach(n => n.classList.toggle('on', n.dataset.go === id));
     $$('.page').forEach(p => p.classList.toggle('on', p.dataset.page === id));
     requestAnimationFrame(regions);
   };
-  flow.on('page', m => go(m.value));
+  flow.on('page', m => {
+    go(m.value);
+    if (m.value === 'connect') $('.page[data-page="connect"]').scrollTop = 0;
+  });
 
   const send = (key, value, extra = {}) => flow.send('set', { key, value, ...extra });
 
@@ -267,16 +271,54 @@
   };
 
   // ---------- connection ----------
-  $('#pearIc').innerHTML = flow.icon('music', 24, 2);
-  flow.on('pearStatus', m => {
-    const box = $('#pear');
-    box.classList.toggle('ok', !!m.ok);
-    box.classList.toggle('bad', !m.ok);
-    $('#pearTitle').textContent = m.ok ? 'Pear 연결됨' : !m.installed ? 'Pear가 설치되어 있지 않아요' : m.running ? 'Pear가 응답하지 않아요' : 'Pear가 꺼져 있어요';
-    $('#pearSub').textContent = m.ok
-      ? [S.pearHidden ? '숨김 실행 중' : '실행 중', `응답 ${m.ms}ms`].join(' · ')
-      : !m.installed ? 'Pear Desktop을 설치하면 Flow가 자동으로 연결해요' : m.running ? 'Pear 설정 → API Server가 켜져 있는지 확인하고 다시 연결을 눌러 보세요' : '"다시 연결"을 누르면 Pear를 켜고 연결해요';
+  const issues = { Starting: '시작 지연', Authorizing: '승인 대기', Stopped: '음악 앱 꺼짐',
+    Unresponsive: '응답 없음', ApiError: 'API 오류', ApiDisabled: 'API 서버 꺼짐',
+    AccessDenied: '연결 거부', NotInstalled: '설치 확인 필요' };
+  let status;
+  const guide = $('#pearGuide');
+  const repair = flow.pear.controls($('#pearAction'), ask => {
+    const info = flow.pear.info(status.state);
+    guide.textContent = ask ? 'API 서버를 이 PC에서만 켜고 Pear를 다시 시작할까요? 재생이 멈춰요.'
+      : status.state === 'AccessDenied' ? info.steps.join(' ')
+      : status.state === 'ApiDisabled' ? info.note + ' ' + info.steps[1]
+      : status.state === 'NotInstalled' ? info.steps.join(' ') : '';
+    guide.hidden = !guide.textContent;
+    requestAnimationFrame(regions);
   });
+  function issueText(m) {
+    if (!m.at || !issues[m.issue]) return '없음';
+    const d = new Date(m.at);
+    const day = d.toDateString() === new Date().toDateString() ? '오늘' : (d.getMonth()+1) + '월 ' + d.getDate() + '일';
+    const seconds = m.seconds || 0;
+    const duration = seconds < 60 ? seconds + '초' : Math.floor(seconds / 60) + '분 ' + seconds % 60 + '초';
+    return day + ' ' + d.toTimeString().slice(0, 5) + ' · ' + issues[m.issue] + ' · ' + (m.ongoing ? '진행 중' : duration);
+  }
+  flow.on('pearStatus', m => {
+    const state = m.state || (m.ok ? 'Connected' : 'Checking');
+    const info = flow.pear.info(state);
+    const changed = state !== status?.state || m.busy !== status?.busy;
+    status = { ...m, state };
+    const field = (id, text, tone) => {
+      const node = $(id);
+      node.textContent = text;
+      node.previousElementSibling.dataset.tone = tone;
+    };
+    field('#pearApp', (m.running ? 'Pear 실행 중' : m.installed ? 'Pear 꺼짐' : 'Pear 설치 확인 필요') +
+      (m.version ? ' · v' + m.version : ''), m.running ? 'good' : 'bad');
+    const reply = m.busy ? '연결 중…' : m.ok ? (m.ms == null ? '연결됨' : '응답 ' + m.ms + 'ms') :
+      issues[state] || '확인 중…';
+    field('#pearApi', reply + ' · 127.0.0.1', m.busy ? 'wait' : info.tone);
+    field('#pearMode', m.mixer ? 'Windows 믹서' : 'Pear', m.mixer || m.ok ? 'good' : 'warn');
+    $('#pearIssue').textContent = issueText(m);
+    const reconnect = $('[data-act=pearReconnect]');
+    reconnect.disabled = !!m.busy;
+    reconnect.textContent = m.busy ? '연결 중…' : '다시 연결';
+    if (changed) {
+      $('#pearAction').hidden = !['ApiDisabled', 'NotInstalled', 'Stopped'].includes(state);
+      repair(state, !!m.busy);
+    }
+  });
+  P.on('visible', m => { if (!m.value && status) repair(status.state, !!status.busy); });
   const port = $('#port');
   const savePort = () => {
     const v = +port.value;
@@ -312,9 +354,9 @@
         if (act === 'resetLayout') toast('위젯과 작업표시줄 가사를 기본 자리로 옮겼어요');
         if (act === 'clearCache') { $('#cached').textContent = '0'; toast('저장된 가사를 비웠어요'); }
         if (act === 'hotkeysDefault') toast('단축키를 기본값으로 되돌렸어요');
-        if (act === 'pearReconnect') { $('#pearTitle').textContent = 'Pear 확인 중…'; $('#pearSub').textContent = ''; }
       }
       else if (act === 'tour') flow.send('openTour');
+      else if (act === 'diagnose') flow.pear.send('diagnose');
       else if (act === 'pearShow') flow.send('pearShow');
       else if (act === 'fix') flow.send('openFix');
       return;
@@ -405,7 +447,7 @@
       sources: [['YouTubeMusic', 'YouTube Music', '지금 듣는 곡의 공식 가사 · 원어 그대로'], ['LrcLib', 'LRCLIB', '공개 가사 모음 · 대부분의 팝'], ['QQ', 'QQ뮤직', '중국 · 한국 가요 노래방 싱크'], ['Netease', '넷이즈', '아시아 곡 · 번역 포함'], ['Kugou', '쿠거우', '중국 곡'], ['Amll', 'AMLL TTML DB', '글자 단위 정밀 싱크'], ['AppleMusic', '애플 뮤직', '지원 준비 중'], ['Local', '내 PC의 가사 파일', '음악 폴더의 .lrc · .ttml']].map(([id, name, desc]) => ({ id, name, desc, on: id !== 'AppleMusic', available: id !== 'AppleMusic' })),
       hotkeys: [['modeA', '모드 A 감상형', 'Ctrl+Alt+1'], ['modeB', '모드 B 작업형', 'Ctrl+Alt+2'], ['modeC', '모드 C 게임형', 'Ctrl+Alt+3'], ['modeD', '모드 D 숨김', 'Ctrl+Alt+4'], ['hideAll', '가사 창 모두 숨기기 · 보이기', 'Ctrl+Alt+H'], ['toggle', '재생 · 일시정지', 'Ctrl+Alt+Space'], ['next', '다음 곡', 'Ctrl+Alt+Right'], ['prev', '이전 곡', 'Ctrl+Alt+Left']].map(([id, label, keys]) => ({ id, label, keys, failed: false })),
       cached: 1284, version: '0.1.0', pearInstalled: true });
-    flow.emit({ type: 'pearStatus', ok: true, ms: 12, running: true, installed: true });
+    flow.emit({ type: 'pearStatus', state: 'Connected', mixer: true, ok: true, ms: 12, running: true, installed: true });
     flow.emit({ type: 'modes', mode: 'B', auto: true });
     go(new URLSearchParams(location.search).get('page') || 'general');
     flow.emit({ type: 'visible', value: true });

@@ -31,7 +31,7 @@ internal sealed partial class FlowApp
             running = PearProcess.IsRunning(), installed, version,
             ok = connection.Current == PearState.Connected, ms = connection.ResponseMs,
             mixer = _sessions?.Mode == "session",
-            issue = connection.LastIssue.ToString(), seconds = connection.IssueSeconds,
+            issue = connection.LastIssue.ToString(), seconds = connection.IssueSeconds, ongoing = connection.Stable != PearState.Connected,
             at = connection.IssueAt == default ? null : connection.IssueAt.ToString("O"),
         };
     }
