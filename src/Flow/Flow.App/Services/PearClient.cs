@@ -92,7 +92,9 @@ internal sealed class PearClient : IPearVolume
         try
         {
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
-            return doc.RootElement.TryGetProperty("state", out var s) && s.GetString() == "LIKE";
+            // Pear returns null while the player bar has no like button.
+            if (!doc.RootElement.TryGetProperty("state", out var s) || s.ValueKind != JsonValueKind.String) return null;
+            return s.GetString() switch { "LIKE" => true, "INDIFFERENT" or "DISLIKE" => false, _ => null };
         }
         catch (Exception) { return null; }
     }

@@ -46,6 +46,8 @@ internal sealed partial class FlowApp
     {
         if (_quitting) return;
         PublishPearStatus();
+        if (state == PearState.Connected && Media.Current.IsPear && (_announced || _repairing || _track.Liked == null))
+            _ = RefreshLikedAsync(_track, "connected");
         if (state == PearState.Connected && _pearWatch == null)
         {
             // Idle Pear may have no media or mixer session to report its exit.

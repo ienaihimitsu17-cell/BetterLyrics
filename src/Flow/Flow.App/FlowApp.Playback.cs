@@ -17,6 +17,7 @@ internal sealed partial class FlowApp
         public readonly CancellationTokenSource Lifetime = new();
         public int Probe, LikeRequest, QueueRequest, QueueRevision, RelatedRequest;
         public bool UpNextBusy, UpNextShown;
+        public bool? Liked;
         public NextBanner? Banner;
         public PearClient.SongRef? Info;
         public Task<PearClient.WatchInfo?>? Watch;
@@ -43,6 +44,7 @@ internal sealed partial class FlowApp
             _track = new TrackContext(now.RecordingKey, old.Playback + (refining ? 0 : 1))
             {
                 Info = identified,
+                Liked = refining ? old.Liked : null,
                 UpNextShown = refining && old.UpNextShown,
                 Banner = refining ? old.Banner : null,
             };
@@ -50,7 +52,7 @@ internal sealed partial class FlowApp
             if (replay && _sleepEndOfSong && _sleepPlayback == old.Playback) _sleepPlayback = _track.Playback;
             _lyricsCts?.Cancel();
             _nextSong = null;
-            _lastLikedMessage = null;
+            if (!refining) _lastLikedMessage = null;
             if (!refining) _songStarted = DateTime.UtcNow;
         }
         var track = _track;
@@ -260,21 +262,37 @@ internal sealed partial class FlowApp
         catch (Exception ex) { Log.Write($"sharp cover: {ex.Message}"); }
     }
 
-    async Task RefreshLikedAsync(TrackContext track)
+    // /like-state samples a reusable YTM button, without a video id. The
+    // player can publish the new song before the button has caught up.
+    async Task RefreshLikedAsync(TrackContext track, string reason = "song")
     {
         var request = ++track.LikeRequest;
-        var liked = await Pear.GetLikedAsync();
-        if (liked == null || !Current(track) || request != track.LikeRequest) return;
-        _lastLikedMessage = new { type = "liked", value = liked.Value };
-        Broadcast(_lastLikedMessage);
+        bool Valid() => Current(track) && request == track.LikeRequest;
+        var started = Environment.TickCount64;
+        var samples = new List<string>(4);
+        foreach (var delay in new[] { 0, 450, 1350, 2400 })
+        {
+            if (delay > 0) await Task.Delay(delay);
+            if (!Valid()) return;
+            var liked = await Pear.GetLikedAsync();
+            if (!Valid()) return;
+            samples.Add($"{Environment.TickCount64 - started}ms={liked?.ToString() ?? "?"}");
+            if (liked == null || liked == track.Liked) continue;
+            track.Liked = liked;
+            _lastLikedMessage = new { type = "liked", value = liked.Value };
+            Broadcast(_lastLikedMessage);
+        }
+        Log.Write($"like: {reason} playback={track.Playback} video={Media.Current.VideoId ?? "?"} {string.Join(" ", samples)}");
     }
 
     public async Task LikeAsync()
     {
         if (!Media.Current.IsPear) return;
         var track = _track;
-        ++track.LikeRequest;
-        if (await Pear.LikeAsync() && Current(track)) await RefreshLikedAsync(track);
+        var request = ++track.LikeRequest;
+        var sent = await Pear.LikeAsync();
+        if (Current(track) && request == track.LikeRequest)
+            await RefreshLikedAsync(track, sent ? "click" : "failed");
     }
 
     void EnsurePear()
