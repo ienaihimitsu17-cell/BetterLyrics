@@ -30,14 +30,45 @@
 (() => {
   const $ = id => document.getElementById(id);
   const P = flow.player;
+  let layout, last;
   const SIZES = { small: 28, normal: 34, large: 42 };
   const cfg = () => {
-    const size = Math.round((SIZES[P.theme?.textSize] || 34) * Math.max(.8, Math.min(1.3, innerWidth / 1300)));
+    const size = Math.round((SIZES[P.theme?.textSize] || 34) * Math.max(.8, Math.min(1.3, (layout?.w ?? innerWidth) / 1300)));
     return { lineOnly: true, size, before: 0, after: 1, dim: .7, above: [], below: [.62], blur: [0], align: 'center', centerAt: .4, hAlign: 'center', gap: Math.round(size * .3), minFit: .6, extra: true, wrap: true };
   };
   const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
   P.on('theme', (t, prev) => { if (t.textSize !== prev.textSize) lyr.configure(cfg()); });
-  window.addEventListener('resize', () => { lyr.configure(cfg()); });
+  // Always wrap in the same virtual box. The native window contains only
+  // its painted rows, rounded out for the glyph shadow and fractional DPI.
+  lyr.onPlaced = () => {
+    if (!layout || !P.visible || lyr.status) return;
+    const cap = $('cap'), box = cap.getBoundingClientRect();
+    const rows = lyr.els.slice(lyr.first, lyr.end).filter(el => +el.style.opacity);
+    if (lyr.gap) rows.push(...lyr.indicator.querySelectorAll(lyr.indicator.classList.contains('inline') ? 'i,span' : 'i'));
+    if (!rows.length) return;
+    let half = 0, top = layout.h, bottom = 0;
+    for (const el of rows) {
+      const r = el.getBoundingClientRect(), cx = box.left + box.width / 2;
+      half = Math.max(half, cx - r.left, r.right - cx);
+      top = Math.min(top, r.top - box.top);
+      bottom = Math.max(bottom, r.bottom - box.top);
+    }
+    const w = Math.min(layout.w, Math.ceil((half + 20) / 16) * 32);
+    top = Math.max(0, Math.floor((top - 20) / 8) * 8);
+    const h = Math.min(layout.h, Math.ceil((bottom + 20) / 8) * 8) - top;
+    const key = [w, top, h].join('/');
+    if (last === key || h <= 0) return;
+    last = key;
+    cap.style.top = -top + 'px';
+    flow.send('captionBounds', { generation: layout.generation, w, h, top });
+  };
+  flow.on('captionLayout', m => {
+    layout = m;
+    last = null;
+    Object.assign($('cap').style, { width: m.w + 'px', height: m.h + 'px', left: '50%', transform: 'translateX(-50%)' });
+    lyr.configure(cfg());
+  });
+  window.addEventListener('resize', () => { if (!layout) lyr.configure(cfg()); });
   // no lyrics: nothing on the game at all
   P.on('lyrics', m => $('lyr').style.visibility = m.status === 'ok' ? '' : 'hidden');
   P.on('visible', m => { $('cap').classList.toggle('on', !!m.value); if (m.value) lyr.relayout(); });

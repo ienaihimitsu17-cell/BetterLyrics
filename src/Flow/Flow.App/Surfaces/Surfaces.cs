@@ -705,26 +705,56 @@ internal sealed class PanelSurface : WebSurface
 /// </summary>
 internal sealed class CaptionSurface : WebSurface
 {
-    readonly FlowApp _app;
+    Screen? _screen;
+    int _width, _height, _bottom, _generation;
+    bool _logged;
 
-    public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true }) => _app = app;
+    public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true }) { }
 
+    // Keep WS_EX_LAYERED + WS_EX_TRANSPARENT for cross-process click-through.
+    // The pixels still come from the existing composition controller.
     protected override void OnPageReady() => SetClickThrough(true);
+    protected override void OnShowing() => Layout();
 
-    protected override void OnMessage(string type, JsonElement msg) { }
+    void Layout() => Post(new
+    {
+        type = "captionLayout", generation = ++_generation,
+        w = _width / CssScale, h = _height / CssScale
+    });
+
+    protected override void OnMessage(string type, JsonElement msg)
+    {
+        if (type != "captionBounds" || !IsShown || _screen == null ||
+            msg.GetProperty("generation").GetInt32() != _generation) return;
+        var sc = CssScale;
+        var w = Math.Clamp((int)Math.Ceiling(msg.GetProperty("w").GetDouble() * sc), 1, _width);
+        var top = Math.Clamp((int)Math.Floor(msg.GetProperty("top").GetDouble() * sc), 0, _height - 1);
+        var h = Math.Clamp((int)Math.Ceiling(msg.GetProperty("h").GetDouble() * sc), 1, _height - top);
+        var b = _screen.Bounds;
+        var target = Placement.At(b.Left + (b.Width - w) / 2, _bottom - _height + top, w, h);
+        if (!target.Equals(WindowRect())) SetBounds(target);
+        if (!_logged)
+        {
+            Log.Write($"caption: {_screen.Device} {w}x{h} max={_width}x{_height} scale={sc:F2}");
+            _logged = true;
+        }
+    }
 
     public void ShowOn(Screen screen)
     {
+        if (_screen == screen && IsShown) return;
+        _logged = false;
+        _screen = screen;
         var sc = screen.Scale;
         var b = screen.Bounds;
-        var w = (int)Math.Min(b.Width * .86, 1500 * sc);
-        var bottom = b.Bottom - (int)(b.Height * .06);
-        // Leave space for wrapped lyrics on narrow screens, without scaling
-        // caption height in proportion to a portrait desktop.
-        var extra = Math.Clamp((1100 - w / sc) * .18, 0, 90);
-        var h = Math.Min(bottom - b.Top, (int)Math.Round((230 + extra) * sc));
-        SetBounds(b.Left + (b.Width - w) / 2, bottom - h, Math.Max(1, w), h);
-        if (!IsShown) Show();
+        _width = Math.Max(1, (int)Math.Min(b.Width * .86, 1500 * sc));
+        _bottom = b.Bottom - (int)(b.Height * .06);
+        var extra = Math.Clamp((1100 - _width / sc) * .18, 0, 90);
+        _height = Math.Max(1, Math.Min(_bottom - b.Top, (int)Math.Round((230 + extra) * sc)));
+        // Establish the DPI with a tiny viewport. Browser layout is independent
+        // of this crop, so tightening the host cannot trigger a reflow loop.
+        SetBounds(b.Left + b.Width / 2, _bottom - _height / 2, 1, 1);
+        if (IsShown) Layout(); else Show();
     }
 }
 

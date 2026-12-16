@@ -558,6 +558,7 @@
       for (let i = first; i < end; i++) move(i);
       this.first = first;
       this.end = end;
+      this.onPlaced?.();
     }
 
     /** Lights the words of line idx: at their own times if known, else spread over the line. */
