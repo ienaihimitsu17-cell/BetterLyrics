@@ -119,7 +119,7 @@ internal sealed partial class FlowApp
             monitors = Screens.All().Select(m => new { device = m.Id, name = m.Name, primary = m.Primary, w = m.Bounds.Width, h = m.Bounds.Height, x = m.Bounds.Left, y = m.Bounds.Top }).ToArray(),
             work = work.Id,
             game = game.Id,
-            sources = S.LyricsOrder.Select(x => new { id = x.ToString(), name = LyricsSourceInfo.Name(x), desc = LyricsSourceInfo.Description(x), on = S.LyricsEnabled.Contains(x), available = x != LyricsSource.AppleMusic }).ToArray(),
+            sources = S.LyricsOrder.Where(LyricsSourceInfo.DefaultOrder.Contains).Select(x => new { id = x.ToString(), name = LyricsSourceInfo.Name(x), desc = LyricsSourceInfo.Description(x), on = S.LyricsEnabled.Contains(x), available = true }).ToArray(),
             hotkeys = Hotkeys.Actions.Select(a => new { id = a.Id, label = a.Label, keys = S.Hotkeys.GetValueOrDefault(a.Id, ""), failed = _hotkeys?.Failed.Contains(a.Id) == true }).ToArray(),
             cached = LyricsService.CachedCount(),
             version = typeof(FlowApp).Assembly.GetName().Version?.ToString(3),
@@ -209,13 +209,13 @@ internal sealed partial class FlowApp
             case "lyricsTextSize": S.LyricsTextSize = E<TextSize>(); break;
             // 가사
             case "lyricsOrder":
-                var order = v.EnumerateArray().Select(x => Enum.TryParse<LyricsSource>(x.GetString(), out var s) ? s : (LyricsSource?)null).OfType<LyricsSource>().Distinct().ToList();
+                var order = v.EnumerateArray().Select(x => Enum.TryParse<LyricsSource>(x.GetString(), out var s) ? s : (LyricsSource?)null).OfType<LyricsSource>().Where(LyricsSourceInfo.DefaultOrder.Contains).Distinct().ToList();
                 foreach (var s in LyricsSourceInfo.DefaultOrder) if (!order.Contains(s)) order.Add(s);
                 S.LyricsOrder = order;
                 Lyrics.ForgetNext();
                 break;
             case "lyricsSource":
-                if (Enum.TryParse<LyricsSource>(msg.GetProperty("source").GetString(), out var src) && src != LyricsSource.AppleMusic)
+                if (Enum.TryParse<LyricsSource>(msg.GetProperty("source").GetString(), out var src) && LyricsSourceInfo.DefaultOrder.Contains(src))
                 {
                     if (B()) S.LyricsEnabled.Add(src); else S.LyricsEnabled.Remove(src);
                     Lyrics.ForgetNext();

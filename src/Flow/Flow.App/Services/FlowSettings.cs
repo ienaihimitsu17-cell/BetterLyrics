@@ -344,8 +344,8 @@ internal sealed class FlowSettings
         }
         foreach (var s in LyricsSourceInfo.DefaultOrder)
             if (!LyricsOrder.Contains(s)) LyricsOrder.Add(s);
-        LyricsOrder = LyricsOrder.Distinct().ToList();
-        LyricsEnabled.Remove(LyricsSource.AppleMusic); // needs a login Flow doesn't have
+        LyricsOrder = LyricsOrder.Where(LyricsSourceInfo.DefaultOrder.Contains).Distinct().ToList();
+        LyricsEnabled.IntersectWith(LyricsSourceInfo.DefaultOrder);
         foreach (var (k, v) in Services.Hotkeys.Defaults())
             Hotkeys.TryAdd(k, v);
         if (!StartupChosen) StartWithWindows = false; // earlier builds switched it on without asking

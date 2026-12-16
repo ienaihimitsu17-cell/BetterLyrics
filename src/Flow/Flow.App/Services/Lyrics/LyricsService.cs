@@ -377,7 +377,7 @@ internal sealed partial class LyricsService
             try
             {
                 var r = LyricsConvert.FromDisk(JsonSerializer.Deserialize<LyricsResult>(await File.ReadAllTextAsync(path, ct)));
-                if (r?.Key == q.Key && $"{r.Source}|{r.CandidateId}" == pick) return r;
+                if (r?.Key == q.Key && LyricsSourceInfo.DefaultOrder.Contains(r.Source) && $"{r.Source}|{r.CandidateId}" == pick) return r;
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
