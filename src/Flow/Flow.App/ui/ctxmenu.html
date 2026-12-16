@@ -95,6 +95,15 @@
     sub?.classList.remove('on');
   });
 
+  flow.on('confirm', async m => {
+    clearTimeout(hoverT);
+    closeSub();
+    root?.remove();
+    root = null;
+    const accepted = await flow.confirm(m.title, m.message, m.label, true);
+    flow.send('confirmation', { id: m.id, accepted });
+  });
+
   flow.on('menu', m => {
     closeSub();
     root?.remove();

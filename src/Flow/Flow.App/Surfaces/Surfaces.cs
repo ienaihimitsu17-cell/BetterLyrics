@@ -776,8 +776,20 @@ internal sealed class ContextMenuSurface : WebSurface
     public ContextMenuSurface(FlowApp app) : base("ctxmenu.html", new SurfaceOptions { Popup = true, NoActivate = false }) => _app = app;
 
     object? _menu;
+    Action? _confirmed;
+    int _promptId;
+
+    public void Confirm(string title, string message, string label, Action yes)
+    {
+        if (IsShown) HideNow();
+        _confirmed = yes;
+        PlaceCentered(424, 236);
+        Post(_menu = new { type = "confirm", title, message, label, id = ++_promptId });
+        Show();
+    }
+
     protected override void OnPageReady() { if (_menu != null) Post(_menu); }
-    protected override void OnHidden() { _onPick = null; _menu = null; }
+    protected override void OnHidden() { _onPick = null; _confirmed = null; _menu = null; }
 
     static double HeightOf(IEnumerable<Services.MenuItem> items) => items.Sum(i => i.Text.Length == 0 && i.Id == 0 ? Sep : Row) + Pad;
 
@@ -791,6 +803,7 @@ internal sealed class ContextMenuSurface : WebSurface
     /// <summary>Opens the menu at the mouse pointer.</summary>
     public void Open(IReadOnlyList<Services.MenuItem> items, Action<int> onPick)
     {
+        if (_confirmed != null) HideNow();
         _onPick = onPick;
         Native.GetCursorPos(out var cur);
         var screen = Screens.At(cur.X, cur.Y);
@@ -821,7 +834,13 @@ internal sealed class ContextMenuSurface : WebSurface
     {
         switch (type)
         {
-            case "pick":
+            case "confirmation":
+                if (!IsShown || _confirmed == null || msg.GetProperty("id").GetInt32() != _promptId) return;
+                var yes = _confirmed;
+                HideNow();
+                if (msg.GetProperty("accepted").GetBoolean()) yes();
+                break;
+            case "pick" when _confirmed == null:
                 var id = msg.TryGetProperty("id", out var v) && v.TryGetInt32(out var n) ? n : 0;
                 var cb = _onPick;
                 HideNow();

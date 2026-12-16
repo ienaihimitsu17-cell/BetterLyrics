@@ -236,6 +236,17 @@ internal sealed partial class FlowApp
         ShowMenu(items);
     }
 
+    async void ConfirmCommand(string title, string message, string label, Action yes)
+    {
+        if (Screens.Available && await ReadyAsync(ContextMenu) is { } menu)
+        {
+            menu.Confirm(title, message, label, yes);
+            return;
+        }
+        // Keep the tray usable even without the WebView2 runtime.
+        if (!_quitting && MessageBoxW(_host.Handle, message, title, 0x124 /* Yes/No, default No */) == 6) yes();
+    }
+
     void Run(Cmd cmd)
     {
         switch (cmd)
@@ -257,10 +268,13 @@ internal sealed partial class FlowApp
             case Cmd.StyleMinimal: SetWidgetStyle(WidgetStyle.Minimal); PushLook(); break;
             case Cmd.StyleGlass: SetWidgetStyle(WidgetStyle.Glass); PushLook(); break;
             case Cmd.Reset:
-                S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null;
-                S.WidgetWidth = S.WidgetHeight = null;
-                FlowSettings.Save();
-                Arrange();
+                ConfirmCommand("위젯 배치를 초기화할까요?", "위젯의 위치와 크기를 기본값으로 되돌려요.", "초기화", () =>
+                {
+                    S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null;
+                    S.WidgetWidth = S.WidgetHeight = null;
+                    FlowSettings.Save();
+                    Arrange();
+                });
                 break;
             case Cmd.LyricsWindow: OpenLyricsWindow(); break;
             case Cmd.Fix: ShowLyricsFix(null); break;
@@ -268,7 +282,11 @@ internal sealed partial class FlowApp
             case Cmd.Tour: StartTour(); break;
             case Cmd.Usage: ShowUsage(); break;
             case Cmd.Logs: Shell.Open(FlowPaths.Logs); break;
-            case Cmd.Quit: Quit(); break;
+            case Cmd.Quit:
+                if (!FlowSettings.SaveBlocked && S.PearWithFlow && PearProcess.IsRunning())
+                    ConfirmCommand("Flow를 끝낼까요?", "Pear도 함께 종료돼요. 듣고 있는 음악이 멈춰요.", "끝내기", () => Quit());
+                else Quit();
+                break;
             case Cmd.HideWidget: HideWidget(); break;
             case Cmd.Panel: TogglePanel("now"); break;
             case Cmd.WidgetPanel: TogglePanel("now", from: _widget is { IsShown: true } ? _widget : null); break;
