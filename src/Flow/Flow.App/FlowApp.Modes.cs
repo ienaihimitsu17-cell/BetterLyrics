@@ -27,8 +27,10 @@ internal sealed partial class FlowApp
         if (!auto) S.HiddenAll = false;
         S.Mode = mode;
         FlowSettings.Save();
+        var reason = first ? "startup" : !auto ? "manual" :
+            mode == "C" || _applied == "C" ? _fullscreen.Reason : mode == "A" ? "idle" : "active";
         _applied = mode;
-        Log.Write($"mode {mode}{(auto ? " (auto)" : "")}");
+        Log.Write($"mode {mode}{(auto ? " (auto)" : "")} reason={reason}");
         Arrange();
         PushModes();
     }
@@ -116,7 +118,7 @@ internal sealed partial class FlowApp
     {
         S.AutoMode = on;
         FlowSettings.Save();
-        if (on) { _stableTicks = 0; ModeTick(); }
+        if (on) _stableTicks = 0;
         PushModes();
     }
 
@@ -224,11 +226,10 @@ internal sealed partial class FlowApp
     {
         SleepTick();
         if (!Screens.Available && !_refreshPending) RefreshDisplays();
-        var covered = Screens.OwnWindowInFront() ? _covered : Screens.Fullscreen();
+        var covered = _fullscreen.Sample(_covered);
         var fsChanged = !_covered.SequenceEqual(covered);
         _covered = covered;
         var fsNow = Fullscreen;
-        UpNextTick();
 
         var idle = Native.IdleSeconds();
         _desired = fsNow != null && S.AutoGame ? "C" : S.AutoIdle && idle >= S.IdleMinutes * 60 ? "A" : "B";
@@ -238,12 +239,16 @@ internal sealed partial class FlowApp
         var pauseChanged = pauseHide != _pauseHidden;
         _pauseHidden = pauseHide;
 
-        if (S.AutoMode && !_touring && !S.HiddenAll && _stableTicks >= 2 && _desired != _applied)
+        // Fullscreen entry/exit has already settled. Only idle still needs its own debounce.
+        var settled = _stableTicks >= 2 || _desired == "C" || (_applied == "C" && fsChanged);
+        if (S.AutoMode && !_touring && !S.HiddenAll && settled && _desired != _applied)
         {
             ApplyMode(_desired, auto: true);
             return;
         }
+        if (fsChanged) Log.Write($"coverage: {_fullscreen.Reason} mode={_applied}");
         if (fsChanged || pauseChanged) Arrange();
+        UpNextTick();
     }
 
     void SetIsland(bool on)

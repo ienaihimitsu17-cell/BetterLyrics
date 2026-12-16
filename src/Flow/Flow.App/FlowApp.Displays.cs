@@ -49,7 +49,7 @@ internal sealed partial class FlowApp
         }
 
         BindMonitors();
-        _covered = Screens.Fullscreen();
+        _covered = _fullscreen.Remap(_covered);
         if (_picking != null) MonitorPicked(null, false);
         if (_touring) { _tour?.Close(); _tour = null; TourEnded(); }
         foreach (var s in Live.Where(s => s.IsShown).ToArray())

@@ -200,14 +200,6 @@ internal static partial class Screens
 
     static readonly string[] ShellClasses = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow", "TopLevelWindowForOverflowXamlIsland"];
 
-    public static bool OwnWindowInFront()
-    {
-        var hwnd = GetForegroundWindow();
-        if (hwnd == 0) return false;
-        GetWindowThreadProcessId(hwnd, out var pid);
-        return pid == (uint)Environment.ProcessId;
-    }
-
     public static Screen? FullscreenScreen() => Fullscreen().FirstOrDefault();
 
     // Prefer the monitor Windows assigns to a spanning foreground window for the caption.

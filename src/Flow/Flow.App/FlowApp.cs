@@ -82,6 +82,7 @@ internal sealed partial class FlowApp
     string _applied = "";
     string _desired = "B";
     int _stableTicks;
+    readonly Screens.FullscreenState _fullscreen = new();
     Screen[] _covered = [];
     Screen? Fullscreen => _covered.FirstOrDefault();
     bool Covered(Screen screen) => _covered.Any(s => s.Device == screen.Device);
@@ -108,7 +109,6 @@ internal sealed partial class FlowApp
         Screens.Refresh();
         RetryMissingTargets();
         BindMonitors();
-        _covered = Screens.Fullscreen();
         _continueFrom = S.LastSong;
         var (lead, fade) = PearPlugins.CrossfadeWindow();
         var output = _sessions = new SessionVolume(Pear, Audio.PearSessions, () =>
