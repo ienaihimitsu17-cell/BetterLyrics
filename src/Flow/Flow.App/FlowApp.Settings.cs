@@ -235,13 +235,27 @@ internal sealed partial class FlowApp
                 if (_lyrics?.Result != null) SendLyrics(_lyrics);
                 break;
             case "lyricsCache": S.LyricsCache = B(); if (!S.LyricsCache) Lyrics.ForgetNext(); break;
-            case "clearCache": Lyrics.ForgetNext(); Lyrics.ClearCache(); break;
+            case "clearCache":
+                Lyrics.ForgetNext();
+                Lyrics.ClearCache();
+                from.Post(new { type = "toast", text = LyricsService.CachedCount() == 0
+                    ? "저장된 가사를 비웠어요" : "일부 가사를 지우지 못했어요. 잠시 후 다시 시도해 주세요." });
+                break;
             // 단축키
             case "hotkey":
                 var action = msg.GetProperty("action").GetString() ?? "";
                 var text = Str();
                 if (Hotkeys.Actions.Any(a => a.Id == action) && (text.Length == 0 || Hotkeys.TryParse(text, out _, out _)))
                 {
+                    // Release the previous owner only if the user confirmed this exact conflict.
+                    var owner = text.Length == 0 ? null : S.Hotkeys.FirstOrDefault(p => p.Key != action && p.Value == text).Key;
+                    var replace = msg.TryGetProperty("replace", out var prior) ? prior.GetString() : null;
+                    if (owner != replace)
+                    {
+                        from.Post(new { type = "toast", text = "단축키가 바뀌었어요. 다시 지정해 주세요." });
+                        break;
+                    }
+                    if (owner != null) S.Hotkeys[owner] = "";
                     S.Hotkeys[action] = text;
                     _hotkeys?.Apply();
                 }

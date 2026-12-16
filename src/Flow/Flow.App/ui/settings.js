@@ -330,15 +330,24 @@
     const text = [...mods, key].join('+');
     const id = recording;
     const clash = hotkeys.find(h => h.id !== id && h.keys === text);
-    if (clash) { toast(`이미 "${clash.label}"에 쓰고 있어요`); return; }
     stopRecording();
-    setKey(id, text);
+    if (clash) {
+      const target = hotkeys.find(h => h.id === id);
+      if (!target) return;
+      flow.confirm('단축키를 옮길까요?', text + ' 단축키를 ‘' + clash.label + '’에서 해제하고 ‘' + target.label + '’에 지정해요.', '옮기기').then(ok => {
+        if (ok && hotkeys.includes(clash) && clash.keys === text) {
+          clash.keys = '';
+          setKey(id, text, clash.id);
+        }
+        $(`[data-hk="${id}"]`)?.focus({ preventScroll: true });
+      });
+    } else setKey(id, text);
   }, true);
-  const setKey = (id, text) => {
+  const setKey = (id, text, replace) => {
     const h = hotkeys.find(x => x.id === id);
     if (h) { h.keys = text; h.failed = false; }
     renderKeys();
-    send('hotkey', text, { action: id });
+    send('hotkey', text, { action: id, replace });
   };
 
   // ---------- connection ----------
@@ -461,16 +470,21 @@
 
   // ---------- buttons ----------
   const SET_ACTIONS = ['resetLayout', 'saveLayoutB', 'clearCache', 'hotkeysDefault', 'pearReconnect', 'zipLogs', 'checkUpdate', 'openLogs'];
-  document.addEventListener('click', e => {
+  const confirmations = {
+    resetLayout: ['기본 배치로 되돌릴까요?', '위젯과 작업표시줄 가사의 위치와 크기를 초기화해요.', '초기화'],
+    clearCache: ['저장된 가사를 비울까요?', '다음에 들을 때 가사를 다시 찾아요. 직접 고른 가사와 맞춰 둔 싱크는 유지돼요.', '비우기'],
+    hotkeysDefault: ['단축키를 초기화할까요?', '직접 지정한 단축키를 모두 기본값으로 되돌려요.', '초기화'],
+  };
+  document.addEventListener('click', async e => {
     const nav = e.target.closest('[data-go]');
     if (nav) { go(nav.dataset.go); flow.send('settingsPage', { value: page }); return; }
     const a = e.target.closest('[data-act]');
     if (a) {
       const act = a.dataset.act;
       if (SET_ACTIONS.includes(act)) {
+        if (confirmations[act] && !await flow.confirm(...confirmations[act])) return;
         send(act, true);
         if (act === 'resetLayout') toast('위젯과 작업표시줄 가사를 기본 자리로 옮겼어요');
-        if (act === 'clearCache') { $('#cached').textContent = '0'; toast('저장된 가사를 비웠어요'); }
         if (act === 'hotkeysDefault') toast('단축키를 기본값으로 되돌렸어요');
       }
       else if (act === 'tour') flow.send('openTour');
