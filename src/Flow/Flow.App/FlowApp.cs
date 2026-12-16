@@ -189,8 +189,12 @@ internal sealed partial class FlowApp
         }
 
         // Unknown preferences are not consent to launch or stop a separate app.
-        if (FlowSettings.SaveBlocked && Screens.Available)
-            Toast?.Pop(Screens.Roles().Work, S.ToastPosition, "설정을 읽지 못해 변경 사항을 저장하지 않아요");
+        if (FlowSettings.SaveBlocked)
+        {
+            FlowSettings.Resumed += SettingsRecovered;
+            if (Screens.Available) Toast?.Pop(Screens.Roles().Work, S.ToastPosition, "설정을 읽지 못했어요. 저장할 때 다시 시도할게요");
+        }
+        else if (FlowSettings.Recovered) SettingsRecovered();
         if (!FlowSettings.SaveBlocked && S.PearWithFlow) EnsurePear();
         else Pear.Connection.RefreshProcess();
 
@@ -235,10 +239,20 @@ internal sealed partial class FlowApp
         });
     }
 
+    void SettingsRecovered()
+    {
+        FlowSettings.Resumed -= SettingsRecovered;
+        if (_quitting || !Screens.Available) return;
+        Toast?.Pop(Screens.Roles().Work, S.ToastPosition, FlowSettings.Recovered
+            ? "손상된 설정을 백업하고 기본값으로 복구했어요"
+            : "설정을 다시 읽었어요. 일부 설정은 다음 실행부터 적용돼요");
+    }
+
     public async void Quit()
     {
         if (_quitting) return;
         _quitting = true;
+        FlowSettings.Resumed -= SettingsRecovered;
         Pear.Connection.Settled -= PearSettled;
         _pearWatch?.Dispose();
         _testCancel?.Cancel();

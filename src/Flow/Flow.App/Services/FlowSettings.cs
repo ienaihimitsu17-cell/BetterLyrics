@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Flow.Services.Lyrics;
 
@@ -219,6 +220,15 @@ internal sealed class FlowSettings
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static bool SaveBlocked { get; private set; }
+    public static bool Recovered { get; private set; }
+    public static event Action? Resumed;
+
+    static FlowSettings Defaults()
+    {
+        var value = new FlowSettings();
+        value.Repair();
+        return value;
+    }
 
     public static void Load()
     {
@@ -226,31 +236,79 @@ internal sealed class FlowSettings
         {
             ++_revision;
             _saveTimer?.Dispose();
-            SaveBlocked = false;
+            Recovered = false;
+            var loaded = Read(startup: true);
+            SaveBlocked = loaded == null;
+            Current = loaded ?? Defaults();
+            if (Recovered) Write(Current);
+        }
+    }
+
+    static FlowSettings? Read(bool startup)
+    {
+        string? damaged = null;
+        for (int attempt = 0; ; attempt++)
+        {
             try
             {
-                // Exists() also returns false for access errors. Only a missing file means first run.
-                var text = File.ReadAllText(FlowPaths.Settings);
-                var loaded = JsonSerializer.Deserialize<FlowSettings>(text, Json) ?? throw new JsonException();
-                loaded.Repair();
-                LoadToken(text, loaded);
-                Current = loaded;
-                return;
-            }
-            catch (FileNotFoundException) { }
-            catch (Exception ex)
-            {
-                SaveBlocked = true;
-                Log.Write($"settings unreadable ({ex.GetType().Name}), writes suspended");
-                if (ex is JsonException)
+                string text;
+                try { text = File.ReadAllText(FlowPaths.Settings); }
+                catch (FileNotFoundException) { return Defaults(); }
+                try
                 {
-                    try { File.Copy(FlowPaths.Settings, FlowPaths.Settings + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")); }
-                    catch (Exception backup) { Log.Write($"settings backup unavailable ({backup.GetType().Name})"); }
+                    var loaded = JsonSerializer.Deserialize<FlowSettings>(text, Json) ?? throw new JsonException();
+                    loaded.Repair();
+                    LoadToken(text, loaded);
+                    return loaded;
+                }
+                catch (JsonException)
+                {
+                    // A writer may briefly have truncated the file. Never replace a
+                    // changing file or reset until the original has been preserved.
+                    if (text == damaged)
+                    {
+                        File.Move(FlowPaths.Settings, FlowPaths.Settings + ".corrupt", overwrite: true);
+                        Recovered = true;
+                        Log.Write("settings: invalid JSON preserved as settings.json.corrupt, using defaults");
+                        return Defaults();
+                    }
+                    if (attempt >= 4) return null;
+                    damaged = text;
                 }
             }
-            Current = new();
-            Current.Repair();
+            catch (Exception ex)
+            {
+                if (!startup || attempt >= 4 || ex is not (IOException or UnauthorizedAccessException))
+                {
+                    if (startup) Log.Write($"settings unavailable ({ex.GetType().Name}), retry on save");
+                    return null;
+                }
+            }
+            Thread.Sleep(60 << attempt); // initial load only: 60 + 120 + 240 + 480 ms
         }
+    }
+
+    // A late unlock must not turn a session started with defaults into a
+    // wholesale reset. Merge on the caller thread, before taking a timer snapshot.
+    static bool ResumeSaving()
+    {
+        if (!SaveBlocked) return true;
+        var disk = Read(startup: false);
+        if (disk == null) return false;
+        var original = JsonSerializer.SerializeToNode(Defaults(), Json)!.AsObject();
+        var live = JsonSerializer.SerializeToNode(Current, Json)!.AsObject();
+        var merged = JsonSerializer.SerializeToNode(disk, Json)!.AsObject();
+        foreach (var (key, value) in live)
+            if (!JsonNode.DeepEquals(value, original[key])) merged[key] = value?.DeepClone();
+        var result = merged.Deserialize<FlowSettings>(Json)!;
+        var issuer = Current.PearToken.Length > 0 ? Current : disk;
+        result.PearToken = issuer.PearToken;
+        result.PearOwner = issuer.PearOwner;
+        Current = result;
+        SaveBlocked = false;
+        Log.Write("settings: saving resumed");
+        Resumed?.Invoke();
+        return true;
     }
 
     /// <summary>Fills in anything an older settings file did not have and keeps values in range.</summary>
@@ -314,7 +372,7 @@ internal sealed class FlowSettings
 
     public static void Save()
     {
-        if (SaveBlocked) return;
+        if (!ResumeSaving()) return;
         var copy = Current.Snapshot();
         lock (SaveGate)
         {
@@ -330,6 +388,7 @@ internal sealed class FlowSettings
 
     public static bool SaveNow()
     {
+        if (!ResumeSaving()) return false;
         lock (SaveGate)
         {
             ++_revision;
