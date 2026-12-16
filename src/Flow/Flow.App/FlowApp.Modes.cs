@@ -108,7 +108,7 @@ internal sealed partial class FlowApp
             if (before != device) S.SetStripOffset(null);
         }
         FlowSettings.Save();
-        if (_applied == mode) { Arrange(); PushModes(); } else ApplyMode(mode, auto: false);
+        ApplyMode(mode, auto: false);
         _widget?.PlaceFor(null);
         _strip?.Place();
     }
@@ -125,8 +125,8 @@ internal sealed partial class FlowApp
     void Arrange()
     {
         if (_quitting || Screens.All().Count == 0 || !Screens.Available) return;
-        var mode = _applied;
-        var hidden = S.HiddenAll || (_pauseHidden && !_touring);
+        var mode = _touring ? "B" : _applied;
+        var hidden = !_touring && (S.HiddenAll || _pauseHidden);
         var (work, game) = Screens.Roles();
         var fs = Fullscreen;
 
@@ -139,7 +139,7 @@ internal sealed partial class FlowApp
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
 
         // Widget (B)
-        var widgetOn = !hidden && !S.WidgetClosed && mode == "B" && (S.WidgetOn || _touring);
+        var widgetOn = !hidden && mode == "B" && (_touring || (S.WidgetOn && !S.WidgetClosed));
         if (widgetOn && Surface(ref _widget, () => new WidgetSurface(this), Arrange) is { } widget)
         {
             widget.PlaceFor(null);
@@ -176,7 +176,16 @@ internal sealed partial class FlowApp
         else if (_caption is { IsShown: true }) _caption.Hide();
 
         // The free lyrics window follows "모두 숨기기"
-        if (S.HiddenAll && _lyricsWindow is { IsShown: true }) _lyricsWindow.Hide();
+        if (S.HiddenAll && _lyricsWindow is { IsShown: true } lyrics)
+        {
+            _restoreLyrics = true;
+            lyrics.Hide();
+        }
+        else if (!S.HiddenAll && _restoreLyrics)
+        {
+            _restoreLyrics = false;
+            OpenLyricsWindow();
+        }
         UpdateStageReactive();
     }
 
@@ -240,6 +249,8 @@ internal sealed partial class FlowApp
         PushModes();
         PushSettingsIfOpen();
     }
+
+    bool _restoreLyrics;
 
     void ShowWidget()
     {

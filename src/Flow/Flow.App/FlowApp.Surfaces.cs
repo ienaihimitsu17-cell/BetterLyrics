@@ -215,7 +215,9 @@ internal sealed partial class FlowApp
 
     async void OpenLyricsWindow()
     {
+        var hidden = S.HiddenAll;
         if (await ReadyAsync(LyricsWindow) is not { } lyrics) return;
+        if (!hidden && S.HiddenAll) { _restoreLyrics = true; return; }
         lyrics.BringToFront();
         // an open music panel joins it
         if (_panel is { IsShown: true, IsDocked: false } p && S.PanelDocked) p.DockTo(lyrics);

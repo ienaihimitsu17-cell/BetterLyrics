@@ -36,8 +36,6 @@ internal sealed partial class FlowApp
         to.Post(new { type = "checks", pear, signedIn, lyrics = true, installed = PearProcess.Installed });
     }
 
-    (string Mode, bool Auto)? _beforeTour;
-
     public async void StartTour()
     {
         var generation = Screens.Generation;
@@ -54,9 +52,8 @@ internal sealed partial class FlowApp
             Log.Write("tour: starting");
             // The tour points at the real widget and taskbar lyrics, so show B first (put back afterwards).
             _touring = true;
-            _beforeTour = (_applied, S.AutoMode);
-            if (_applied != "B" || S.HiddenAll || S.WidgetClosed) ApplyMode("B", auto: false);
-            else Arrange();
+            // Arrange substitutes B without writing the temporary mode or clearing hidden/closed choices.
+            Arrange();
             if (_widget is not { IsShown: true } widget) { Log.Write("tour: the widget is not on screen"); TourEnded(); return; }
             var tour = _tour = new TourSurface(this);
             await tour.InitAsync();
@@ -97,12 +94,6 @@ internal sealed partial class FlowApp
     {
         if (!_touring) return;
         _touring = false;
-        if (_beforeTour is { } before)
-        {
-            _beforeTour = null;
-            if (before.Auto) { SetAuto(true); Arrange(); return; }
-            if (before.Mode != _applied) { ApplyMode(before.Mode, auto: false); return; }
-        }
         Arrange();
     }
 }
