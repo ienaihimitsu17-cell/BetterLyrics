@@ -248,7 +248,7 @@ internal sealed partial class FlowApp
             : "설정을 다시 읽었어요. 일부 설정은 다음 실행부터 적용돼요");
     }
 
-    public async void Quit()
+    public async void Quit(bool relaunch = false)
     {
         if (_quitting) return;
         _quitting = true;
@@ -268,7 +268,7 @@ internal sealed partial class FlowApp
         WebSurface.EnvironmentFailed -= EnvironmentFailed;
         WebSurface.LostSurface -= OnSurfaceLost;
         try { MediaKeys.Stop(); StopStageBeat(); } catch (Exception) { }
-        Log.Write("quit");
+        Log.Write(relaunch ? "quit: launcher rebuild, keeping Pear running" : "quit");
         // Whatever happens below, the process ends within a few seconds.
         _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Log.Flush(); Environment.Exit(0); });
 
@@ -285,7 +285,7 @@ internal sealed partial class FlowApp
         Lyrics.FlushOffsets();
         FlowSettings.SaveNow();
 
-        if (!FlowSettings.SaveBlocked && S.PearWithFlow && PearProcess.IsRunning())
+        if (!relaunch && !FlowSettings.SaveBlocked && S.PearWithFlow && PearProcess.IsRunning())
         {
             // Ask Pear to quit; if its API isn't up (e.g. it was just started) or it doesn't listen, close it.
             try { await Pear.QuitAsync().WaitAsync(TimeSpan.FromSeconds(2)); } catch (Exception) { }

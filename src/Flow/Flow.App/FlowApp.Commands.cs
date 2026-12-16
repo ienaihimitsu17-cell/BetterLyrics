@@ -44,7 +44,7 @@ internal sealed partial class FlowApp
 
     bool OnHostMessage(uint msg, nint wParam, nint lParam)
     {
-        if (msg == Program.WM_EXIT_FLOW) { Quit(); return true; }
+        if (msg == Program.WM_EXIT_FLOW) { Quit(relaunch: true); return true; }
         if (msg == Program.WM_SHOW_HOME) { ShowHome(); return true; }
         if (msg == 0x02B1 /* WM_WTSSESSION_CHANGE */ && wParam == 8 /* unlock */)
         {
