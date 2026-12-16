@@ -189,19 +189,38 @@ internal sealed class FlowSettings
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
+    public static bool SaveBlocked { get; private set; }
+
     public static void Load()
     {
-        try
+        lock (SaveGate)
         {
-            if (File.Exists(FlowPaths.Settings))
-                Current = JsonSerializer.Deserialize<FlowSettings>(File.ReadAllText(FlowPaths.Settings), Json) ?? new();
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"settings unreadable, using defaults: {ex.Message}");
+            ++_revision;
+            _saveTimer?.Dispose();
+            SaveBlocked = false;
+            try
+            {
+                // Exists() also returns false for access errors. Only a missing file means first run.
+                var text = File.ReadAllText(FlowPaths.Settings);
+                var loaded = JsonSerializer.Deserialize<FlowSettings>(text, Json) ?? throw new JsonException();
+                loaded.Repair();
+                Current = loaded;
+                return;
+            }
+            catch (FileNotFoundException) { }
+            catch (Exception ex)
+            {
+                SaveBlocked = true;
+                Log.Write($"settings unreadable ({ex.GetType().Name}), writes suspended");
+                if (ex is JsonException)
+                {
+                    try { File.Copy(FlowPaths.Settings, FlowPaths.Settings + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")); }
+                    catch (Exception backup) { Log.Write($"settings backup unavailable ({backup.GetType().Name})"); }
+                }
+            }
             Current = new();
+            Current.Repair();
         }
-        Current.Repair();
     }
 
     /// <summary>Fills in anything an older settings file did not have and keeps values in range.</summary>
@@ -265,6 +284,7 @@ internal sealed class FlowSettings
 
     public static void Save()
     {
+        if (SaveBlocked) return;
         var copy = Current.Snapshot();
         lock (SaveGate)
         {
@@ -291,6 +311,7 @@ internal sealed class FlowSettings
 
     static void Write(FlowSettings value)
     {
+        if (SaveBlocked) return;
         try { FlowPaths.WriteAtomic(FlowPaths.Settings, JsonSerializer.Serialize(value, Json)); }
         catch (Exception ex) { Log.Write($"settings save failed: {ex.Message}"); }
     }
