@@ -178,6 +178,7 @@
   let buttonShown = false;
   function render() {
     const v = view();
+    const before = isl.getBoundingClientRect();
     const canRepair = v === 'connection' && !!flow.pear.info(notice.state).action;
     if (buttonShown !== canRepair) flow.send('pearButton', { on: buttonShown = canRepair });
     isl.classList.toggle('gone', !v);
@@ -190,14 +191,14 @@
     isl.style.width = w + 'px'; isl.style.height = h + 'px';
     isl.style.left = Math.round((innerWidth - w) / 2) + 'px';
     isl.classList.toggle('big', v === 'player');
-    sendShape(v ? 500 : 0);
     // Stale pill coordinates can cover the player's controls during expansion.
     const motion = isl.getAnimations();
+    sendShape(motion.length ? before : null);
     if (motion.length) {
       P.regions([], []);
       pending = motion;
       Promise.allSettled(motion.map(a => a.finished)).then(() => {
-        if (pending === motion) sendRegions();
+        if (pending === motion) { sendShape(); sendRegions(); }
       });
     } else sendRegions();
     if (!v) { clearTimeout(idleT); idleT = setTimeout(() => { if (!view()) flow.send('idle'); }, 420); }
@@ -214,7 +215,7 @@
   }
   flow.on('anchor', m => {
     document.body.classList.toggle('bottom', !!m.bottom);
-    sendShape(500);
+    sendShape(pending && isl.getBoundingClientRect());
     if (!pending) sendRegions();
   });
   window.addEventListener('resize', () => { if (view()) render(); });
@@ -328,15 +329,18 @@
   });
 
   // ---------- clicks only on the island (the rest of the window lets them through) ----------
-  let fullUntil = 0;
-  function sendShape(animMs) {
-    if (animMs) { fullUntil = Date.now() + animMs; setTimeout(() => sendShape(0), animMs + 30); }
+  function sendShape(before) {
     const v = view();
     if (!v) { flow.send('shape', { rects: [] }); return; }
     const W = parseFloat(isl.style.width) || 300, H = parseFloat(isl.style.height) || 38;
     const bottom = document.body.classList.contains('bottom');
     const top = h => bottom ? innerHeight - 10 - h : 10;
-    if (Date.now() < fullUntil) { const [mw, mh] = [Math.max(W, 520), Math.max(H, 180)]; flow.send('shape', { rects: [[innerWidth / 2 - mw / 2 - 8, top(mh) - 8, mw + 16, mh + 16, 28]] }); return; }
+    // Include both ends until the actual transition finishes, even after a reversal.
+    if (before) {
+      const mw = Math.max(W, before.width), mh = Math.max(H, before.height);
+      flow.send('shape', { rects: [[innerWidth / 2 - mw / 2 - 8, top(mh) - 8, mw + 16, mh + 16, 24]] });
+      return;
+    }
     flow.send('shape', { rects: [[innerWidth / 2 - W / 2 - 4, top(H) - 4, W + 8, H + 8, Math.min(H / 2, 28) + 4]] });
   }
   P.on('visible', m => {
