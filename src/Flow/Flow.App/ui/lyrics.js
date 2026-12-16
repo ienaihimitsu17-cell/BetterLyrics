@@ -62,6 +62,7 @@
      * @param {object} cfg  { size: px of the current line, before/after: lines shown above/below, dim: scale of the
      *   other lines, above/below: their opacity, blur: [px…] below, align: 'top'|'center' (vertical), centerAt,
      *   hAlign: 'left'|'center', gap, minFit, extra: show translation/romanization under the lines,
+     *   lineWidth: target slot width from natural text width for a single-line view with an animated clip,
      *   wrap: a line too long for the width continues on a second row (between words, never inside one) }
      */
     constructor(stack, cfg) {
@@ -414,7 +415,10 @@
       this.tops = [0];
       this.fits.length = this.els.length;
       for (let i = 0; i < this.els.length; i++) {
-        const fit = Math.max(zoom * min, Math.min(zoom, width / Math.max(1, this.widths[i])));
+        // A pill changes size to fit the next line. Size even the hidden rows for
+        // their own destinations so the glide never starts at the previous fit.
+        const slot = c.lineWidth?.(this.widths[i]) ?? width;
+        const fit = Math.max(zoom * min, Math.min(zoom, slot / Math.max(1, this.widths[i])));
         this.fits[i] = fit;
         this.tops.push(this.tops[i] + this.heights[i] * fit * c.dim + gap);
       }
@@ -506,14 +510,15 @@
         }
 
         const singing = duet && (i === idx - 1 || i === idx);
-        let x = this.xOf(i, sc, W);
+        const rowWidth = c.lineWidth?.(this.widths[inlinePair && singing ? idx : i]) ?? W;
+        let x = this.xOf(i, sc, rowWidth);
         if (singing) {
           op = 1;
           blur = 0;
           if (inlinePair) {
-            const slot = Math.max(1, (W - 8) / 2);
+            const slot = Math.max(1, (rowWidth - 8) / 2);
             sc = Math.max(.8, Math.min(this.fits[i], slot / Math.max(1, this.widths[i])));
-            x = this.right[i] ? W - Math.min(slot, this.widths[i] * sc) : 0;
+            x = this.right[i] ? rowWidth - Math.min(slot, this.widths[i] * sc) : 0;
             ty = Math.max(0, (H - this.heights[i] * sc) / 2);
             el.style.clipPath = `inset(0 ${Math.max(0, this.widths[i] - slot / sc)}px 0 0)`;
           }

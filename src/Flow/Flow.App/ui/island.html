@@ -35,6 +35,11 @@
   .pillv { display: flex; align-items: center; gap: 10px; padding: 0 14px 0 8px; }
   .pillv .cv { width: 24px; height: 24px; border-radius: 7px; flex: none; background: linear-gradient(135deg, var(--p0), var(--p2)) center / cover; }
   .pillv .stack { flex: 1; height: 22px; cursor: pointer; }
+  /* Let the outgoing line fade before its right edge would be clipped. */
+  .isl.shortening { transition-delay: .18s, .18s, 0s, 0s, 0s, 0s; }
+  @media (prefers-reduced-motion: no-preference) {
+    .pillv .ln:not(.on) { transition-duration: .8s, .12s, .55s !important; }
+  }
   .pillv .alt { flex: 1; min-width: 0; font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; }
   .isl.nolyr .pillv .stack { display: none; } .isl.nolyr .pillv .alt { display: block; }
   .eq { display: flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
@@ -51,7 +56,7 @@
   .meta b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .meta span { display: block; font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .heart.liked { color: #FF5A7A; } .heart.liked svg { fill: #FF5A7A; }
-  .player .stack { height: 20px; cursor: pointer; }
+  .player .stack { flex: none; height: 20px; cursor: pointer; }
   .row2 { display: flex; align-items: center; gap: 10px; font-size: 10.5px; color: var(--sub); font-variant-numeric: tabular-nums; }
   .ctl { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
   .ctl .mid { display: flex; align-items: center; gap: 22px; }
@@ -144,12 +149,15 @@
   const P = flow.player;
   const isl = $('isl');
   P.bind(document);
-  const pill = P.addEngine(new flow.Lyrics($('plyr'), { size: 13, before: 0, after: 0, dim: .9, above: [], below: [], align: 'center', centerAt: .5, hAlign: 'left', gap: 2, minFit: .78, extra: false }));
-  const big = P.addEngine(new flow.Lyrics($('lyr'), { size: 13.5, before: 0, after: 0, dim: .9, above: [], below: [], align: 'center', centerAt: .5, hAlign: 'left', gap: 2, minFit: .75, extra: false, seek: false }));
+  const SIZES = { pill: [300, 38], player: [420, 176], vol: [332, 48], next: [360, 62] };
+  // Cover (24), gaps (20), equalizer (13), padding (22). Leave 4px around the text.
+  const chrome = 79;
+  const pillSlot = text => Math.max(220 - chrome, Math.min(520 - chrome, text + 4));
+  const pill = P.addEngine(new flow.Lyrics($('plyr'), { size: 13, before: 0, after: 0, dim: 1, lineWidth: pillSlot, above: [], below: [], align: 'center', centerAt: .5, hAlign: 'left', gap: 2, minFit: .78, extra: false }));
+  const big = P.addEngine(new flow.Lyrics($('lyr'), { size: 13.5, before: 0, after: 0, dim: 1, lineWidth: () => SIZES.player[0] - 32, above: [], below: [], align: 'center', centerAt: .5, hAlign: 'left', gap: 2, minFit: .75, extra: false, seek: false }));
   $('lyr').addEventListener('mouseup', e => { if (e.button === 2) flow.send('openFix', P.fixSelection(e.target)); });
 
   // ---------- what shows ----------
-  const SIZES = { pill: [300, 38], player: [420, 176], vol: [332, 48], next: [360, 62] };
   let persistent = false, hovering = false, flash = null, flashTimer = 0, lineWidth = 300;
   // Direct input wins. A connection notice overlays the song without replacing
   // its state, so the most recent song or still-live notification returns.
@@ -181,12 +189,14 @@
     const before = isl.getBoundingClientRect();
     const canRepair = v === 'connection' && !!flow.pear.info(notice.state).action;
     if (buttonShown !== canRepair) flow.send('pearButton', { on: buttonShown = canRepair });
+    const fromPill = $('pill').classList.contains('on') && !isl.classList.contains('gone');
     isl.classList.toggle('gone', !v);
     for (const p of ['pill', 'player', 'vol', 'next', 'connection']) {
       $(p).classList.toggle('on', p === (v || 'pill'));
       $(p).inert = p !== v;
     }
     if (v === 'pill') lineWidth = pillWidth();
+    isl.classList.toggle('shortening', fromPill && v === 'pill' && lineWidth < before.width);
     const [w, h] = v === 'pill' ? [lineWidth, 38] : SIZES[v || 'pill'];
     isl.style.width = w + 'px'; isl.style.height = h + 'px';
     isl.style.left = Math.round((innerWidth - w) / 2) + 'px';
@@ -209,8 +219,6 @@
     pending = null;
     const v = view();
     if (!v) { P.regions([], []); return; }
-    // Refit once at the final width, including when returning from a flash.
-    if (P.visible && (v === 'pill' || v === 'player')) (v === 'pill' ? pill : big).relayout();
     P.regions([isl], [...isl.querySelectorAll('.part.on button, .part.on .bar, .part.on .cv, .part.on .stack')]);
   }
   flow.on('anchor', m => {
@@ -222,10 +230,9 @@
   P.watchSeekLabels(() => { if (!pending && view() === 'player') sendRegions(); });
 
   // Measure the rendered words (including duets and word spacing) or the actual title span.
-  // Allow for 22 px padding, a 24 px cover, two 10 px gaps, a 13 px equalizer and 4 px of slack.
   function pillWidth() {
     const text = pill.plain ? $('palt').offsetWidth : (pill.gap ? pill.widths[pill.gap.next] + 32 : pill.widths[Math.max(0, pill.index)]);
-    return Math.max(220, Math.min(520, (text || 0) + 79 + 4));
+    return pillSlot(text || 0) + chrome;
   }
   let fitFrame = 0;
   function fitPill() {
