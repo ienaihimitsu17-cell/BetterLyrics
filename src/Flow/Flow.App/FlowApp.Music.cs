@@ -9,6 +9,7 @@ namespace Flow;
 // Listening history, home feed, queue, recommendations, library and search.
 internal sealed partial class FlowApp
 {
+    readonly HomeRecommendations _recommendations = new();
     MusicPage? _homePage;
 
     int _feedTries;
@@ -44,7 +45,8 @@ internal sealed partial class FlowApp
         using var load = _feedLoad = new CancellationTokenSource();
         if (refresh) FeedBusy(true);
         if (_feed == null) _ = LoadCardsAsync(null, loading: true);
-        MusicPage? page = null;
+        MusicPage? page = null, extra = null;
+        string? alternative = null;
         try
         {
             if (refresh)
@@ -53,6 +55,14 @@ internal sealed partial class FlowApp
                 load.CancelAfter(TimeSpan.FromSeconds(16));
             }
             page = await Pear.BrowseAsync("FEmusic_home", refresh: refresh, ct: load.Token);
+            if (refresh && page != null && _recommendations.Alternative(page) is { } option)
+            {
+                alternative = option.Token != null ? "continuation" : "chip";
+                // Bound optional discovery. A slow mood must not lose the
+                // freshly fetched home rows or hold the spinner indefinitely.
+                load.CancelAfter(TimeSpan.FromSeconds(3));
+                extra = await Pear.BrowseAsync("FEmusic_home", option.Params, option.Token, refresh: true, ct: load.Token);
+            }
         }
         catch (OperationCanceledException) when (load.IsCancellationRequested) { }
         catch (Exception ex) { Log.Write($"feed failed: {ex.GetType().Name}"); }
@@ -60,8 +70,9 @@ internal sealed partial class FlowApp
         _feedLoad = null;
         if (refresh) FeedBusy(false);
 
-        if (refresh && page?.Shelves.Any(Displayable) != true)
+        if (refresh && (page == null || !HomeRecommendations.HasRows(page)))
         {
+            Log.Write($"feed refresh #{version}: {(page == null ? "failed" : "empty")} kept={_homePage != null}");
             if (_homePage == null)
             {
                 PostShelves(null);
@@ -72,7 +83,17 @@ internal sealed partial class FlowApp
         }
 
         var first = _homePage == null;
-        if (page != null || _feedTries >= 20) PostShelves(page);
+        if (page != null)
+        {
+            var visible = _recommendations.Select(page, extra, alternative != null);
+            var same = _homePage != null && HomeRecommendations.Same(_homePage, visible);
+            if (refresh)
+                Log.Write($"feed refresh #{version}: rows={visible.Shelves.Count} extra={alternative ?? "none"} received={extra != null} same={same}");
+            if (same && requester is { IsShown: true })
+                requester.Post(new { type = "toast", text = "아직 새로운 추천이 없어요." });
+            PostShelves(visible);
+        }
+        else if (_feedTries >= 20) PostShelves(null);
         if (page == null && _feedTries++ < 20)
             UiThread.After(TimeSpan.FromSeconds(4), () =>
             {
@@ -159,18 +180,13 @@ internal sealed partial class FlowApp
         to.Post(new { type = "feedBusy", value = _refreshingFeed });
     }
 
-    static bool Displayable(MusicShelf sh) =>
-        !string.IsNullOrWhiteSpace(sh.Title) && sh.Items.Any(i => i.CanPlay || i.BrowseId != null);
-
     void SendShelves(WebSurface to, MusicPage? page)
     {
         var shelves = (page?.Shelves ?? [])
-            .Where(Displayable)
-            .Take(6)
             .Select(sh => new
             {
                 title = sh.Title,
-                items = sh.Items.Where(i => i.CanPlay || i.BrowseId != null).Take(14).Select(ItemJson).ToArray(),
+                items = sh.Items.Select(ItemJson).ToArray(),
             })
             .ToArray();
         to.Post(new { type = "shelves", shelves, error = page == null });

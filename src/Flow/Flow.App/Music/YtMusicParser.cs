@@ -26,12 +26,24 @@ internal static partial class YtMusicParser
     public static List<MusicShelf> ParseShelves(JsonElement root) => ParsePage(root).Shelves;
 
     /// <summary>Header, filter chips and shelves of a browse or search response.</summary>
-    public static MusicPage ParsePage(JsonElement root)
+    public static MusicPage ParsePage(JsonElement root, bool home = false)
     {
         var shelves = new List<MusicShelf>();
         Walk(root, null, shelves, 0);
         shelves.RemoveAll(s => s.Items.Count == 0);
-        return new MusicPage { Header = ParseHeader(root), Chips = ParseChips(root), Shelves = shelves, Continuation = ParseContinuation(root) };
+        return new MusicPage { Header = ParseHeader(root), Chips = ParseChips(root), Shelves = shelves, Continuation = home ? HomeContinuation(root) : ParseContinuation(root) };
+    }
+
+    // A home carousel can contain its own playlist token. Only the outer
+    // section list continues the home feed.
+    static string? HomeContinuation(JsonElement root)
+    {
+        var section = FindFirst(root, "sectionListRenderer");
+        if (Str(FindFirst(Get(section, "continuations"), "continuation")) is { Length: > 0 } token) return token;
+        if (Get(section, "contents") is { ValueKind: JsonValueKind.Array } rows)
+            foreach (var row in rows.EnumerateArray())
+                if (Str(Get(row, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token")) is { Length: > 0 } next) return next;
+        return null;
     }
 
     /// <summary>"Load more" token of a sectioned page (home feed, moods).</summary>

@@ -163,7 +163,7 @@ internal sealed class PearClient : IPearVolume
         if (!string.IsNullOrEmpty(browseParams)) body["params"] = browseParams;
         var reply = await PostJsonAsync("/api/v1/browse", body, ct, refresh);
         ct.ThrowIfCancellationRequested();
-        return reply is { } r ? YtMusicParser.ParsePage(r) : null;
+        return reply is { } r ? YtMusicParser.ParsePage(r, home: browseId == "FEmusic_home") : null;
     }
 
     /// <summary>Plays a song (with its radio) or a whole playlist/album, like clicking it in YouTube Music.</summary>
