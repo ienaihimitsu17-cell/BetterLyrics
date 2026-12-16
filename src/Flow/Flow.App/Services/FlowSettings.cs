@@ -363,32 +363,55 @@ internal sealed class FlowSettings
 /// <summary>Plain text log in %LocalAppData%\Flow\logs, one file per day.</summary>
 internal static class Log
 {
-    static readonly object Gate = new();
-
-    // Batch lifecycle timings into the next regular write (at least once a minute).
-    // Opening a menu or changing tracks should never wait on an extra disk write.
+    // Single writer, no disk I/O on the UI thread. Wake immediately on Write,
+    // including volume commands. Bound the backlog even on a stalled disk.
     static readonly Queue<string> Pending = new();
-    public static void Trace(string line)
-    {
-        lock (Pending)
-        {
-            if (Pending.Count >= 128) Pending.Dequeue();
-            Pending.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
-        }
-    }
+    static Task? _writer;
+    static int _dropped;
 
+    public static void Trace(string line) => Enqueue(line, false);
     public static void Write(string line)
     {
         System.Diagnostics.Debug.WriteLine("[Flow] " + line);
-        try
+        Enqueue(line, true);
+    }
+
+    static void Enqueue(string line, bool write)
+    {
+        lock (Pending)
         {
-            lock (Gate)
-            {
-                string pending;
-                lock (Pending) { pending = string.Concat(Pending); Pending.Clear(); }
-                File.AppendAllText(Path.Combine(FlowPaths.Logs, $"flow-{DateTime.Now:yyyyMMdd}.log"), $"{pending}{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
-            }
+            if (!write && Pending.Count >= 128) return;
+            if (Pending.Count >= 2048) { Pending.Dequeue(); _dropped++; }
+            Pending.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+            if (write) _writer ??= Task.Run(Drain);
         }
-        catch { /* logging must never take the app down */ }
+    }
+
+    static void Drain()
+    {
+        while (true)
+        {
+            string batch;
+            lock (Pending)
+            {
+                if (Pending.Count == 0) { _writer = null; return; }
+                batch = (_dropped > 0 ? $"log backlog: {_dropped} dropped{Environment.NewLine}" : "") + string.Concat(Pending);
+                Pending.Clear();
+                _dropped = 0;
+            }
+            try { File.AppendAllText(Path.Combine(FlowPaths.Logs, $"flow-{DateTime.Now:yyyyMMdd}.log"), batch); }
+            catch { /* logging must never take the app down */ }
+        }
+    }
+
+    public static void Flush()
+    {
+        Task? writer;
+        lock (Pending)
+        {
+            if (Pending.Count != 0) _writer ??= Task.Run(Drain);
+            writer = _writer;
+        }
+        writer?.Wait(1000);
     }
 }

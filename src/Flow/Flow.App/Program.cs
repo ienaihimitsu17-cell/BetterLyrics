@@ -39,7 +39,7 @@ internal static partial class Program
             return;
         }
 
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write($"crash: {e.ExceptionObject}");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => { Log.Write($"crash: {e.ExceptionObject}"); Log.Flush(); };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write($"task: {e.Exception}"); e.SetObserved(); };
 
         var host = new MessageWindow();
@@ -55,6 +55,7 @@ internal static partial class Program
             DispatchMessage(ref msg);
         }
         Log.Write("bye");
+        Log.Flush();
         // End now: nothing left (browser engine, timers, COM) may keep an invisible Flow running.
         Environment.Exit(0);
     }

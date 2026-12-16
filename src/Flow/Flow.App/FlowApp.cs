@@ -256,7 +256,7 @@ internal sealed partial class FlowApp
         try { MediaKeys.Stop(); StopStageBeat(); } catch (Exception) { }
         Log.Write("quit");
         // Whatever happens below, the process ends within a few seconds.
-        _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Environment.Exit(0); });
+        _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Log.Flush(); Environment.Exit(0); });
 
         _meterTimer?.Dispose();
         _modeTimer?.Dispose();
