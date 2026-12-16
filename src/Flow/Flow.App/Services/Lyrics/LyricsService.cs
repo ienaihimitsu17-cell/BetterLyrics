@@ -425,12 +425,12 @@ internal sealed partial class LyricsService
     // ("tteona", "shipeunde", "kkabwah", "marhaejwo").
     static readonly Regex KoreanRoman = new(
         "^(?:(?:kk|tt|pp|ss|jj|ch|sh|[gkndtrlmbpsjhc])?(?:yeo|yae|ye|ya|yo|yu|wae|wa|we|wi|wo|ui|oe|eo|ae|eu|a|e|i|o|u)(?:ng|[kgnlmpbtsh])?)+$",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     static readonly Regex JapaneseRoman = new(
         "^(?:(?:kk|tt|pp|ss|tch|ky|gy|sh|ch|ts|ny|hy|my|ry|by|py|[kstnhmyrwgzdbpfj])?[aiueo]|n)+$",
-        RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     // "ni-ga", "tteona-gal-kkabwah", "ha-go": syllables joined by hyphens, typical of romanized lyrics
-    static readonly Regex Hyphenated = new(@"\b[a-z]{1,7}(?:-[a-z]{1,7})+\b", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    static readonly Regex Hyphenated = new(@"\b[a-z]{1,7}(?:-[a-z]{1,7})+\b", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     static bool HasHangul(string s) => s.Any(ch => ch is >= '\uAC00' and <= '\uD7A3');
     static bool HasKana(string s) => s.Any(ch => ch is >= '\u3040' and <= '\u30FF');
