@@ -4,7 +4,41 @@
 <meta charset="utf-8">
 <title>Flow 음악 패널</title>
 <link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="pear.css">
 <style>
+  .ph .pc-chip { flex: none; gap: 7px; color: var(--text); background: var(--surface); border-radius: 99px; height: 28px; padding: 0 10px; font-size: 11.5px; font-weight: 800; }
+  .pc-chip:hover, .pc-chip[aria-expanded=true] { box-shadow: inset 0 0 0 1px var(--line); }
+  .pan.issue .ph { gap: 5px; }
+  .pan.issue .ph .kicker { min-width: 0; }
+  .pan.issue #kicker { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pan.issue .sbox:not(:focus-within):not(.open) { width: 76px; }
+  .pan.issue .sbox kbd { display: none; }
+  .pan.issue .ph .sbox { min-width: 56px; }
+  .pan.issue .ph:has(.sbox:focus-within, .sbox.open) .kicker { display: none; }
+  @media (max-width: 445px) {
+    .pan.issue .kicker .ic { display: none; }
+    .pan.issue .moon { padding-inline: 5px; }
+  }
+  @media (max-width: 385px) {
+    .pan.issue .ph { padding-left: 11px; gap: 3px; }
+    .pan.issue .ph .sbox:not(:focus-within):not(.open) { width: 62px; padding-left: 6px; gap: 3px; }
+    .pan.issue .ph #sleepLeft { display: none; }
+  }
+  .pc-drawer { height: 0; opacity: 0; flex: none; overflow: hidden; transition: height .3s var(--spring), opacity .18s ease; }
+  .pc-drawer.open { height: var(--card-height); opacity: 1; }
+  .pc-clip { display: flow-root; }
+  .pc-card { margin: 4px 20px 8px; padding: 15px 16px; max-height: min(48vh, 300px); overflow: auto;
+    border-radius: 14px; background: rgba(22,16,28,.76); box-shadow: inset 0 0 0 1px var(--line), 0 4px 12px rgba(0,0,0,.12);
+    font-size: 12.5px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+  @media (max-height: 510px) {
+    .pc-card { max-height: 56vh; padding: 11px 12px; font-size: 12px; line-height: 1.45; }
+  }
+  body.light .pc-card { background: rgba(255,255,255,.94); }
+  .pc-card b { font-size: 14px; }
+  .pc-card p, .pc-card ol { margin: 6px 0 0; color: var(--sub); }
+  .pc-card ol { padding-left: 18px; }
+  .pc-card footer { display: flex; gap: 7px; margin-top: 13px; align-items: center; flex-wrap: wrap; }
+
   /* the same frame as the lyrics window, so the two read as one window when they sit side by side */
   .pan { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column;
     background: #1A1220; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); opacity: 0; isolation: isolate; }
@@ -211,12 +245,24 @@
   <div id="bg"></div>
   <header class="ph" id="ph">
     <span class="kicker"><span class="ic" id="kIc"></span><span id="kicker">지금 재생 중</span></span>
+    <button id="pcChip" class="pc-chip" data-pear hidden aria-controls="pcDrawer" aria-expanded="false"><i class="pc-mark" aria-hidden="true"></i><span></span></button>
     <button class="moon" id="findBtn" aria-label="지금 나오는 곡 찾기 (10초 들어요)"><span id="findIc"></span></button>
     <button class="moon" id="sleepBtn" aria-label="잠자기 타이머"><span id="sleepIc"></span><span id="sleepLeft"></span></button>
     <label class="sbox" id="sbox"><span id="sIc"></span><input id="q" placeholder="검색" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
     <button class="x" id="close" aria-label="닫기 (Esc)"></button>
   </header>
 
+  <div class="pc-drawer" id="pcDrawer" inert>
+    <div class="pc-clip">
+      <section class="pc-card" aria-labelledby="pcTitle">
+        <b id="pcTitle"></b><p id="pcNote"></p><ol id="pcSteps"></ol>
+        <footer>
+          <div class="pc-buttons" id="pcButtons"></div>
+          <button data-pear class="pc-secondary" id="pcLogs" aria-label="Flow 로그 폴더 열기">로그 열기</button>
+        </footer>
+      </section>
+    </div>
+  </div>
   <div class="mid">
     <!-- 지금 -->
     <section class="tab on" data-tab="now">
@@ -291,6 +337,7 @@
   </div>
 </div>
 <script src="flow.js"></script>
+<script src="pear.js"></script>
 <script src="player.js"></script>
 <script src="shelves.js"></script>
 <script src="lyrics.js"></script>
@@ -306,6 +353,51 @@
   flow.mood($('bg'));
   P.bind(document);
   P.followAppearance();
+
+  const chip = $('pcChip'), drawer = $('pcDrawer');
+  let connection;
+  // Observe the natural content only. A confirmation or a line wrap can also
+  // change the height while the drawer is open.
+  new ResizeObserver(([entry]) => drawer.style.setProperty('--card-height', entry.contentRect.height + 'px'))
+    .observe(drawer.firstElementChild);
+  function expand(open) {
+    drawer.inert = !open;
+    chip.setAttribute('aria-expanded', String(open));
+    drawer.classList.toggle('open', open);
+    if (open && connection) repair(connection.state, connection.busy);
+  }
+  const repair = flow.pear.controls($('pcButtons'), ask => {
+    const info = flow.pear.info(connection.state);
+    $('pcTitle').textContent = ask ? 'API 서버를 켜고 Pear를 다시 시작할까요?' : info.title;
+    $('pcNote').textContent = ask ? '재생이 멈춰요. 이 PC에서만 연결할 수 있도록 설정해요.' : info.note || '';
+    $('pcSteps').hidden = ask || !info.steps.length;
+    $('pcLogs').hidden = ask;
+  });
+  chip.onclick = () => expand(drawer.inert);
+  $('pcLogs').onclick = () => flow.pear.send('logs');
+  pan.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !drawer.inert && (drawer.contains(e.target) || e.target === chip)) {
+      e.stopPropagation(); expand(false); chip.focus();
+    }
+  });
+  flow.on('pearStatus', m => {
+    const show = !['Unknown', 'Connected', 'Checking'].includes(m.state);
+    const info = flow.pear.info(m.state);
+    const changed = m.state !== connection?.state || m.busy !== connection?.busy;
+    connection = m;
+    chip.hidden = !show;
+    pan.classList.toggle('issue', show);
+    if (!show) expand(false);
+    else if (changed) {
+      chip.querySelector('i').dataset.tone = m.busy ? 'wait' : info.tone;
+      chip.querySelector('span').textContent = m.busy || info.tone === 'wait' ? '연결 중' : '연결 문제';
+      chip.ariaLabel = info.title + ' · 연결 상태 및 해결 방법';
+      $('pcSteps').replaceChildren(...info.steps.map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
+      repair(m.state, m.busy);
+    }
+    if (changed) requestAnimationFrame(regions);
+  });
+  P.on('visible', m => { if (!m.value) expand(false); });
   P.enableKeys(() => document.activeElement !== $('q'));
   $('sIc').innerHTML = flow.icon('search', 14, 2.2);
   $('kIc').innerHTML = flow.icon('layers', 15, 2.2);
