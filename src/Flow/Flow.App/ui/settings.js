@@ -52,7 +52,7 @@
     el.setAttribute('aria-label', label.trim());
     el.tabIndex = el.classList.contains('disabled') ? -1 : 0;
   };
-  $$('.tog[data-key]').forEach(t => nameControl(t, 'switch', t.parentElement.textContent));
+  $$('.tog[data-key]').forEach(t => nameControl(t, 'switch', t.parentElement.querySelector(':scope > span')?.textContent || t.parentElement.textContent));
   document.addEventListener('keydown', e => {
     if (!e.target.matches('.tog') || ![' ', 'Enter'].includes(e.key)) return;
     e.preventDefault();
@@ -61,6 +61,7 @@
   const fieldOf = el => el.dataset.field || el.dataset.key;
   $$('.tog[data-key]').forEach(t => t.addEventListener('click', () => {
     const on = !t.classList.contains('on');
+    if (plug[t.dataset.key]) { propose(t.dataset.key, on); return; }
     toggleState(t, on);
     S[fieldOf(t)] = on;
     send(t.dataset.key, on);
@@ -346,15 +347,14 @@
     AccessDenied: '연결 거부', NotInstalled: '설치 확인 필요' };
   let status;
   const guide = $('#pearGuide');
-  const repair = flow.pear.controls($('#pearAction'), ask => {
+  const repair = flow.pear.controls($('#pearAction'), () => {
     const info = flow.pear.info(status.state);
-    guide.textContent = ask ? 'API 서버를 이 PC에서만 켜고 Pear를 다시 시작할까요? 재생이 멈춰요.'
-      : status.state === 'AccessDenied' ? info.steps.join(' ')
+    guide.textContent = status.state === 'AccessDenied' ? info.steps.join(' ')
       : status.state === 'ApiDisabled' ? info.note + ' ' + info.steps[1]
       : status.state === 'NotInstalled' ? info.steps.join(' ') : '';
     guide.hidden = !guide.textContent;
     requestAnimationFrame(regions);
-  });
+  }, null, () => flow.confirm('Pear의 API 서버를 켤까요?', '이 PC에서만 연결할 수 있게 설정하고 Pear를 다시 시작해요. 듣고 있는 음악이 멈출 수 있어요.', '켜고 다시 시작'));
   function issueText(m) {
     if (!m.at || !issues[m.issue]) return '없음';
     const d = new Date(m.at);
@@ -375,7 +375,8 @@
     };
     field('#pearApp', (m.running ? 'Pear 실행 중' : m.installed ? 'Pear 꺼짐' : 'Pear 설치 확인 필요') +
       (m.version ? ' · v' + m.version : ''), m.running ? 'good' : 'bad');
-    const reply = m.busy ? '연결 중…' : m.ok ? (m.ms == null ? '연결됨' : '응답 ' + m.ms + 'ms') :
+    paintPear();
+    const reply = m.enabling ? '적용 중…' : m.busy ? '연결 중…' : m.ok ? (m.ms == null ? '연결됨' : '응답 ' + m.ms + 'ms') :
       issues[state] || '확인 중…';
     field('#pearApi', reply + ' · 127.0.0.1', m.busy ? 'wait' : info.tone);
     field('#pearMode', m.mixer ? 'Windows 믹서' : 'Pear', m.mixer || m.ok ? 'good' : 'warn');
@@ -390,13 +391,60 @@
   });
   P.on('visible', m => { if (!m.value && status) repair(status.state, !!status.busy); });
   const port = $('#port');
+  const plug = { pearDiscord: 'Discord에 듣는 곡 표시', pearCrossfade: '크로스페이드' };
+  const switches = $$('[data-key=pearDiscord], [data-key=pearCrossfade]');
+  let preview, applying;
+  function paintPear() {
+    const pending = preview?.sent ? preview.key : applying;
+    const busy = !!(pending || status?.busy);
+    for (const t of switches) {
+      const key = t.dataset.key;
+      toggleState(t, preview?.key === key ? preview.value : !!S[key]);
+      t.setAttribute('aria-disabled', String(busy));
+    }
+    port.readOnly = busy;
+    if (preview?.key === 'pearPort') port.value = preview.value;
+    else if (document.activeElement !== port || busy) port.value = S.pearPort ?? 26538;
+    for (const el of $$('.applying')) el.hidden = el.dataset.for !== pending;
+  }
+  async function propose(key, value) {
+    if (preview || applying || status?.busy) { paintPear(); return; }
+    const old = S[key] ?? (key === 'pearPort' ? 26538 : false);
+    preview = { key, value, old };
+    paintPear();
+    const ok = key === 'pearPort'
+      ? await flow.confirm('새 포트로 연결할까요?', 'Flow에서 127.0.0.1:' + value + ' 주소로 다시 연결해요. Pear에서 승인을 요청할 수 있어요.', '다시 연결')
+      : await flow.confirm('Pear를 다시 시작할까요?', '‘' + plug[key] + '’ 설정을 바꾸려면 Pear를 잠깐 껐다 켜야 해요. 듣고 있는 음악이 멈출 수 있어요.', '다시 시작');
+    if (!ok || status?.busy || applying) {
+      preview = null;
+      if (key === 'pearPort') port.value = S.pearPort ?? old;
+      paintPear();
+      return;
+    }
+    preview.sent = true;
+    paintPear();
+    send(key, value);
+  }
+  flow.on('pearApplied', m => {
+    if (preview?.key !== m.key || !preview.sent) return;
+    S[m.key] = m.ok ? preview.value : preview.old;
+    preview = applying = null;
+    paintPear();
+    toast(m.text);
+  });
   const savePort = () => {
     const v = +port.value;
     if (!Number.isInteger(v) || v < 1 || v > 65535) { port.classList.add('bad'); return; }
     port.classList.remove('bad');
-    if (v !== S.pearPort) { S.pearPort = v; send('pearPort', v); toast('주소를 바꿨어요 · 다시 연결해요'); }
+    if (v !== (S.pearPort ?? 26538)) propose('pearPort', v);
   };
-  port.addEventListener('keydown', e => { if (e.key === 'Enter') { savePort(); port.blur(); } if (e.key === 'Escape') { port.value = S.pearPort; port.blur(); } });
+  port.addEventListener('keydown', e => {
+    if (e.isComposing || !['Enter', 'Escape'].includes(e.key)) return;
+    // The same Enter must not activate the newly focused confirmation.
+    e.preventDefault();
+    if (e.key === 'Escape') port.value = S.pearPort ?? 26538;
+    port.blur();
+  });
   port.addEventListener('blur', savePort);
   port.addEventListener('input', () => { port.value = port.value.replace(/\D/g, '').slice(0, 5); port.classList.remove('bad'); });
 
@@ -442,7 +490,9 @@
     data = m;
     S = m.s || {};
     mode = S.mode || mode;
-    $$('.tog[data-key]').forEach(t => toggleState(t, !!S[fieldOf(t)]));
+    applying = m.applying;
+    $$('.tog[data-key]').forEach(t => { if (!plug[t.dataset.key]) toggleState(t, !!S[fieldOf(t)]); });
+    paintPear();
     $$('.pills[data-key]').forEach(box => {
       const v = String(S[PILL_FIELD[box.dataset.key]] ?? '');
       box.querySelectorAll('.pill').forEach(p => p.classList.toggle('on', p.dataset.v.toLowerCase() === v.toLowerCase()));
@@ -465,7 +515,6 @@
     }
     dataReady = true;
     $('#cached').textContent = (m.cached ?? 0).toLocaleString('ko-KR');
-    if (document.activeElement !== port) port.value = S.pearPort ?? 26538;
     $('#ver').textContent = `버전 ${m.version || '0.1.0'} · 개인용 빌드`;
     regions();
   });

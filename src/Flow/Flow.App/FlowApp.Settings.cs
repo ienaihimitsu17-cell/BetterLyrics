@@ -8,22 +8,69 @@ namespace Flow;
 // Settings page state, preference changes and Pear plugin restarts.
 internal sealed partial class FlowApp
 {
-    /// <summary>설정 → Pear 기능: Discord / 크로스페이드 (Pear restarts for it).</summary>
-    async Task SetPearPluginAsync(string id, bool on, WebSurface from)
+    // A settings snapshot can be sent by any surface during a restart, or to
+    // a newly opened window. Keep the requested value until Pear settles.
+    string? _applying;
+    object? _requestedSetting;
+
+    async Task ApplyPearAsync(string key, object value, WebSurface from)
     {
-        var name = id == "discord" ? "Discord에 듣는 곡 표시" : "크로스페이드";
-        if (PearProcess.IsRunning()) from.Post(new { type = "toast", text = $"{name}를 바꾸려고 Pear를 잠깐 다시 켜요" });
-        _testCancel?.Cancel();
-        _volume.Reset(starting: true);
-        var ok = await PearPlugins.SetAsync(id, on, Pear);
         if (_quitting) return;
-        _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
-        _volume.Reset(starting: true);
-        var text = ok ? $"{name} 설정을 {(on ? "켰어요" : "껐어요")}" : $"{name}를 바꾸지 못했어요 · 로그를 봐 주세요";
-        from.Post(new { type = "toast", text });
-        if (ok && on && id == "discord") Log.Write("Discord: needs the Discord app running on this PC");
-        _ = _volume.RefreshAsync(12);
-        PushSettingsIfOpen();
+        if (_repairing)
+        {
+            from.Post(new { type = "pearApplied", key, ok = false, text = "Pear에 연결 중이에요. 잠시 후 다시 시도해 주세요." });
+            return;
+        }
+        _repairing = true;
+        _applying = key;
+        _requestedSetting = value;
+        var ok = false;
+        var port = key == "pearPort";
+        var error = port ? "새 포트에 연결하지 못했어요. Pear의 API 포트와 접근 승인을 확인해 주세요."
+            : "Pear 설정을 저장하지 못했어요. 설정 파일과 실행 권한을 확인해 주세요.";
+        try
+        {
+            PushSettingsIfOpen();
+            PublishPearStatus();
+            if (port)
+            {
+                ok = await Pear.ChangePortAsync((int)value, () => _quitting);
+            }
+            else
+            {
+                _testCancel?.Cancel();
+                _volume.Reset(starting: true);
+                var id = key == "pearDiscord" ? "discord" : "crossfade";
+                var running = PearProcess.IsRunning();
+                ok = await PearPlugins.SetAsync(id, (bool)value, Pear);
+                if (_quitting) return;
+                if (!ok && running && !PearProcess.IsRunning())
+                    error = "Pear를 다시 시작하지 못했어요. Pear를 직접 켜 주세요.";
+                _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
+                _volume.Reset(starting: true);
+                if (running && PearProcess.IsRunning())
+                {
+                    Pear.Connection.RefreshProcess();
+                    await Pear.PingAsync();
+                }
+                if (!_quitting) _ = _volume.RefreshAsync(12);
+            }
+        }
+        catch (Exception ex) { Log.Write($"Pear setting {key} failed ({ex.GetType().Name})"); }
+        finally
+        {
+            _repairing = false;
+            _applying = null;
+            _requestedSetting = null;
+            if (!_quitting)
+            {
+                PushSettingsIfOpen();
+                PublishPearStatus();
+                var text = ok ? (port ? "새 포트에 연결했어요" : "Pear 설정을 적용했어요") : error;
+                from.Post(new { type = "pearApplied", key, ok, value, text });
+                if (!ok && !from.Presented && Screens.Available) Toast?.Pop(Screens.Roles().Work, S.ToastPosition, text);
+            }
+        }
     }
 
     void PushSettingsIfOpen()
@@ -64,9 +111,10 @@ internal sealed partial class FlowApp
         node["modeMonitors"] = JsonSerializer.SerializeToNode(assignments);
         node["pearDiscord"] = PearPlugins.IsEnabled("discord");
         node["pearCrossfade"] = PearPlugins.IsEnabled("crossfade");
+        if (_applying != null) node[_applying] = JsonSerializer.SerializeToNode(_requestedSetting);
         to.Post(new
         {
-            type = "settings",
+            type = "settings", applying = _applying,
             s = node,
             monitors = Screens.All().Select(m => new { device = m.Id, name = m.Name, primary = m.Primary, w = m.Bounds.Width, h = m.Bounds.Height, x = m.Bounds.Left, y = m.Bounds.Top }).ToArray(),
             work = work.Id,
@@ -128,8 +176,7 @@ internal sealed partial class FlowApp
             case "mediaFlyout": S.MediaFlyout = B(); if (S.MediaFlyout) { MediaKeys.Start(); Audio.WatchSpeakerVolume(); } else MediaKeys.Stop(); break;
             case "upNext": S.UpNext = B(); break;
             case "stageReactive": S.StageReactive = B(); UpdateStageReactive(); break;
-            case "pearDiscord": _ = SetPearPluginAsync("discord", B(), from); break;
-            case "pearCrossfade": _ = SetPearPluginAsync("crossfade", B(), from); break;
+            case "pearDiscord" or "pearCrossfade": _ = ApplyPearAsync(key, B(), from); return;
             case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
             // 모드 · 배치
             case "autoMode": S.AutoMode = B(); _stableTicks = 0; break;
@@ -204,11 +251,7 @@ internal sealed partial class FlowApp
             case "pearWithFlow": S.PearWithFlow = B(); if (S.PearWithFlow) EnsurePear(); break;
             case "pearOnly": S.PearOnly = B(); Media.Refresh(); break;
             case "pearReconnect": _ = RepairPearAsync("reconnect"); return;
-            case "pearPort":
-                S.PearPort = Math.Clamp(I(), 1, 65535);
-                Pear.Forget();
-                _ = RepairPearAsync("reconnect");
-                break;
+            case "pearPort": _ = ApplyPearAsync(key, I(), from); return;
             // 도움말 · 정보
             case "hints": S.Hints = B(); break;
             case "openLogs": Shell.Open(FlowPaths.Logs); break;

@@ -254,3 +254,9 @@ body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
   .srow { height: auto; flex-wrap: wrap; gap: 4px; padding-block: 4px; }
   .srow > span { width: 100%; }
 }
+
+.applying { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font-size: 12px; white-space: nowrap; }
+.applying::before { content: ''; width: 9px; height: 9px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; }
+.flow-visible .page.on .applying::before { animation: applying .9s linear infinite; }
+@keyframes applying { to { transform: rotate(360deg); } }
+.tog[aria-disabled=true], .addr input:read-only { cursor: wait; }

@@ -30,7 +30,7 @@
 
   // Keep the confirmation in the surface that received the click. A separate
   // cancel target prevents a double click on the first button from confirming.
-  function controls(box, changed, done) {
+  function controls(box, changed, done, askEnable) {
     const main = document.createElement('button'), cancel = document.createElement('button');
     main.className = 'pc-main'; cancel.className = 'pc-cancel';
     cancel.textContent = '취소';
@@ -45,8 +45,12 @@
       changed(value);
     }
     cancel.onclick = () => { paint(false); main.focus(); };
-    main.onclick = e => {
+    main.onclick = async e => {
       if (e.detail > 1) return;
+      if (action === 'enable' && askEnable) {
+        if (await askEnable() && action === 'enable' && !main.disabled) send('enableConfirmed');
+        return;
+      }
       if (action === 'enable' && !confirming) { paint(true); cancel.focus(); return; }
       const command = confirming ? 'enableConfirmed' : action;
       if (confirming) paint(false);

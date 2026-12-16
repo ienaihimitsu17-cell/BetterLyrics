@@ -262,7 +262,10 @@ internal static class PearPlugins
         finally { Gate.Release(); }
     }
 
-    public static bool IsEnabled(string id)
+    public static bool IsEnabled(string id) => ReadEnabled(id) == true;
+
+    // A failed read is not evidence that a request to disable the plugin succeeded.
+    static bool? ReadEnabled(string id)
     {
         try
         {
@@ -270,7 +273,7 @@ internal static class PearPlugins
             var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath));
             return root?["plugins"]?[id]?["enabled"]?.GetValue<bool>() == true;
         }
-        catch (Exception) { return false; }
+        catch (Exception) { return null; }
     }
 
     static readonly SemaphoreSlim Gate = new(1, 1);
@@ -285,7 +288,8 @@ internal static class PearPlugins
 
     static async Task<bool> SetCoreAsync(string id, bool on, PearClient pear)
     {
-        if (IsEnabled(id) == on) return true;
+        if (ReadEnabled(id) is not bool previous) return false;
+        if (previous == on) return true;
         var wasRunning = PearProcess.IsRunning();
         if (wasRunning)
         {
@@ -299,7 +303,7 @@ internal static class PearPlugins
         try
         {
             var path = ConfigPath;
-            var root = File.Exists(path) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? [] : [];
+            var root = File.Exists(path) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject() : new();
             var plugins = root["plugins"] as System.Text.Json.Nodes.JsonObject ?? [];
             root["plugins"] = plugins;
             var plugin = plugins[id] as System.Text.Json.Nodes.JsonObject ?? [];
@@ -316,9 +320,22 @@ internal static class PearPlugins
             if (wasRunning)
             {
                 await Task.Delay(6000); // did Pear keep it after starting?
-                if (!PearProcess.IsRunning()) { Log.Write("Pear restart failed"); return false; }
+                if (!PearProcess.IsRunning())
+                {
+                    // Keep any other edits (including the startup autoplay preference).
+                    var path = ConfigPath;
+                    var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                    if (root["plugins"]?[id] is System.Text.Json.Nodes.JsonObject plugin &&
+                        plugin["enabled"]?.GetValue<bool>() == on)
+                    {
+                        plugin["enabled"] = previous;
+                        Save(path, root);
+                    }
+                    Log.Write("Pear restart failed");
+                    return false;
+                }
             }
-            if (IsEnabled(id) != on) { Log.Write($"Pear plugin {id}: Pear changed it back"); ok = false; }
+            if (ReadEnabled(id) != on) { Log.Write($"Pear plugin {id}: Pear changed it back"); ok = false; }
         }
         return ok;
     }

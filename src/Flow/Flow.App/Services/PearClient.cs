@@ -313,6 +313,36 @@ internal sealed class PearClient : IPearVolume
         }
     }
 
+    // Probe the new endpoint separately. A failed attempt must not erase
+    // the working token or persist an unverified port during an auto-save.
+    internal async Task<bool> ChangePortAsync(int port, Func<bool> cancelled)
+    {
+        if (port is < 1 or > 65535) return false;
+        var generation = _connection;
+        var url = $"http://127.0.0.1:{port}";
+        using var auth = PearTransport.Create(120);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{url}/auth/{ClientId}");
+        using var res = await auth.SendAsync(request);
+        if (!res.IsSuccessStatusCode || cancelled() || generation != _connection) return false;
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var token = doc.RootElement.GetProperty("accessToken").GetString();
+        if (string.IsNullOrEmpty(token) || !request.Options.TryGetValue(PearTransport.OwnerPath, out var owner)) return false;
+        using var probe = PearTransport.Create(5, owner);
+        probe.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var reply = await probe.GetAsync(url + "/api/v1/volume");
+        if (!reply.IsSuccessStatusCode || cancelled() || generation != _connection) return false;
+        ++_connection;
+        _unreachableUntil = DateTime.MinValue;
+        var settings = FlowSettings.Current;
+        settings.PearPort = port;
+        settings.PearOwner = owner;
+        settings.PearToken = token;
+        FlowSettings.Save();
+        Connection.RefreshProcess();
+        Connection.Response(reply.StatusCode, healthCheck: true);
+        return true;
+    }
+
     /// <summary>Forgets the access token so Pear asks to allow Flow again.</summary>
     public void Forget()
     {

@@ -7,7 +7,7 @@ namespace Flow;
 // the latest measurement without changing the island's priority or lifetime.
 internal sealed partial class FlowApp
 {
-    bool _repairing, _announced;
+    bool _repairing, _announced, _enablingApi;
     Process? _pearWatch;
 
     object PanelConnection() => new
@@ -27,7 +27,7 @@ internal sealed partial class FlowApp
         }
         return new
         {
-            type = "pearStatus", state = connection.Current.ToString(), busy = _repairing,
+            type = "pearStatus", state = connection.Current.ToString(), busy = _repairing, enabling = _enablingApi,
             running = PearProcess.IsRunning(), installed, version,
             ok = connection.Current == PearState.Connected, ms = connection.ResponseMs,
             mixer = _sessions?.Mode == "session",
@@ -100,6 +100,7 @@ internal sealed partial class FlowApp
     {
         if (_repairing || _quitting) return;
         _repairing = true;
+        _enablingApi = action == "enableConfirmed";
         PublishPearStatus();
         try
         {
@@ -137,7 +138,7 @@ internal sealed partial class FlowApp
         catch (Exception ex) { Log.Write($"Pear reconnect failed ({ex.GetType().Name})"); }
         finally
         {
-            _repairing = false;
+            _repairing = _enablingApi = false;
             if (!_quitting)
             {
                 var state = Pear.Connection.Current;
