@@ -32,7 +32,7 @@ internal sealed partial class FlowApp
         var previous = _previous;
         _previous = now;
         var refining = identified != null && previous.VideoId == null && previous.MetadataKey == now.MetadataKey;
-        var previousPosition = previous.PositionMs + (previous.Playing ? Math.Max(0, now.PositionAt - previous.PositionAt) : 0);
+        var previousPosition = previous.PositionMs + (previous.Playing ? Math.Max(0, now.PositionAt - previous.PositionAt) * previous.Rate : 0);
         var replay = now.RecordingKey == _track.Key && now.PositionMs < 2000 && previous.DurationMs >= 30000
             && previousPosition >= previous.DurationMs - 11000;
         var changed = now.RecordingKey != _track.Key || replay;
@@ -82,8 +82,7 @@ internal sealed partial class FlowApp
         }
         // Check the lyrics clock against Pear right after the moments drift can start: new song, resume, seek.
         var resumed = now.Playing && !_wasPlaying;
-        if (now.IsPear && now.Playing && resumed)
-            UiThread.After(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
+        if (resumed || changed || previous.Rate != now.Rate) ScheduleDrift();
         _wasPlaying = now.Playing;
         _pausedSince = now.Playing || string.IsNullOrEmpty(now.Title) ? null : _pausedSince ?? DateTime.UtcNow;
         UpdateTooltip(Meter.Last);
@@ -106,6 +105,7 @@ internal sealed partial class FlowApp
             position = now.PositionMs,
             at = now.PositionAt,
             playing = now.Playing,
+            rate = now.Rate,
             isPear = now.IsPear,
             pearVolume = _volume.IsPear,
             palette = now.Art == null && sharp != null ? sharp.Palette : now.Palette,
@@ -115,11 +115,23 @@ internal sealed partial class FlowApp
 
     // ---- safety net for the lyrics clock: compare with Pear's own clock every few seconds ----
     bool _driftBusy, _wasPlaying;
+    int _clockRevision;
+
+    void ScheduleDrift()
+    {
+        var revision = ++_clockRevision;
+        if (!Media.Current.IsPear || !Media.Current.Playing) return;
+        var age = (DateTime.UtcNow - _songStarted).TotalSeconds;
+        UiThread.After(TimeSpan.FromSeconds(Math.Clamp(8.1 - age, 3, 8.1)), () =>
+        {
+            if (!_quitting && revision == _clockRevision) _ = CheckDriftAsync();
+        });
+    }
 
     /// <summary>
     /// Pear's clock is only trusted when it is clearly consistent: the song has been playing a while (around a song
     /// change Pear reports the old song's time with the new title), two readings 1.5 s apart move forward by about
-    /// 1.5 s, both disagree with ours by the same amount, and that amount is a few seconds, not minutes.
+    /// 1.5 s at normal speed. Large corrections also require two exact video ids.
     /// </summary>
     async Task CheckDriftAsync()
     {
@@ -127,31 +139,35 @@ internal sealed partial class FlowApp
         var now = Media.Current;
         if (_driftBusy || !now.IsPear || !now.Playing || string.IsNullOrEmpty(now.Title)) return;
         if (DateTime.UtcNow - _songStarted < TimeSpan.FromSeconds(8)) return;
+        var revision = _clockRevision;
         _driftBusy = true;
         try
         {
             var a = await Pear.ProgressAsync();
-            if (!Current(track)) return;
-            var oursA = Media.PositionNow();
+            if (!Current(track) || revision != _clockRevision) return;
+            var oursA = Media.ClockPosition();
             await Task.Delay(1500);
             var b = await Pear.ProgressAsync();
-            var oursB = Media.PositionNow();
+            var oursB = Media.ClockPosition();
             if (a is not { Paused: false } pa || b is not { Paused: false } pb) return;
-            if (!Current(track) || !Media.Current.Playing) return;
+            if (!Current(track) || revision != _clockRevision || !Media.Current.Playing) return;
             if (pb.VideoId != null && pb.VideoId != Media.Current.VideoId)
             {
                 _ = IdentifyAsync(track);
                 return;
             }
-            if (pb.Title == null || !string.Equals(pb.Title, now.Title, StringComparison.OrdinalIgnoreCase)) return;
+            if (!string.Equals(pa.Title, now.Title, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(pb.Title, now.Title, StringComparison.OrdinalIgnoreCase) || pa.VideoId != pb.VideoId) return;
             var step = pb.ElapsedSeconds - pa.ElapsedSeconds;
-            if (step < 0 || step > 3) return; // Pear's clock itself jumped (song change, seek): not now
+            if (pa.ElapsedSeconds < 0 || step <= 0 || Math.Abs(step - 1.5 * now.Rate) > 1.5) return; // Pear's clock itself jumped (song change, seek): not now
             // Pear counts whole seconds: its real position is in [s, s+1)
             var diffA = oursA - (pa.ElapsedSeconds * 1000 + 500);
             var diffB = oursB - (pb.ElapsedSeconds * 1000 + 500);
             if (Math.Abs(diffA - diffB) > 1200) return;              // not consistent
             var diff = (diffA + diffB) / 2;
-            if (Math.Abs(diff) < 1300 || Math.Abs(diff) > 30000) return; // fine, or too odd to trust
+            if (Math.Abs(diff) < 1300) return;
+            if (Math.Abs(diff) > 30000 && (string.IsNullOrEmpty(now.VideoId) || pb.VideoId != now.VideoId ||
+                now.DurationMs <= 0 || pb.ElapsedSeconds * 1000 > now.DurationMs)) return;
             Log.Write($"lyrics clock off by {diff / 1000:0.0}s, corrected");
             Media.Correct(oursB - diffB);
         }
@@ -286,7 +302,7 @@ internal sealed partial class FlowApp
             case "prev": _ = Media.PreviousAsync(); return true;
             case "seek":
                 _ = Media.SeekAsync(msg.GetProperty("ms").GetDouble());
-                UiThread.After(TimeSpan.FromSeconds(3), () => _ = CheckDriftAsync());
+                ScheduleDrift();
                 return true;
             case "lyricsNudge":
                 if (msg.GetProperty("revision").GetInt32() == _lyricsRevision)

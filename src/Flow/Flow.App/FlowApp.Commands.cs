@@ -54,7 +54,10 @@ internal sealed partial class FlowApp
         if (msg == 0x001A /* WM_SETTINGCHANGE */) QueueDisplayRefresh(force: false);
         if (msg == 0x007E /* WM_DISPLAYCHANGE */ ||
             msg == 0x0218 /* WM_POWERBROADCAST */ && wParam is 7 or 18 /* resume */)
+        {
             QueueDisplayRefresh(force: true);
+            if (msg == 0x0218) { Media.Refresh(); ScheduleDrift(); }
+        }
         return false;
     }
 

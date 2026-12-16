@@ -170,7 +170,7 @@ internal sealed partial class FlowApp
                 // Anchor to the press, before the WebView message crossed to the UI thread.
                 var pos = Media.PositionNow();
                 if (Media.Current.Playing)
-                    pos -= Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - msg.GetProperty("at").GetInt64(), 0, 1000);
+                    pos -= Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - msg.GetProperty("at").GetInt64(), 0, 1000) * Media.Current.Rate;
                 fix.UndoOffset = before;
                 NudgeOffset(lines[index].T - Math.Max(0, pos) - S.LyricsGlobalOffset - before);
                 return;

@@ -33,7 +33,7 @@
   const songTime = () => {
     const s = P.song;
     if (!s) return 0;
-    const p = s.playing ? s.position + (Date.now() - s.at) : s.position;
+    const p = s.playing ? s.position + (Date.now() - s.at) * (s.rate || 1) : s.position;
     return s.duration > 0 ? Math.min(p, s.duration) : p;
   };
   P.position = () => Math.max(0, songTime());
@@ -187,11 +187,12 @@
     clearTimeout(lineTimer);
     const pos = songTime();
     const playing = !!P.song?.playing && P.visible && !atEnd(pos);
+    const rate = P.song?.rate || 1;
     let wait = null;
-    for (const e of P.engines) { const w = e.sync(pos, playing); if (w != null) wait = wait == null ? w : Math.min(wait, w); }
+    for (const e of P.engines) { const w = e.sync(pos, playing, rate); if (w != null) wait = wait == null ? w : Math.min(wait, w); }
     if (wait != null && playing) {
-      const delay = Math.max(10, wait);
-      if (delay <= 0x7fffffff && (!(P.song.duration > 0) || pos + delay <= P.song.duration)) lineTimer = setTimeout(sync, delay);
+      const delay = Math.max(10, wait / rate);
+      if (delay <= 0x7fffffff && (!(P.song.duration > 0) || pos + wait <= P.song.duration)) lineTimer = setTimeout(sync, delay);
     }
   }
   P.sync = sync;

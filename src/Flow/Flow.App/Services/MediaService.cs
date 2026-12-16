@@ -22,6 +22,7 @@ internal sealed record NowPlaying(
 {
     public static readonly string[] DefaultPalette = ["#E2553F", "#A83273", "#4A2384"];
     public static readonly NowPlaying Empty = new("", "", "", 0, 0, 0, false, null, DefaultPalette, "", false);
+    public double Rate { get; init; } = 1;
     // Hold the clock/cache identity stable if Windows fills in the album later.
     public string? InitialAlbum { get; init; }
     public string MetadataKey => $"{Source}\u0001{Key}\u0001{InitialAlbum ?? Album}";
@@ -84,7 +85,7 @@ internal sealed class MediaService
                 (now.Album == Current.Album || now.Album.Length == 0 || Current.Album.Length == 0))
                 now = now with { Album = now.Album.Length == 0 ? Current.Album : now.Album,
                     InitialAlbum = Current.InitialAlbum ?? Current.Album };
-            var (pos, at) = Track(now.MetadataKey, now.Playing, now.PositionMs, now.PositionAt);
+            var (pos, at) = Track(now.MetadataKey, now.Playing, now.PositionMs, now.PositionAt, now.Rate, now.DurationMs);
             now = now with { PositionMs = pos, PositionAt = at };
         }
         var same = now.MetadataKey == Current.MetadataKey;
@@ -278,6 +279,7 @@ internal sealed class MediaService
         var now = new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration),
             (timeline.Position - timeline.StartTime).TotalMilliseconds, timeline.LastUpdatedTime.ToUnixTimeMilliseconds(),
             playing, null, NowPlaying.DefaultPalette, s.SourceAppUserModelId, s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
+        if (playback?.PlaybackRate is double rate && rate > 0 && double.IsFinite(rate)) now = now with { Rate = rate };
         try { return (now, props.Thumbnail); }
         catch (Exception ex)
         {
@@ -295,8 +297,9 @@ internal sealed class MediaService
     double _modelPos;
     long _modelAt;
     bool _modelPlaying;
+    double _rate = 1;
 
-    (double Pos, long At) Track(string key, bool playing, double tlPos, long tlAt)
+    (double Pos, long At) Track(string key, bool playing, double tlPos, long tlAt, double rate, double duration)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         double pos;
@@ -306,27 +309,32 @@ internal sealed class MediaService
             _tlKey = key;
             _tlAt = tlAt;
             var sampleAt = tlAt > 0 && tlAt <= now ? tlAt : now;
-            pos = playing ? tlPos + (now - sampleAt) : tlPos;
+            pos = playing ? tlPos + (now - sampleAt) * rate : tlPos;
         }
         else
         {
             // only play/pause changed: continue from where our clock is
-            pos = _modelPlaying ? _modelPos + (now - _modelAt) : _modelPos;
+            pos = _modelPlaying ? _modelPos + (now - _modelAt) * _rate : _modelPos;
         }
-        _modelPos = Math.Max(0, pos);
+        _modelPos = Bound(pos, duration);
+        _rate = rate;
         _modelAt = now;
         _modelPlaying = playing;
         return (_modelPos, now);
     }
 
     /// <summary>Position right now by our clock.</summary>
-    public double PositionNow() => _modelPlaying ? _modelPos + (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _modelAt) : _modelPos;
+    public double PositionNow() => Bound(ClockPosition(), Current.DurationMs);
+
+    // A clamped end position would make two consistent drift samples appear to disagree.
+    internal double ClockPosition() => _modelPlaying ? _modelPos + (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _modelAt) * _rate : _modelPos;
+    static double Bound(double pos, double duration) => Math.Clamp(pos, 0, duration > 0 ? duration : double.MaxValue);
 
     /// <summary>Puts the clock right (Pear reported a clearly different position, e.g. after an ad or a seek in Pear).</summary>
     public void Correct(double positionMs)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        _modelPos = Math.Max(0, positionMs);
+        _modelPos = Bound(positionMs, Current.DurationMs);
         _modelAt = now;
         Current = Current with { PositionMs = _modelPos, PositionAt = now };
         Changed?.Invoke(Current);
@@ -363,5 +371,26 @@ internal sealed class MediaService
     public async Task TogglePlayAsync() { if (_session != null) await _session.TryTogglePlayPauseAsync(); }
     public async Task NextAsync() { if (_session != null) await _session.TrySkipNextAsync(); }
     public async Task PreviousAsync() { if (_session != null) await _session.TrySkipPreviousAsync(); }
-    public async Task SeekAsync(double ms) { if (_session != null) await _session.TryChangePlaybackPositionAsync(TimeSpan.FromMilliseconds(ms).Ticks); }
+    int _seek;
+    public async Task SeekAsync(double ms)
+    {
+        var session = _session;
+        var request = ++_seek;
+        var key = Current.MetadataKey;
+        try
+        {
+            if (session != null)
+            {
+                var target = session.GetTimelineProperties().StartTime + TimeSpan.FromMilliseconds(Bound(ms, Current.DurationMs));
+                if (await session.TryChangePlaybackPositionAsync(target.Ticks)) return;
+            }
+        }
+        catch (Exception ex) { Log.Trace($"seek: {ex.Message}"); }
+        // Roll back the optimistic WebView seek even when Windows sends no event.
+        if (request == _seek && session == _session && key == Current.MetadataKey)
+        {
+            Changed?.Invoke(Current);
+            Refresh();
+        }
+    }
 }

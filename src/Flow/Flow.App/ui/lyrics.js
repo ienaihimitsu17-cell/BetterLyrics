@@ -585,7 +585,7 @@
     }
 
     /** Puts everything at song position `pos` (ms). Returns ms until the next line (or null). */
-    sync(pos, playing) {
+    sync(pos, playing, rate = 1) {
       if (this.plain || !this.lines.length) return null;
       const now = performance.now();
       pos += this.offset;
@@ -609,8 +609,10 @@
       // Keeping the pre-roll in the delay also avoids play() rewinding negative times on resume.
       const t = pos - this.lineStart + LEAD;
       for (const a of this.anims) {
+        if (a.playbackRate !== rate) a.playbackRate = rate;
         if (playing) {
-          if (a.startTime == null || Math.abs(a.startTime - (now - t)) > 2) a.startTime = now - t;
+          const start = now - t / rate;
+          if (a.startTime == null || Math.abs(a.startTime - start) > 2) a.startTime = start;
         } else {
           a.pause();
           a.currentTime = t;
