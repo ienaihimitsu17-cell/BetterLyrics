@@ -131,11 +131,17 @@
       barFading = false;
       document.body.classList.add('hover');
     } else hoverTimer = setTimeout(() => {
+      if (bar.querySelector(':focus-visible')) return;
       barFading = document.body.classList.contains('hover');
       document.body.classList.remove('hover');
       hoverTimer = setTimeout(() => { barFading = false; sendShape(); }, 240);
     }, 380);
   };
+  // The native shape must include the toolbar when reached by Tab, too.
+  bar.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) setHover(true); });
+  bar.addEventListener('focusout', () => {
+    if (!bar.matches(':hover') && !card.matches(':hover')) setHover(false);
+  });
   const scheduleCollapse = () => {
     if (!expanded || sizing) return;
     clearTimeout(collapseTimer);

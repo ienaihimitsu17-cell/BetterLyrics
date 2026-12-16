@@ -34,7 +34,6 @@
 .main { flex: 1; min-width: 0; position: relative; }
 .topbar { position: absolute; left: 0; right: 0; top: 0; height: 56px; z-index: 5; display: flex; justify-content: flex-end; align-items: center; padding-right: 14px; pointer-events: none; }
 .topbar .x { pointer-events: auto; width: 30px; height: 30px; border-radius: 9px; color: var(--sub); background: rgba(255,255,255,.06); }
-.topbar .x:hover { background: #E5484D; color: #fff; }
 .page { position: absolute; inset: 0; padding: 26px 30px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .25s ease, transform .4s var(--spring), visibility 0s linear .25s; }
 .page.on { opacity: 1; visibility: visible; transform: none; transition: opacity .25s ease, transform .4s var(--spring), visibility 0s; }
 .page::-webkit-scrollbar { width: 8px; } .page::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 4px; }

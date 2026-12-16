@@ -84,7 +84,6 @@ kbd { font: 700 11px 'Noto Sans KR', sans-serif; padding: 3px 8px; border-radius
 .status.ok i { background: #40C979; box-shadow: 0 0 8px #40C979; }
 .iconbtn { width: 36px; height: 36px; border-radius: 10px; background: rgba(255,255,255,.08); color: var(--sub); }
 .iconbtn:hover { background: rgba(255,255,255,.15); color: #fff; }
-.iconbtn.close:hover { background: #E5484D; color: #fff; }
 
 /* ---------- layout ---------- */
 main { flex: 1; min-height: 0; display: flex; gap: 22px; padding: 0 22px 0 18px; }
@@ -285,7 +284,6 @@ body.light .status { background: rgba(36,22,31,.06); }
 body.light .status.ok { background: rgba(47,158,91,.14); color: #1F7A45; }
 body.light .iconbtn { background: rgba(36,22,31,.06); }
 body.light .iconbtn:hover { background: rgba(36,22,31,.12); color: var(--text); }
-body.light .iconbtn.close:hover { background: #E5484D; color: #fff; }
 body.light .link:hover { color: var(--text); }
 body.light .hero { --text: #fff; --sub: rgba(255,255,255,.74); --dim: rgba(255,255,255,.48); color: #fff; box-shadow: 0 18px 40px rgba(60,30,50,.22); }
 body.light .mcard:hover { background: rgba(255,255,255,.9); }

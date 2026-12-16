@@ -61,7 +61,6 @@
   .sbox kbd { font: 700 10px 'Noto Sans KR', sans-serif; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.12); color: var(--sub); }
   .sbox.open kbd, .sbox:focus-within kbd { display: none; }
   .x { width: 30px; height: 30px; border-radius: 9px; color: rgba(255,255,255,.85); }
-  .x:hover { background: #E5484D; color: #fff; }
 
   /* tabs and the sub view share the middle */
   .mid { flex: 1; min-height: 0; position: relative; }
@@ -182,7 +181,6 @@
   .found .ft span:last-child { display: block; font-size: 11.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .found .fplay { width: 34px; height: 34px; border-radius: 17px; background: #fff; color: #1A1020; flex: none; }
   .found .fx { width: 26px; height: 26px; border-radius: 13px; color: var(--sub); flex: none; }
-  .found .fx:hover { background: rgba(255,255,255,.1); }
   .found.err { background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
   .found.err .fk { color: var(--sub); } .found.err .fplay, .found.err .fcv { display: none; }
   body.light .found { background: rgba(47,158,91,.1); box-shadow: inset 0 0 0 1px rgba(47,158,91,.22); }
@@ -223,7 +221,7 @@
   body.light .pan { background: #FBF6F2; box-shadow: inset 0 0 0 1px rgba(36,22,31,.12); color: var(--text); }
   body.light #bg .shade { background: linear-gradient(rgba(251,246,242,.62) 0, rgba(251,246,242,.86) 40%, rgba(251,246,242,.95)); }
   body.light .sbox, body.light .back, body.light .mini, body.light .tabs, body.light .chip { background: rgba(36,22,31,.06); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); color: var(--text); }
-  body.light .x { color: var(--text); } body.light .x:hover { color: #fff; }
+  body.light .x { color: var(--text); }
   body.light h3 button:hover, body.light .mini button:hover, body.light .row .rm:hover { background: rgba(36,22,31,.08); color: var(--text); }
   body.light .row .hd { color: rgba(36,22,31,.35); }
   body.light .row.cur { background: rgba(255,122,89,.16); }
@@ -256,7 +254,7 @@
     <button class="moon" id="findBtn" aria-label="지금 나오는 곡 찾기 (10초 들어요)"><span id="findIc"></span></button>
     <button class="moon" id="sleepBtn" aria-label="잠자기 타이머"><span id="sleepIc"></span><span id="sleepLeft"></span></button>
     <label class="sbox" id="sbox"><span id="sIc"></span><input id="q" placeholder="검색" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd></label>
-    <button class="x" id="close" aria-label="닫기 (Esc)"></button>
+    <button class="x close-btn" id="close" aria-label="닫기 (Esc)"></button>
   </header>
 
   <div class="pc-drawer" id="pcDrawer" inert>
@@ -277,7 +275,7 @@
         <div class="fcv" id="fcv"></div>
         <div class="ft"><span class="fk" id="fk">찾은 곡</span><b id="ftt"></b><span id="fta"></span></div>
         <button class="fplay" id="fplay" aria-label="YouTube Music에서 찾아보기"></button>
-        <button class="fx" id="fx" aria-label="닫기"></button>
+        <button class="fx close-btn" id="fx" aria-label="닫기"></button>
       </div>
       <div class="np">
         <div class="cv" id="cv"></div>

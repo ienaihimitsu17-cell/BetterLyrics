@@ -33,7 +33,6 @@
   .heart.liked svg { fill: #FF5A7A; }
   .x { position: absolute; right: 6px; top: 6px; width: 18px; height: 18px; border-radius: 9px; color: rgba(255,255,255,.6); opacity: 0; }
   .t:hover .x, .x:focus-visible { opacity: 1; }
-  .x:hover { background: rgba(255,255,255,.15); color: #fff; }
   @media (max-width: 407px) { .t { inset-inline: 8px; } }
 </style>
 </head>
@@ -42,7 +41,7 @@
   <div class="cv" id="cv"></div>
   <div class="tx"><small>지금 재생 중</small><b id="title"></b><span id="artist"></span></div>
   <button class="heart" data-like data-size="16"></button>
-  <button class="x" id="x" aria-label="닫기"></button>
+  <button class="x close-btn" id="x" aria-label="닫기"></button>
 </div>
 <script src="flow.js"></script>
 <script src="player.js"></script>

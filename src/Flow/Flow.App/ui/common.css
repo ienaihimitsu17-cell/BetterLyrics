@@ -41,6 +41,10 @@ button {
   transition: transform .18s var(--spring), background-color .2s ease, opacity .2s ease, color .2s ease, box-shadow .25s ease;
 }
 button:active { transform: scale(.94); }
+/* Keep the same close affordance over every surface's light and dark button styles. */
+button.close-btn { transition-duration: .12s; }
+button.close-btn:is(:hover, :focus-visible, :active) { background-color: #C42B1C !important; color: #fff !important; }
+button.close-btn:active { background-color: #A32418 !important; }
 :focus { outline: none; }
 html.keyboard { --ring: #ff9879; }
 html.keyboard :is(body.light, .card[data-style="minimal"]) { --ring: #bc4627; }
