@@ -261,12 +261,14 @@ internal sealed partial class FlowApp
 
     void EnsurePear()
     {
-        if (!PearProcess.IsRunning())
+        var launching = !PearProcess.IsRunning();
+        if (launching)
         {
             _volume.Player(false, false, false);
             _volume.Reset(starting: true);
         }
         PearProcess.EnsureRunning(S.PearHidden);
+        if (launching || Pear.Connection.Current != PearState.Connected) Pear.Connection.RefreshProcess(launching);
         UpdateVolumePlayer(Media.Current);
     }
 

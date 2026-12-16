@@ -156,6 +156,7 @@ internal sealed partial class FlowApp
         }
 
         if (S.PearWithFlow) EnsurePear();
+        else Pear.Connection.RefreshProcess();
 
         // YouTube Music's own lyrics: found by the playing video (from Pear), so they are always this recording
         // Source searches run on workers. Keep Pear's auth and backoff state on the UI thread.

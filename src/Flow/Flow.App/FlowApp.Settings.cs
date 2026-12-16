@@ -97,7 +97,7 @@ internal sealed partial class FlowApp
     async Task PushPearStatusAsync(WebSurface to)
     {
         var ms = await Pear.PingAsync();
-        to.Post(new { type = "pearStatus", ok = ms != null, ms, running = PearProcess.IsRunning(), installed = PearProcess.Installed });
+        to.Post(new { type = "pearStatus", state = Pear.Connection.Current.ToString(), ok = ms != null, ms, running = PearProcess.IsRunning(), installed = PearProcess.Installed });
     }
 
     /// <summary>One setting changed in the settings window (or first run): save, apply, tell every screen.</summary>

@@ -12,6 +12,8 @@ namespace Flow.Services;
 /// </summary>
 internal sealed class PearClient : IPearVolume
 {
+    public PearConnection Connection { get; } = new();
+
     const string ClientId = "Flow";
     readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     readonly SemaphoreSlim _authLock = new(1, 1);
@@ -228,6 +230,7 @@ internal sealed class PearClient : IPearVolume
     public void Forget()
     {
         _connection++;
+        Connection.RefreshProcess();
         FlowSettings.Current.PearToken = "";
         FlowSettings.Save();
         _unreachableUntil = DateTime.MinValue;
@@ -265,6 +268,7 @@ internal sealed class PearClient : IPearVolume
         {
             var token = await TokenAsync(connection);
             if (connection != _connection || token == null) return null;
+            var revision = Connection.Revision;
             try
             {
                 using var req = new HttpRequestMessage(method, BaseUrl + path);
@@ -281,13 +285,18 @@ internal sealed class PearClient : IPearVolume
                     FlowSettings.Save();
                     continue;
                 }
+                Connection.Response(res.StatusCode, path == "/api/v1/volume" && revision == Connection.Revision);
                 return res;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
                 // A stalled search or browse IPC says nothing about playback controls.
-                if (connection == _connection && ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError })
-                    _unreachableUntil = DateTime.UtcNow.AddSeconds(1);
+                if (connection == _connection && revision == Connection.Revision)
+                {
+                    var refused = ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError };
+                    if (refused) _unreachableUntil = DateTime.UtcNow.AddSeconds(1);
+                    if (refused || path == "/api/v1/volume") Connection.Failed(revision);
+                }
                 return null;
             }
         }
@@ -298,23 +307,27 @@ internal sealed class PearClient : IPearVolume
     {
         if (FlowSettings.Current.PearToken is { Length: > 0 } saved) return saved;
         await _authLock.WaitAsync();
+        var revision = Connection.Revision;
         try
         {
             if (connection != _connection) return null;
             if (FlowSettings.Current.PearToken is { Length: > 0 } again) return again;
             if (DateTime.UtcNow < _unreachableUntil) return null;
+            Connection.Authorizing();
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) }; // the user answers Pear's dialog
             using var res = await client.PostAsync($"{BaseUrl}/auth/{ClientId}", null);
             if (connection != _connection) return null;
             if (!res.IsSuccessStatusCode)
             {
+                Connection.Response(res.StatusCode, healthCheck: true);
                 Log.Write($"Pear refused Flow ({(int)res.StatusCode})");
                 _unreachableUntil = DateTime.UtcNow.AddMinutes(1);
                 return null;
             }
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
             var token = doc.RootElement.TryGetProperty("accessToken", out var t) ? t.GetString() : null;
-            if (connection != _connection || string.IsNullOrEmpty(token)) return null;
+            if (connection != _connection) return null;
+            if (string.IsNullOrEmpty(token)) { Connection.Failed(revision); return null; }
             FlowSettings.Current.PearToken = token;
             FlowSettings.Save();
             Log.Write("Pear allowed Flow");
@@ -322,7 +335,11 @@ internal sealed class PearClient : IPearVolume
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            if (connection == _connection) _unreachableUntil = DateTime.UtcNow.AddSeconds(15);
+            if (connection == _connection)
+            {
+                Connection.Failed(revision);
+                _unreachableUntil = DateTime.UtcNow.AddSeconds(2);
+            }
             return null;
         }
         finally { _authLock.Release(); }

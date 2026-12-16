@@ -204,6 +204,18 @@ internal static class PearPlugins
         return (10000, 6000);
     }
 
+    // The personal Pear build defaults to enabled. Absence isn't proof either way.
+    public static bool? ApiEnabled()
+    {
+        try
+        {
+            var path = ConfigPath;
+            if (!File.Exists(path)) return null;
+            return System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?["plugins"]?["api-server"]?["enabled"]?.GetValue<bool>();
+        }
+        catch (Exception) { return null; }
+    }
+
     public static bool IsEnabled(string id)
     {
         try

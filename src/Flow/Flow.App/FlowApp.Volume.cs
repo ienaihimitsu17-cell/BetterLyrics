@@ -107,6 +107,7 @@ internal sealed partial class FlowApp
         {
             // Even a quick restart must not inherit an unapplied slider request.
             _volume.Player(false, false, false);
+            Pear.Connection.RefreshProcess();
             _volumeProcess!.Dispose();
             _volumeProcess = null;
         }
@@ -124,6 +125,7 @@ internal sealed partial class FlowApp
         _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(1), () =>
         {
             if (_quitting) return;
+            Pear.Connection.Tick();
             if (++audioTick % 3 == 0)
             {
                 if (_monitor?.Failed == true) WatchMix();
