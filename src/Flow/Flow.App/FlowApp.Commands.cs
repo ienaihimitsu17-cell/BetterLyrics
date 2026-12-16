@@ -159,7 +159,7 @@ internal sealed partial class FlowApp
             new((int)Cmd.LyricsWindow, "가사 창 열기"),
             new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"),
             SleepMenu(),
-            new((int)Cmd.Recognize, "지금 나오는 곡 찾기"),
+            new((int)Cmd.Recognize, "지금 나오는 곡 찾기", Enabled: !_gameActive),
             Services.MenuItem.Separator,
             new(0, "모드", Children: new Services.MenuItem[]
             {
@@ -207,7 +207,7 @@ internal sealed partial class FlowApp
             new((int)Cmd.Home, "메인 메뉴 열기"),
             new((int)Cmd.Panel, "음악 패널"),
             SleepMenu(),
-            new((int)Cmd.Recognize, "지금 나오는 곡 찾기"),
+            new((int)Cmd.Recognize, "지금 나오는 곡 찾기", Enabled: !_gameActive),
             PlayerMenu(),
             Services.MenuItem.Separator,
             new((int)Cmd.Auto, "자동으로 돌아가기", S.AutoMode),
@@ -228,7 +228,7 @@ internal sealed partial class FlowApp
             new((int)Cmd.Tour, "1분 둘러보기"),
             Services.MenuItem.Separator,
             new((int)Cmd.Usage, $"사용량 · {Meter.Last.Short}"),
-            new((int)Cmd.VolumeTest, "음량 진단 (15초)"),
+            new((int)Cmd.VolumeTest, "음량 진단 (15초)", Enabled: !_gameActive),
             new((int)Cmd.Logs, "로그 폴더 열기"),
             Services.MenuItem.Separator,
             new((int)Cmd.Quit, "Flow 끝내기"),

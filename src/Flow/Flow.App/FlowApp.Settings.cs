@@ -179,12 +179,12 @@ internal sealed partial class FlowApp
             case "pearDiscord" or "pearCrossfade": _ = ApplyPearAsync(key, B(), from); return;
             case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
             // 모드 · 배치
-            case "autoMode": S.AutoMode = B(); _stableTicks = 0; break;
+            case "autoMode": S.AutoMode = B(); _stableTicks = 0; Arrange(); break;
             case "gameCompanion":
                 S.GameCompanion = Str() switch { "A" => "A", "B" => "B", _ => "off" };
                 Arrange();
                 break;
-            case "autoGame": S.AutoGame = B(); break;
+            case "autoGame": S.AutoGame = B(); Arrange(); break;
             case "autoIdle": S.AutoIdle = B(); break;
             case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;
             case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;

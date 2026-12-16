@@ -7,12 +7,19 @@ namespace Flow;
 internal sealed partial class FlowApp
 {
     SongRecognizer.Match? _found;
+    CancellationTokenSource? _recognition;
 
     public void DismissFound() => _found = null;
 
     public async void RecognizeNow()
     {
+        if (_gameActive)
+        {
+            if (_panel is { Rendering: true }) _panel.Post(new { type = "toast", text = "게임이 끝난 뒤에 곡을 찾을 수 있어요" });
+            return;
+        }
         if (_recognizing) return;
+        using var cancel = _recognition = new();
         _recognizing = true;
         _found = null;
         Log.Write("recognize: listening");
@@ -20,7 +27,8 @@ internal sealed partial class FlowApp
         Broadcast(new { type = "recognizing", value = true });
         try
         {
-            var (m, err) = await SongRecognizer.RecognizeAsync(10, CancellationToken.None);
+            var (m, err) = await SongRecognizer.RecognizeAsync(10, cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
             _found = m;
             if (m != null)
             {
@@ -33,8 +41,9 @@ internal sealed partial class FlowApp
                 if (_panel is { IsShown: true }) _panel.Post(new { type = "found", error = err ?? "어떤 곡인지 찾지 못했어요" });
             }
         }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception ex) { Log.Write($"recognize failed: {ex}"); }
-        finally { _recognizing = false; Broadcast(new { type = "recognizing", value = false }); }
+        finally { _recognition = null; _recognizing = false; Broadcast(new { type = "recognizing", value = false }); }
     }
 
     // ---------------------------------------------------------------- A: the background moves with the music
@@ -43,7 +52,7 @@ internal sealed partial class FlowApp
     void UpdateStageReactive()
     {
         var shown = _stage is { IsShown: true, IsReady: true } && !S.HiddenAll;
-        var covered = _stage?.Display is { } display && Covered(display);
+        var covered = _gameActive || _stage?.Display is { } display && Covered(display);
         var reactive = shown && !covered && S.StageReactive;
         if (shown) _stage!.Post(new { type = "stageActivity", covered, reactive });
         if (!reactive) { StopStageBeat(); return; }

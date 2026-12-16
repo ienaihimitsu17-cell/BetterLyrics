@@ -11,10 +11,11 @@ internal sealed partial class FlowApp
 
     async void FlashWhen(object message, Func<bool>? relevant)
     {
+        if (_captionOnly) return;
         var screen = FlyoutScreen();
         if (!Screens.Available || Reserved(screen)) return; // never over a game
         if (S.HiddenAll) return;
-        if (await ReadyAsync(Island) is not { } isl || S.HiddenAll || !Screens.Available) return;
+        if (await ReadyAsync(Island) is not { } isl || _captionOnly || S.HiddenAll || !Screens.Available) return;
         screen = FlyoutScreen();
         if (!Reserved(screen) && (relevant == null || relevant())) isl.Flash(message, screen);
     }
@@ -43,7 +44,7 @@ internal sealed partial class FlowApp
     bool CanShowNext(TrackContext track)
     {
         var now = Media.Current;
-        if (!Current(track) || !S.UpNext || _applied == "D" || S.HiddenAll || _sleepEndOfSong ||
+        if (_captionOnly || !Current(track) || !S.UpNext || _applied == "D" || S.HiddenAll || _sleepEndOfSong ||
             !now.IsPear || !now.Playing || now.DurationMs < 30000) return false;
         return now.DurationMs - Media.PositionNow() is > 0 and <= 11000;
     }
@@ -107,7 +108,7 @@ internal sealed partial class FlowApp
         finally { track.UpNextBusy = false; }
     }
 
-    ToastSurface? Toast => Surface(ref _toast, () => new ToastSurface(this));
+    ToastSurface? Toast => _captionOnly ? null : Surface(ref _toast, () => new ToastSurface(this));
 
     void PopToast()
     {

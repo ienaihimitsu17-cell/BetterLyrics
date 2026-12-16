@@ -18,7 +18,7 @@ internal sealed partial class FlowApp
     {
         if (!OperatingSystem.IsWindows()) return;
         var measuring = Media.Current.Playing && (_testCancel != null || Environment.TickCount64 < _mixUntil);
-        if (_quitting || (_meter == null && !measuring))
+        if (_quitting || _gameActive || (_meter == null && !measuring))
         {
             _monitor?.Dispose();
             _monitor = null;
@@ -38,7 +38,7 @@ internal sealed partial class FlowApp
 
     string MixAt(long at)
     {
-        if (at < Environment.TickCount64 - 500)
+        if (!_gameActive && at < Environment.TickCount64 - 500)
         {
             _mixUntil = Environment.TickCount64 + 4000;
             if (_monitor == null) WatchMix();
@@ -50,6 +50,11 @@ internal sealed partial class FlowApp
 
     void DiagnoseVolume()
     {
+        if (_gameActive)
+        {
+            if (_settings is { Rendering: true }) _settings.Post(new { type = "toast", text = "게임이 끝난 뒤에 음량을 진단할 수 있어요" });
+            return;
+        }
         if (_testRun is { IsCompleted: false }) return;
         _testRun = DiagnoseAsync();
     }
@@ -154,7 +159,7 @@ internal sealed partial class FlowApp
             if (++audioTick % 3 == 0)
             {
                 if (_monitor != null) WatchMix();
-                if (S.MediaFlyout && _monitor == null) _ = Audio.CheckSpeakersAsync();
+                if (!_captionOnly && S.MediaFlyout && _monitor == null) _ = Audio.CheckSpeakersAsync();
             }
             if (_volumeProcess != null && !SamePearProcess()) UpdateVolumePlayer(Media.Current);
             if (_volume.WaitingForSession) return; // the pending write owns its retry schedule

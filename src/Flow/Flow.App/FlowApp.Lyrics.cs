@@ -61,6 +61,7 @@ internal sealed partial class FlowApp
         _lyrics = state;
         _lastLyricsMessage = null;
         BroadcastLyrics();
+        if (_captionOnly && Screens.Available && !_quitting) ArrangeCaption();
         if (_fix is { IsShown: true }) PushSync(_fix);
     }
 

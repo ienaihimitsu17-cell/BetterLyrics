@@ -104,7 +104,20 @@ internal abstract partial class WebSurface
 
     public nint Hwnd { get; }
     public bool IsShown { get; private set; }
-    bool _minimized, _confirming;
+    bool _minimized, _confirming, _gameMinimized;
+
+    // WM_SIZE already pauses the page and replays state on restore. Don't raise a
+    // window the user minimized, closed or explicitly restored during the game.
+    public void GameMinimize(bool value)
+    {
+        if (!_opt.AppWindow || !IsShown || IsClosed || _gameMinimized == value) return;
+        if (value && Minimized) return;
+        _gameMinimized = value;
+        if (value) _firstMessage = null;
+        if (IsReady && Screens.IsWindowVisible(Hwnd))
+            ShowWindow(Hwnd, value ? 7 /* SW_SHOWMINNOACTIVE */ : Native.SW_SHOWNOACTIVATE);
+    }
+
     public bool Minimized => IsShown && (_minimized || IsIconic(Hwnd));
     public bool Rendering => IsShown && !_minimized && IsReady;
     public bool IsClosed { get; private set; }
@@ -460,8 +473,8 @@ internal abstract partial class WebSurface
         SetVisible(true);
         if (IsClosed) return;
         Composition.Commit();
-        ShowWindow(Hwnd, NoActivate || reloading ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
-        if (!NoActivate && !reloading) { ForceForeground(); FocusPage(); }
+        ShowWindow(Hwnd, _gameMinimized ? 7 : NoActivate || reloading ? Native.SW_SHOWNOACTIVATE : 5 /* SW_SHOW */);
+        if (!_gameMinimized && !NoActivate && !reloading) { ForceForeground(); FocusPage(); }
         if (_opt.Popup && IsShown) WatchOutsideClicks();
         if (_opt.TopmostCheckMs > 0 && IsShown)
             _keepOnTop ??= UiThread.Every(TimeSpan.FromMilliseconds(_opt.TopmostCheckMs), CheckTopmost);
@@ -489,7 +502,7 @@ internal abstract partial class WebSurface
         var was = IsShown;
         _confirming = false;
         IsShown = false;
-        _minimized = false;
+        _gameMinimized = _minimized = false;
         HiddenSince ??= DateTime.UtcNow;
         ReleaseInput();
         if (!was) return;
@@ -936,7 +949,7 @@ internal abstract partial class WebSurface
                 if (_settingBounds) return false;
                 if (_minimized)
                 {
-                    _minimized = false;
+                    _gameMinimized = _minimized = false;
                     if (Rendering)
                     {
                         SetMemoryLow(false);

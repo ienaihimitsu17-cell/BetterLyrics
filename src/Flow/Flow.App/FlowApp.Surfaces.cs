@@ -161,13 +161,13 @@ internal sealed partial class FlowApp
         }
         foreach (var s in Live)
             if (Idle(s, .5)) s.SuspendHidden();
-        Log.Trace($"memory: idle sweep, {WebSurface.ControllerCount} controllers, {Live.Count(s => s.IsShown)} shown");
+        Log.Trace($"memory: idle sweep, {WebSurface.ControllerCount} controllers, {Live.Count(s => s.IsShown)} shown, {Live.Count(s => s.Rendering)} rendering");
     }
 
     bool _prewarmScheduled;
     async Task PrewarmAsync()
     {
-        bool CanWarm() => !_quitting && !_budget.Constrained && Live.Any(s => s.Presented);
+        bool CanWarm() => !_gameActive && !_quitting && !_budget.Constrained && Live.Any(s => s.Presented);
         if (!CanWarm()) return;
         if (S.IslandOn) await ReadyAsync(Island);
         if (CanWarm()) await ReadyAsync(ContextMenu);

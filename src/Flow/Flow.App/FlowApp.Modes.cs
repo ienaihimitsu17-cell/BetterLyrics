@@ -8,6 +8,43 @@ internal sealed partial class FlowApp
 {
     string _lastDesired = "B";
     bool _pauseHidden;
+    bool _gameActive, _captionOnly;
+
+    void GameActivity(bool active, bool automatic)
+    {
+        if (active != _gameActive)
+        {
+            _gameActive = active;
+            if (active)
+            {
+                _recognition?.Cancel();
+                _testCancel?.Cancel();
+                _mixUntil = 0;
+                StopStageBeat();
+                WatchMix();
+            }
+        }
+        var quiet = active && automatic;
+        if (quiet == _captionOnly) return;
+        _captionOnly = quiet;
+        // A deliberate reopen from the tray during play must stay usable.
+        foreach (var surface in Live.ToArray())
+        {
+            if (quiet && surface is ContextMenuSurface or ModeMenuSurface or FixSurface)
+            {
+                if (surface.IsShown) surface.HideNow();
+            }
+            else surface.GameMinimize(quiet);
+        }
+        Log.Write($"game: captionOnly={quiet} active={active} loopback={_monitor != null}");
+    }
+
+    void HideOverlay(WebSurface? surface)
+    {
+        if (surface is not { IsShown: true }) return;
+        if (_captionOnly) surface.HideNow();
+        else surface.Hide();
+    }
 
     /// <summary>
     /// A: big lyrics on the wallpaper. B: widget + taskbar lyrics. C: game captions.
@@ -22,7 +59,7 @@ internal sealed partial class FlowApp
             Log.Write("auto mode off (chosen by hand)");
         }
         // A game interrupting B must not reopen a widget dismissed with ×.
-        var keepClosed = S.GameCompanion != "off" && (mode == "C" || (auto && _applied == "C"));
+        var keepClosed = (auto && (mode == "C" || _applied == "C")) || (mode == "C" && S.GameCompanion != "off");
         if (!keepClosed && (!auto || mode != _applied)) S.WidgetClosed = false;
         if (!auto) S.HiddenAll = false;
         S.Mode = mode;
@@ -119,6 +156,7 @@ internal sealed partial class FlowApp
         S.AutoMode = on;
         FlowSettings.Save();
         if (on) _stableTicks = 0;
+        Arrange();
         PushModes();
     }
 
@@ -133,17 +171,18 @@ internal sealed partial class FlowApp
         // Manual C works even without a foreground fullscreen window.
         var previous = S.AutoMode && S.AutoGame && _captionScreen != null ? Screens.ByDevice(_captionScreen.Id) : null;
         _captionScreen = mode == "C" ? Fullscreen ?? previous ?? Picked("C") ?? game : null;
-        var companion = mode == "C" && S.GameCompanion is "A" or "B" ? FreeScreen() : null;
+        GameActivity(mode == "C" && Fullscreen != null, S.AutoMode && S.AutoGame);
+        var companion = !_captionOnly && mode == "C" && S.GameCompanion is "A" or "B" ? FreeScreen() : null;
         var desktop = companion == null ? mode : S.GameCompanion;
 
-        if (_toast is { IsShown: true } toast && Reserved(Screens.Of(toast.Hwnd))) toast.HideNow();
+        if (_toast is { IsShown: true } toast && (_captionOnly || Reserved(Screens.Of(toast.Hwnd)))) toast.HideNow();
 
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
         var islandScreen = FlyoutScreen();
-        var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !Reserved(islandScreen);
+        var islandOn = !_captionOnly && S.IslandOn && !S.HiddenAll && !_touring && !Reserved(islandScreen);
         if (islandOn) Surface(ref _island, () => new IslandSurface(this), Arrange)?.SetPersistent(true, islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
-        else if (_island is { IsShown: true } flash && flash.Display is { } on && Reserved(on)) flash.HideNow();
+        else if (_island is { IsShown: true } flash && (_captionOnly || flash.Display is { } on && Reserved(on))) flash.HideNow();
 
         // Widget (B)
         var widgetOn = !hidden && desktop == "B" && (_touring || (S.WidgetOn && !S.WidgetClosed));
@@ -158,7 +197,7 @@ internal sealed partial class FlowApp
                 _introPending = false;
             }
         }
-        else if (_widget is { IsShown: true }) _widget.Hide();
+        else HideOverlay(_widget);
 
         // Taskbar lyrics (B only)
         var stripOn = !hidden && desktop == "B" && S.StripOn;
@@ -167,7 +206,7 @@ internal sealed partial class FlowApp
             var onFsScreen = Covered(StripScreen);
             if (onFsScreen) strip.HideNow(); else if (!strip.IsShown) strip.Show();
         }
-        else if (_strip is { IsShown: true }) _strip.Hide();
+        else HideOverlay(_strip);
 
         // Wallpaper lyrics (A)
         if (!S.HiddenAll && desktop == "A")
@@ -175,12 +214,9 @@ internal sealed partial class FlowApp
             if (Surface(ref _stage, () => new StageSurface(this), Arrange) is { } stage)
                 stage.ShowOn(CompanionTarget(Picked("A") ?? work));
         }
-        else if (_stage is { IsShown: true }) _stage.Hide();
+        else HideOverlay(_stage);
 
-        // Game subtitles (C): on the full-screen game's monitor, else the one picked for C, else the game monitor
-        if (!hidden && _captionScreen is { } caption)
-            Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(caption);
-        else if (_caption is { IsShown: true }) _caption.Hide();
+        ArrangeCaption();
 
         // The free lyrics window follows "모두 숨기기"
         if (S.HiddenAll && _lyricsWindow is { IsShown: true } lyrics)
@@ -188,12 +224,23 @@ internal sealed partial class FlowApp
             _restoreLyrics = true;
             lyrics.Hide();
         }
-        else if (!S.HiddenAll && _restoreLyrics)
+        else if (!_captionOnly && !S.HiddenAll && _restoreLyrics)
         {
             _restoreLyrics = false;
             OpenLyricsWindow();
         }
         UpdateStageReactive();
+    }
+
+    void ArrangeCaption()
+    {
+        // Keep the HWND through a quick source change, but don't leave a
+        // transparent topmost window over a game with no lyrics.
+        var content = !_captionOnly || _lyrics?.Status == "ok" ||
+            (_lyrics?.Status == "loading" && _caption is { IsShown: true });
+        if (content && !_pauseHidden && !S.HiddenAll && _captionScreen is { } caption)
+            Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(caption);
+        else if (_caption is { IsShown: true }) _caption.HideNow();
     }
 
     Screen WidgetScreen => WidgetSurface.SavedAnchor().Screen;
