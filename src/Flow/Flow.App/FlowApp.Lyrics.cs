@@ -10,6 +10,12 @@ internal sealed partial class FlowApp
 {
     LyricsService.Search? _search;
 
+    // The validated Pear response belongs to this exact video. Its duration
+    // must not alter the Windows playback clock or the per-song preference key.
+    static NowPlaying LyricsRecording(NowPlaying song, TrackContext track) =>
+        track.Info is { } info && info.VideoId == song.VideoId && DurationMs(info) is > 0 and var duration
+            ? song with { DurationMs = duration } : song;
+
     async Task LoadLyricsAsync(NowPlaying song, TrackContext track, bool refining = false, bool fresh = false)
     {
         _lyricsCts?.Cancel();
@@ -21,7 +27,9 @@ internal sealed partial class FlowApp
             if (!song.IsPear) Lyrics.ForgetNext();
             SendLyrics(LyricsState.Loading(song.Key));
         }
+        song = LyricsRecording(song, track);
         _search = Lyrics.Begin(song, _search);
+        _search.MusicVideo = track.Info?.MediaType is "ORIGINAL_MUSIC_VIDEO" or "MUSIC_VIDEO_TYPE_OMV";
         var finished = false;
         void Show(LyricsState state)
         {
@@ -142,7 +150,7 @@ internal sealed partial class FlowApp
             {
                 key = $"{current.Source}|{current.CandidateId}",
                 name = LyricsSourceInfo.Name(current.Source), sync = current.SyncLabel,
-                fit = LyricsService.Fit(current, LyricsService.Query(Media.Current)),
+                fit = LyricsService.Fit(current, LyricsService.Query(LyricsRecording(Media.Current, _track))),
             },
         });
     }
@@ -194,8 +202,8 @@ internal sealed partial class FlowApp
         });
         if (string.IsNullOrEmpty(song.Title)) { fix.Post(new { type = "candidates", items = Array.Empty<object>() }); return; }
         List<LyricsResult> list;
-        var q = LyricsService.Query(song);
-        try { list = await Lyrics.CandidatesAsync(song, track.Lifetime.Token); }
+        var q = LyricsService.Query(LyricsRecording(song, track));
+        try { list = await Lyrics.CandidatesAsync(LyricsRecording(song, track), track.Lifetime.Token); }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) { Log.Write($"candidates failed: {ex}"); list = []; }
         if (!fix.IsShown || !Current(track)) return;

@@ -107,7 +107,7 @@ internal sealed class PearClient : IPearVolume
 
     // ---- music: what's playing, what's next, search, browse, play ----
 
-    public sealed record SongRef(string VideoId, string Title, string Artist, string? Image, string? PlaylistId, string? Duration = null);
+    public sealed record SongRef(string VideoId, string Title, string Artist, string? Image, string? PlaylistId, string? Duration = null, string? MediaType = null);
 
     static SongRef? ReadSong(JsonElement r)
     {
@@ -118,7 +118,7 @@ internal sealed class PearClient : IPearVolume
             seconds.TryGetInt32(out var length) && length > 0 ? length.ToString() : YtMusicParser.FieldText(r, "lengthText");
         var title = S("alternativeTitle");
         return new SongRef(id, ExternalText.Decode(string.IsNullOrWhiteSpace(title) ? S("title") ?? "" : title),
-            ExternalText.Decode(S("artist")) ?? YtMusicParser.FieldText(r, "shortBylineText") ?? "", S("imageSrc") ?? YtMusicParser.Thumbnail(r), S("playlistId"), duration);
+            ExternalText.Decode(S("artist")) ?? YtMusicParser.FieldText(r, "shortBylineText") ?? "", S("imageSrc") ?? YtMusicParser.Thumbnail(r), S("playlistId"), duration, S("mediaType") ?? S("videoType"));
     }
 
     /// <summary>Pear's own playback clock: whole seconds played and whether it is paused.</summary>

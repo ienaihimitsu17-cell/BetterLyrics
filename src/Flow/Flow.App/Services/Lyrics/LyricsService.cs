@@ -84,6 +84,7 @@ internal sealed partial class LyricsService
     {
         public bool Speculative => speculative;
         public bool Fresh { get; init; }
+        public bool MusicVideo { get; set; }
         readonly CancellationTokenSource _stop = new();
         readonly Dictionary<LyricsSource, Task<List<LyricsResult>>> _jobs = [];
 
@@ -198,7 +199,8 @@ internal sealed partial class LyricsService
             if (pick != null && await FromPickAsync(q, pick, ct) is { } picked) return new LyricsState(q.Key, picked, "ok");
             if (!jobs.Fresh && FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached &&
                 cached.Key == q.Key && order.Contains(cached.Source) && cached.CacheOrder == string.Join(",", order) &&
-                !IsRomanized(cached, q))
+                !IsRomanized(cached, q) && AutoFit(cached, q) &&
+                (cached.CacheVersion == 1 || (order.Length == 1 && Fit(cached, q) != "조금 다름")))
                 return new LyricsState(q.Key, cached, "ok");
             if (predicted) await Task.Delay(200, ct);
             return await FindAsync(q, song.RecordingKey, jobs, order, epoch, preview, ct);
@@ -225,8 +227,10 @@ internal sealed partial class LyricsService
                 foreach (var candidate in await task)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var r = jobs.Speculative ? ForRecording(candidate, q) : candidate;
-                    if (r.Score < .62 || IsRomanized(r, q) || (Fit(r, q) == "다름" && r.Score < .95)) continue;
+                    // Jobs may have started before Pear reported the exact duration.
+                    var r = jobs.Speculative || (q.VideoId != null && candidate.Source is not (LyricsSource.Local or LyricsSource.Amll))
+                        ? ForRecording(candidate, q) : candidate;
+                    if (r.Score < .62 || IsRomanized(r, q) || !AutoFit(r, q)) continue;
                     var score = Rank(r, q, Array.IndexOf(order, r.Source));
                     if (score > rank) (best, rank) = (r, score);
                     if (score > fastRank && r.Synced && r.Score >= .88 &&
@@ -246,7 +250,7 @@ internal sealed partial class LyricsService
         ct.ThrowIfCancellationRequested();
         if (shown == null) return LyricsState.None(q.Key);
         Log.Write($"lyrics: {shown.Source} ({shown.SyncLabel}, match {shown.Score:0.00}, length {Fit(shown, q)}) for {q.Title}");
-        if (FlowSettings.Current.LyricsCache) WriteCache(shown with { CacheOrder = string.Join(",", order) }, recording, epoch, ct);
+        if (FlowSettings.Current.LyricsCache) WriteCache(shown with { CacheOrder = string.Join(",", order), CacheVersion = 1 }, recording, epoch, ct);
         return new LyricsState(q.Key, shown, "ok");
     }
 
@@ -289,8 +293,13 @@ internal sealed partial class LyricsService
         }
         if (r.DurationMs is not > 0) return "모름";
         var d = Math.Abs(r.DurationMs.Value - q.DurationMs);
-        return d <= 3000 ? "맞음" : d <= 8000 ? "조금 다름" : "다름";
+        return d <= 1500 ? "맞음" : d <= 4000 ? "조금 다름" : "다름";
     }
+
+    // A length mismatch is still available in the manual picker. A local
+    // file belongs to the user, so never discard it for its reported length.
+    internal static bool AutoFit(LyricsResult r, SongQuery q) =>
+        r.Source == LyricsSource.Local || Fit(r, q) != "다름";
 
     public bool HasSources => EnabledSources().Any();
 

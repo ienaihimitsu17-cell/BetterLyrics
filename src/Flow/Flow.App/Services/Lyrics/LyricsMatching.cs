@@ -53,7 +53,7 @@ internal static partial class LyricsConvert
     {
         if (mineMs <= 0 || theirsMs is not > 0) return .5;
         var d = Math.Abs(mineMs - theirsMs.Value) / 1000;
-        return d <= 2 ? 1 : d <= 4 ? .8 : d <= 8 ? .45 : d <= 15 ? .15 : 0;
+        return d <= 1.5 ? 1 : d <= 4 ? .65 : d <= 8 ? .15 : 0;
     }
 
     public static double Score(SongQuery q, string title, string artist, double? durationMs) =>
