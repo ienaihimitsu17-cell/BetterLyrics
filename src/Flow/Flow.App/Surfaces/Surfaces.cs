@@ -281,17 +281,19 @@ internal sealed class ToastSurface : WebSurface
 
     ToastCorner _corner;
     string? _notice;
+    public bool GameNotice { get; private set; }
 
     protected override void OnShowing() => SendCorner();
-    void SendCorner() => Post(new { type = "corner", value = _corner, notice = _notice });
+    void SendCorner() => Post(new { type = "corner", value = _corner, notice = _notice, game = GameNotice });
     protected override void OnHidden() => ++_version;
 
-    public void Pop(Screen screen, ToastCorner corner, string? notice = null)
+    public void Pop(Screen screen, ToastCorner corner, string? notice = null, bool game = false)
     {
         _notice = notice;
+        GameNotice = game;
         var sc = screen.Scale;
         var w = (int)Math.Round((W + Pad * 2) * sc);
-        var h = (int)Math.Round((H + Pad * 2) * sc);
+        var h = (int)Math.Round(((game ? 112 : H) + Pad * 2) * sc);
         var m = (int)Math.Round(12 * sc);
         var wa = screen.Work;
         var (x, y) = corner switch
@@ -314,7 +316,7 @@ internal sealed class ToastSurface : WebSurface
     async void StartExpiry()
     {
         var v = ++_version;
-        await Task.Delay(4200);
+        await Task.Delay(GameNotice ? 6500 : 4200);
         if (v == _version) Hide();
     }
 

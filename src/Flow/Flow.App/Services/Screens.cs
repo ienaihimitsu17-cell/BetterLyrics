@@ -209,7 +209,8 @@ internal static partial class Screens
         if (!AppBounds(hwnd, out var r)) return [];
         var covered = Covered(r, Native.MonitorFromWindow(hwnd, 2));
         var settings = FlowSettings.Current;
-        if (covered.Length == 0 || covered.Length == All().Count || settings.GameCompanion == "off" ||
+        if (covered.Length == 0 || covered.Length == All().Count ||
+            (settings.GameCompanion == "off" && FullscreenState.Notification() != 3) ||
             !(settings.Mode == "C" || (settings.AutoMode && settings.AutoGame))) return covered;
 
         // Another monitor can have its own fullscreen app. Probe the unobstructed

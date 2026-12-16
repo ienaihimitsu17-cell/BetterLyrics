@@ -34,6 +34,9 @@
   .x { position: absolute; right: 6px; top: 6px; width: 18px; height: 18px; border-radius: 9px; color: rgba(255,255,255,.6); opacity: 0; }
   .t:hover .x, .x:focus-visible { opacity: 1; }
   @media (max-width: 407px) { .t { inset-inline: 8px; } }
+  .t.game { padding: 12px 22px 12px 16px; }
+  .t.game .cv, .t.game #artist { display: none; }
+  .t.game .tx b { white-space: normal; word-break: keep-all; font-size: 13px; line-height: 1.45; margin-top: 3px; }
 </style>
 </head>
 <body>
@@ -54,7 +57,7 @@
   $('x').innerHTML = flow.icon('close', 10, 2.6, '닫기');
   let notice;
   function paint(m) {
-    t.querySelector('small').textContent = notice ? '음량 진단' : '지금 재생 중';
+    t.querySelector('small').textContent = t.classList.contains('game') ? '게임 자막' : notice ? '음량 진단' : '지금 재생 중';
     t.querySelector('.heart').hidden = !!notice;
     flow.applyPalette(document.body, m.palette);
     $('cv').style.backgroundImage = m.art ? `url("${m.art.replace(/"/g, '%22')}")` : '';
@@ -64,6 +67,7 @@
   P.on('song', paint);
   flow.on('corner', m => {
     document.body.dataset.corner = m.value;
+    t.classList.toggle('game', !!m.game);
     notice = m.notice;
     paint(P.song || {});
   });

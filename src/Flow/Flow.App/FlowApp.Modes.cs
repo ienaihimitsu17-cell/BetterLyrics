@@ -9,6 +9,18 @@ internal sealed partial class FlowApp
     string _lastDesired = "B";
     bool _pauseHidden;
     bool _gameActive, _captionOnly;
+    bool _exclusiveNotice, _deferredNotice;
+
+    void ExplainExclusive(Screen? free, bool exclusive)
+    {
+        if (_exclusiveNotice || S.HiddenAll || _touring) return;
+        if (exclusive && free == null) { _deferredNotice = true; return; }
+        if (!exclusive && (!_deferredNotice || Fullscreen != null)) return;
+        var target = exclusive ? free! : Screens.Roles().Work;
+        if (Surface(ref _toast, () => new ToastSurface(this)) is not { } toast) return;
+        _exclusiveNotice = true;
+        toast.Pop(target, ToastCorner.TopRight, "독점 전체화면에서는 프레임 보호를 위해 게임 위 자막을 숨겨요. 게임을 ‘창 모드 전체화면(보더리스)’으로 바꾸면 게임 위에 가사가 떠요.", game: true);
+    }
 
     void GameActivity(bool active, bool automatic)
     {
@@ -171,12 +183,18 @@ internal sealed partial class FlowApp
         // Keep the caption on the same display during the automatic exit debounce.
         // Manual C works even without a foreground fullscreen window.
         var previous = S.AutoMode && S.AutoGame && _captionScreen != null ? Screens.ByDevice(_captionScreen.Id) : null;
-        _captionScreen = mode == "C" ? Fullscreen ?? previous ?? Picked("C") ?? game : null;
-        GameActivity(mode == "C" && Fullscreen != null, S.AutoMode && S.AutoGame);
-        var companion = !_captionOnly && mode == "C" && S.GameCompanion is "A" or "B" ? FreeScreen() : null;
+        var exclusive = mode == "C" && _fullscreen.Exclusive;
+        _captionScreen = mode == "C" && !exclusive ? Fullscreen ?? previous ?? Picked("C") ?? game : null;
+        GameActivity(mode == "C" && Fullscreen != null, exclusive || (S.AutoMode && S.AutoGame));
+        var free = mode == "C" ? FreeScreen() : null;
+        var companion = (!_captionOnly || exclusive) && (S.GameCompanion == "A" ||
+            (S.GameCompanion == "B" && (!exclusive || (S.WidgetOn && !S.WidgetClosed)))) ? free : null;
+        if (exclusive && companion == null) _captionScreen = free;
         var desktop = companion == null ? mode : S.GameCompanion;
 
-        if (_toast is { IsShown: true } toast && (_captionOnly || Reserved(Screens.Of(toast.Hwnd)))) toast.HideNow();
+        if (_toast is { IsShown: true } toast && ((!toast.GameNotice && _captionOnly) ||
+            Covered(Screens.Of(toast.Hwnd)) || (!toast.GameNotice && Screens.Of(toast.Hwnd) == _captionScreen))) toast.HideNow();
+        ExplainExclusive(free, exclusive);
 
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
         var islandScreen = FlyoutScreen();
@@ -201,7 +219,7 @@ internal sealed partial class FlowApp
         else HideOverlay(_widget);
 
         // Taskbar lyrics (B only)
-        var stripOn = !hidden && desktop == "B" && S.StripOn;
+        var stripOn = !hidden && !exclusive && desktop == "B" && S.StripOn;
         if (stripOn && Surface(ref _strip, () => new StripSurface(this), Arrange) is { } strip && strip.Place())
         {
             var onFsScreen = Covered(StripScreen);
@@ -239,6 +257,8 @@ internal sealed partial class FlowApp
         // transparent topmost window over a game with no lyrics.
         var content = !_captionOnly || _lyrics?.Status == "ok" ||
             (_lyrics?.Status == "loading" && _caption is { IsShown: true });
+        // A manual C or a cold start can precede the first confirmed sample.
+        if (Fullscreen == null && Screens.FullscreenState.Notification() == 3) content = false;
         if (content && !_pauseHidden && !S.HiddenAll && _captionScreen is { } caption)
             Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(caption);
         else if (_caption is { IsShown: true }) _caption.HideNow();
@@ -258,7 +278,7 @@ internal sealed partial class FlowApp
     }
 
     Screen CompanionTarget(Screen preferred) =>
-        _captionScreen != null && S.GameCompanion is "A" or "B" ? FreeScreen(preferred) ?? preferred : preferred;
+        (_captionScreen != null || _gameActive) && S.GameCompanion is "A" or "B" ? FreeScreen(preferred) ?? preferred : preferred;
     internal Screen StripScreen => CompanionTarget(Picked("B") ?? Screens.Roles().Work);
     Screen FlyoutScreen() => CompanionTarget(Screens.ByDevice(S.IslandMonitor) ?? WidgetScreen);
 
@@ -274,8 +294,9 @@ internal sealed partial class FlowApp
     {
         SleepTick();
         if (!Screens.Available && !_refreshPending) RefreshDisplays();
+        var before = _fullscreen.Exclusive;
         var covered = _fullscreen.Sample(_covered);
-        var fsChanged = !_covered.SequenceEqual(covered);
+        var fsChanged = before != _fullscreen.Exclusive || !_covered.SequenceEqual(covered);
         _covered = covered;
         var fsNow = Fullscreen;
 

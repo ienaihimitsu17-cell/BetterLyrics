@@ -9,6 +9,33 @@ internal static partial class Screens
     // command or extra Arrange must not count as another second of evidence.
     internal sealed class FullscreenState(Func<long>? clock = null)
     {
+        // The shell reports a system-wide Direct3D state, not the swap-chain
+        // mode of an HWND. Never infer exclusivity from a borderless style.
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        static extern int SHQueryUserNotificationState(out int state);
+
+        public static int Notification() => OperatingSystem.IsWindows() && SHQueryUserNotificationState(out var state) == 0 ? state : 0;
+
+        public bool Exclusive { get; private set; }
+        long? _clearSince;
+
+        void Inspect(nint front, long now)
+        {
+            var state = Notification();
+            if (state == 3) { Exclusive = true; _clearSince = null; }
+            else if (!Exclusive || state is not (2 or 5)) _clearSince = null;
+            else if (now - (_clearSince ??= now) >= 4900) Exclusive = false;
+
+            var style = (uint)Native.GetWindowLongPtr(front, -16);
+            if (_game == front && _style == style && _reported == Exclusive) return;
+            _style = style;
+            _reported = Exclusive;
+            Remember(front);
+            Log.Write($"game window: {_lastGame} style=0x{style:X8} borderless={(style & 0x00C40000) == 0} shell={state} exclusive={(state == 0 ? "unknown" : Exclusive)}");
+        }
+
+        uint _style;
+        bool _reported;
         Screen[] _pending = [];
         int _samples;
         long _since;
@@ -26,6 +53,7 @@ internal static partial class Screens
         public Screen[] Sample(Screen[] current)
         {
             var front = GetForegroundWindow();
+            if (front != _game) _clearSince = null;
             if (front != 0)
             {
                 GetWindowThreadProcessId(front, out var pid);
@@ -41,15 +69,14 @@ internal static partial class Screens
                 Native.MonitorFromWindow(front, 2) != current[0].Handle && StillCovers(current[0]))
                 return Hold(current);
 
+            var now = clock?.Invoke() ?? Environment.TickCount64;
+            if (seen.Length > 0 && current.Length > 0 && seen[0] == current[0])
+                Inspect(front, now);
             if (seen.SequenceEqual(current))
-            {
-                if (seen.Length > 0 && _game != front) Remember(front);
                 return Hold(current);
-            }
 
             // A noisy secondary monitor cannot prevent the primary game from
             // being detected. Confirm secondary changes independently afterwards.
-            var now = clock?.Invoke() ?? Environment.TickCount64;
             if (_samples == 0 || _pending.FirstOrDefault() != seen.FirstOrDefault() ||
                 (current.FirstOrDefault() == seen.FirstOrDefault() && !_pending.SequenceEqual(seen)))
             {
@@ -65,13 +92,15 @@ internal static partial class Screens
             _samples = 0;
             if (seen.Length > 0)
             {
-                Remember(front);
+                Inspect(front, now);
                 Reason = $"fullscreen {_lastGame} displays={seen.Length}";
             }
             else
             {
                 Reason = $"fullscreen ended {_lastGame} foreground={Describe(front)}";
                 _game = 0;
+                Exclusive = false;
+                _clearSince = null;
             }
             return seen;
         }
