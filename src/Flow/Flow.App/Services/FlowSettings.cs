@@ -172,6 +172,10 @@ internal sealed class FlowSettings
     /// <summary>Access token Pear hands out after the user allows Flow once. Local to this PC.</summary>
     [JsonIgnore] public string PearToken { get; set; } = "";
 
+    // Tokens from older versions were issued to the default installation.
+    internal string? PearOwner { get; set; }
+    string Credential => PearOwner == null ? PearToken : PearOwner + "\n" + PearToken;
+
     // Disk only. Cache the protected value across frequent slider saves.
     static string? _plain, _protected;
     static void LoadToken(string text, FlowSettings loaded)
@@ -183,7 +187,13 @@ internal sealed class FlowSettings
             try
             {
                 _protected = secret.GetString();
-                if (!string.IsNullOrEmpty(_protected)) loaded.PearToken = _plain = PearSecret.Unprotect(_protected);
+                if (!string.IsNullOrEmpty(_protected))
+                {
+                    _plain = PearSecret.Unprotect(_protected);
+                    var split = _plain.IndexOf('\n');
+                    if (split >= 0) loaded.PearOwner = _plain[..split];
+                    loaded.PearToken = _plain[(split + 1)..];
+                }
             }
             catch (Exception) { Log.Write("Pear credential unavailable, approval required"); }
         }
@@ -338,12 +348,13 @@ internal sealed class FlowSettings
             if (value.PearToken.Length == 0) _plain = _protected = null;
             else
             {
-                if (_plain != value.PearToken)
+                var credential = value.Credential;
+                if (_plain != credential)
                 {
                     try
                     {
-                        _protected = PearSecret.Protect(value.PearToken);
-                        _plain = value.PearToken;
+                        _protected = PearSecret.Protect(credential);
+                        _plain = credential;
                     }
                     catch (Exception)
                     {

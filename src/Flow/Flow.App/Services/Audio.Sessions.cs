@@ -128,26 +128,34 @@ internal static partial class Audio
         finally { Marshal.ReleaseComObject(manager); }
     }
 
-    // Electron utility children normally run the same executable as the parent.
-    // Only follow separate helpers inside this installation, never a browser it launched.
-    internal static bool IsPear(int pid, string exe, Func<int, string?> image, Func<int, int> parent)
+    internal static readonly string[] PearNames = ["YouTube Music", "Pear Desktop", "pear-desktop"];
+
+    internal static bool IsPear(int pid, string exe, Func<int, string?> image, Func<int, int> parent) =>
+        PearRoot(pid, exe, image, parent) != null;
+
+    // Electron normally reuses the same image. A differently named helper is
+    // eligible only inside the verified installation, never an external browser.
+    internal static string? PearRoot(int pid, string exe, Func<int, string?> image, Func<int, int> parent)
     {
         for (int depth = 0; pid > 0 && depth < 8; depth++)
         {
             var path = image(pid);
-            if (string.Equals(path, exe, StringComparison.OrdinalIgnoreCase)) return true;
-            if (path == null || !path.StartsWith(Path.GetDirectoryName(exe) + Path.DirectorySeparatorChar,
-                StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.IsNullOrEmpty(path)) return null;
+            if (string.Equals(path, exe, StringComparison.OrdinalIgnoreCase)) return path;
+            if (depth == 0 && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                PearNames.Contains(Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)) return path;
+            if (!path.StartsWith(Path.GetDirectoryName(exe) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                return null;
             pid = parent(pid);
         }
-        return false;
+        return null;
     }
 
     [DllImport("kernel32.dll")] static extern nint OpenProcess(int access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(nint handle);
     [DllImport("kernel32.dll")] static extern unsafe bool QueryFullProcessImageNameW(nint handle, int flags, char* path, ref int size);
 
-    static unsafe string? Image(int pid)
+    internal static unsafe string? Image(int pid)
     {
         var h = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
         if (h == 0) return null;
@@ -176,7 +184,7 @@ internal static partial class Audio
     [DllImport("kernel32.dll")] static extern bool Process32FirstW(nint snapshot, ref ProcessEntry entry);
     [DllImport("kernel32.dll")] static extern bool Process32NextW(nint snapshot, ref ProcessEntry entry);
 
-    static unsafe int Parent(int pid)
+    internal static unsafe int Parent(int pid)
     {
         var snapshot = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
         if (snapshot == -1) return 0;

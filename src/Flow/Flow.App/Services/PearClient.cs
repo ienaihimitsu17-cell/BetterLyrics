@@ -15,7 +15,17 @@ internal sealed class PearClient : IPearVolume
     public PearConnection Connection { get; } = new();
 
     const string ClientId = "Flow";
-    readonly HttpClient _http = PearTransport.Create(20);
+    HttpClient _http = PearTransport.Create(20);
+    string? _owner;
+
+    HttpClient Client()
+    {
+        var owner = FlowSettings.Current.PearOwner;
+        if (string.Equals(owner, _owner, StringComparison.OrdinalIgnoreCase)) return _http;
+        _http.Dispose(); // pooled sockets are scoped to the issuing installation
+        return _http = PearTransport.Create(20, _owner = owner);
+    }
+
     readonly SemaphoreSlim _authLock = new(1, 1);
     // Pear resolves every outstanding search listener with the first IPC reply.
     // Let an issued search finish even if its page has moved on.
@@ -40,7 +50,7 @@ internal sealed class PearClient : IPearVolume
         using var req = new HttpRequestMessage(HttpMethod.Get, BaseUrl + "/api/v1/volume");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var timeout = new CancellationTokenSource(700);
-        using var r = await _http.SendAsync(req, timeout.Token);
+        using var r = await Client().SendAsync(req, timeout.Token);
         return await ReadVolumeAsync(r);
     }
 
@@ -355,7 +365,7 @@ internal sealed class PearClient : IPearVolume
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
                 var sent = Environment.TickCount64;
-                var res = await _http.SendAsync(req, cts.Token);
+                var res = await Client().SendAsync(req, cts.Token);
                 if (connection != _connection) { res.Dispose(); return null; }
                 if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                 {
@@ -376,6 +386,17 @@ internal sealed class PearClient : IPearVolume
                 // A stalled search or browse IPC says nothing about playback controls.
                 if (connection == _connection && revision == Connection.Revision)
                 {
+                    if (ex.GetBaseException() is PearTransport.Rejected rejection)
+                    {
+                        if (rejection.Changed && attempt == 0)
+                        {
+                            if (FlowSettings.Current.PearToken == token) FlowSettings.Current.PearToken = "";
+                            continue; // ask the newly discovered installation for its own token
+                        }
+                        Connection.Response(HttpStatusCode.Forbidden);
+                        _unreachableUntil = DateTime.UtcNow.AddSeconds(2);
+                        return null;
+                    }
                     var refused = ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError };
                     if (refused) _unreachableUntil = DateTime.UtcNow.AddSeconds(1);
                     if (refused || (path == "/api/v1/volume" && method == HttpMethod.Get)) Connection.Failed(revision);
@@ -399,7 +420,8 @@ internal sealed class PearClient : IPearVolume
             Connection.Authorizing();
             revision = Connection.Revision;
             using var client = PearTransport.Create(120); // the user answers Pear's dialog
-            using var res = await client.PostAsync($"{BaseUrl}/auth/{ClientId}", null);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/auth/{ClientId}");
+            using var res = await client.SendAsync(request);
             if (connection != _connection) return null;
             if (!res.IsSuccessStatusCode)
             {
@@ -412,6 +434,8 @@ internal sealed class PearClient : IPearVolume
             var token = doc.RootElement.TryGetProperty("accessToken", out var t) ? t.GetString() : null;
             if (connection != _connection) return null;
             if (string.IsNullOrEmpty(token)) { Connection.Failed(revision); return null; }
+            request.Options.TryGetValue(PearTransport.OwnerPath, out var owner);
+            FlowSettings.Current.PearOwner = owner;
             FlowSettings.Current.PearToken = token;
             FlowSettings.Save();
             Log.Write("Pear allowed Flow");
@@ -421,7 +445,9 @@ internal sealed class PearClient : IPearVolume
         {
             if (connection == _connection)
             {
-                Connection.Failed(revision);
+                if (revision == Connection.Revision && ex.GetBaseException() is PearTransport.Rejected)
+                    Connection.Response(HttpStatusCode.Forbidden);
+                else Connection.Failed(revision);
                 _unreachableUntil = DateTime.UtcNow.AddSeconds(2);
             }
             return null;

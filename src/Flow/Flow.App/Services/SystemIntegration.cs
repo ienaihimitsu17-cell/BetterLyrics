@@ -14,24 +14,31 @@ internal static class PearProcess
 
     public static bool IsRunning()
     {
-        var ps = Process.GetProcessesByName("YouTube Music");
-        foreach (var p in ps) p.Dispose();
-        return ps.Length > 0;
+        foreach (var name in Audio.PearNames)
+        {
+            var ps = Process.GetProcessesByName(name);
+            foreach (var p in ps) p.Dispose();
+            if (ps.Length > 0) return true;
+        }
+        return false;
     }
 
     // Keep the oldest live Pear process as a lifetime handle. Electron's renderers
     // can be replaced while playback continues.
-    public static Process? FindRunning()
+    public static Process? FindRunning(bool installedOnly = false)
     {
         Process? oldest = null;
         try
         {
-            foreach (var p in Process.GetProcessesByName("YouTube Music"))
+            foreach (var name in Audio.PearNames)
+            foreach (var p in Process.GetProcessesByName(name))
             {
                 try
                 {
-                    if (p.HasExited || !string.Equals(p.MainModule?.FileName, ExecutablePath, StringComparison.OrdinalIgnoreCase)
-                        || (oldest != null && p.StartTime >= oldest.StartTime)) continue;
+                    var path = Audio.Image(p.Id);
+                    if (path == null || p.HasExited || (oldest != null && p.StartTime >= oldest.StartTime)) continue;
+                    if (installedOnly ? !string.Equals(path, ExecutablePath, StringComparison.OrdinalIgnoreCase)
+                        : !Audio.IsPear(p.Id, ExecutablePath, _ => path, _ => 0)) continue;
                     oldest?.Dispose();
                     oldest = p;
                 }
@@ -60,7 +67,7 @@ internal static class PearProcess
     /// <summary>Ends Pear when it didn't quit on request ("Flow와 같이 켜고 끄기").</summary>
     public static void Kill()
     {
-        using var process = FindRunning();
+        using var process = FindRunning(installedOnly: true);
         if (process == null) { Log.Write("Pear shutdown skipped: installation not verified"); return; }
         try
         {
@@ -237,7 +244,7 @@ internal static class PearPlugins
             var path = ConfigPath;
             // The disabled server can't handle /quit. Only touch the verified
             // installation, never every process with the same executable name.
-            using var process = PearProcess.FindRunning();
+            using var process = PearProcess.FindRunning(installedOnly: true);
             if (process == null) return false;
             try
             {
