@@ -39,7 +39,7 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
     bool _playing, _pearMuted, _fallbackLogged;
     // A saved mixer ceiling is also the durable record of a handoff. Windows keeps
     // the gain even when there is no stream to enumerate (including after a restart).
-    bool _confirmed, _warned, _probeDue, _incompleteTransfer, _levelBlocked;
+    bool _confirmed, _warned, _probeDue, _levelBlocked;
     // Set on the audio worker at the first successful change, before the next
     // stream can fail. Never switch back to the player bar after a partial write.
     volatile bool _wroteMixer;
@@ -52,7 +52,9 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
     public string Mode => Owned ? "session" : "fallback";
     int? _pinSent;
     long _lastProbe;
-    int? _planRaw;
+    bool _firstTransfer;
+    readonly Dictionary<string, float> _original = [];
+    Dictionary<string, float> _previousTargets = [];
     readonly Dictionary<string, float> _limits = [];
     public event Action<SessionLimit>? LimitChanged;
     int? _candidate, _requested;
@@ -251,7 +253,14 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
                         SetMute(s, true, ref changing);
                     var gain = s.Gain;
                     var target = level is int n ? Gain(n) : fresh ? Math.Min(gain, limit!.Gain) : gain;
-                    if (transfer) target = Math.Min(target, _limits[s.Id]);
+                    if (transfer)
+                    {
+                        var planned = _limits[s.Id];
+                        // Only undo our own partial attenuation, after validating the new raw.
+                        if (_previousTargets.TryGetValue(s.Id, out var old) && gain == old && !fresh)
+                            target = planned;
+                        else target = Math.Min(target, planned);
+                    }
                     if (target != gain)
                     {
                         changing = true;
@@ -299,7 +308,6 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
         if (failure != null)
         {
             if (_limit == null && !_wroteMixer) throw failure;
-            if (transfer) _incompleteTransfer = true;
             // Re-pinning could amplify a stream that refused the requested reduction.
             if (level != null) _levelBlocked = true;
             // Never persist a failed startup cap as a higher user preference.
@@ -328,26 +336,28 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
     {
         // Keep the combined gain when raising Pear to 100, including after a restart.
         // Only the first migration rounds down to a whole slider step.
-        var first = !Owned || _incompleteTransfer;
-        // Store absolute targets before touching the first stream. If a later stream
-        // fails verification, retrying cannot multiply the first one's gain again.
-        if (_planRaw != raw)
-        {
-            _limits.Clear();
-            _planRaw = raw;
-        }
+        // A failed or changed preflight sample must leave the mixer untouched.
+        if (await ReadPearAsync() != (raw, false) || generation != _generation || intent != _intent || !CanPin)
+            return batch;
+        if (_original.Count == 0) _firstTransfer = !Owned;
+        _previousTargets = new(_limits);
         foreach (var (id, gain) in batch.Gains)
-            _limits.TryAdd(id, first ? Gain(Transfer(gain, raw)) : gain * (raw / 100f));
+        {
+            // A failed pin can leave the previous attenuation in place. A different
+            // live gain is an outside change and must never be raised to our plan.
+            if (!_limits.TryGetValue(id, out var prior) || Math.Abs(prior - gain) > 1e-6f)
+                _original[id] = gain;
+            var basis = _original[id];
+            _limits[id] = _firstTransfer ? Gain(Transfer(basis, raw)) : basis * (raw / 100f);
+        }
 
         var adjusted = await SessionsAsync(generation, transfer: true);
         if (adjusted == null || generation != _generation) return null;
-        _incompleteTransfer = false;
-        _confirmed = true;
-        Remember(adjusted, written: true);
-        if (intent != _intent || !CanPin || await ReadPearAsync() != (raw, false)
-            || generation != _generation || intent != _intent || !CanPin) return adjusted;
+        if (intent != _intent || !CanPin || await ReadPearAsync() != (raw, false) ||
+            generation != _generation || intent != _intent || !CanPin) return adjusted;
 
-        // The HTTP read can outlive a device switch. Check every endpoint again.
+        // Recheck all endpoints before raising Pear. Persist the verified ceiling
+        // for new devices, but only a later raw=100 confirms the handoff.
         var verified = await SessionsAsync(generation);
         if (verified is not { Active: true, AnyMuted: false } || generation != _generation || intent != _intent ||
             !CanPin || verified.Gains.Any(p => !_limits.TryGetValue(p.Key, out var cap) || p.Value > cap + 1e-6f))
@@ -408,9 +418,9 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
                 if (!Owned || _pinSent != null) Log.Write($"volume: session confirmed ({sessions.Gains.Count} streams)");
                 _confirmed = true;
                 Remember(sessions);
-                _incompleteTransfer = false;
-                _pinSent = _candidate = _planRaw = null;
+                _pinSent = _candidate = null;
                 _limits.Clear();
+                _original.Clear();
             }
             else if (refresh && CanPin && sessions.Active && !sessions.AnyMuted &&
                 raw is { Level: int n and > 0 and < 100, Muted: false } && n != _pinSent)
@@ -467,10 +477,10 @@ internal sealed partial class SessionVolume(IPearVolume pear, Func<List<IPearSes
         {
             if (generation != _generation) return false;
             if (!Owned) return await WriteBarAsync(generation, level);
-            if (level != null && _pinSent == null) { _planRaw = null; _incompleteTransfer = false; }
             try
             {
                 if (await SessionsAsync(generation, level, mute) == null) return false;
+                if (level != null) { _original.Clear(); _limits.Clear(); }
             }
             catch (Exception ex) when (_limit == null && !_wroteMixer && generation == _generation)
             {
