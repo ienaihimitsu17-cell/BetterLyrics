@@ -230,7 +230,8 @@
     // Only short tracks on wide bars need more than four updates per second.
     const width = bars.reduce((w, b) => Math.max(w, b.width), 0);
     const duration = P.song?.duration;
-    const step = running && (bars.length || clocks.length || P.engines.length)
+    // A static game caption only needs the one-shot boundary timer in sync().
+    const step = running && (bars.length || clocks.length || P.engines.some(e => !e.cfg?.lineOnly))
       ? (width && duration > 0 ? Math.max(80, Math.min(250, Math.floor(2 * duration / width))) : 250) : 0;
     if (step === clockStep) return;
     clearInterval(clockTimer);

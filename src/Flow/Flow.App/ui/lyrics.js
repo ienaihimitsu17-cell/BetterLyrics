@@ -199,7 +199,7 @@
         const old = this.lines[i];
         return l.text === old.text && l.side === old.side && l.bg === old.bg;
       });
-      const outgoing = upgrade && !same ? this.snapshot() : null;
+      const outgoing = upgrade && !same && !this.cfg.lineOnly ? this.snapshot() : null;
       const previous = this.lines;
       this.key = data?.key;
       this.lines = (data && data.lines) || [];
@@ -209,12 +209,11 @@
       this.gap = null;
       this.gaps = this.synced && !this.status ? interludes(this.lines) : [];
       this.stack.classList.remove('in-gap', 'gap-static');
-      if (same) {
+      if (same && !this.cfg.lineOnly) {
         // Preserve the actual rows, selection and scroll position. Re-segment
         // only the words whose provider supplied different syllables.
         this.anims.forEach(a => a.cancel());
         this.anims = [];
-        this.index = -2;
         this.lines.forEach((line, i) => {
           const old = previous[i].words;
           const words = line.words;
@@ -233,6 +232,7 @@
           }
         });
       }
+      if (same) this.index = -2;
       this.build(!!same);
       if (outgoing) this.fadeRows(outgoing);
       if (anchor && !this.plain) {
@@ -380,7 +380,8 @@
         el.className = 'ln' + (item.note ? ' note' : '') + (duet && item.side === 2 ? ' duet-r' : '');
         const main = document.createElement('div');
         main.className = 'main';
-        this.fillWords(main, item);
+        if (this.cfg.lineOnly) main.textContent = item.text;
+        else this.fillWords(main, item);
         el.append(main);
         if (item.bg) { // background vocals, sung along with the line
           const bg = document.createElement('div');
@@ -433,7 +434,7 @@
     }
 
     /** Line under the position, with a small lead so the change lands on the beat. */
-    find(pos, lead = LEAD) {
+    find(pos, lead = this.cfg.lineOnly ? 0 : LEAD) {
       const L = this.lines;
       let lo = 0, hi = L.length - 1, ans = -1;
       while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m].t <= pos + lead) { ans = m; lo = m + 1; } else hi = m - 1; }
@@ -604,14 +605,14 @@
       const gap = candidate && pos >= candidate.start ? candidate : null;
       if (this.indicator) this.stack.classList.toggle('gap-static', !playing && !!(gap || this.gap));
       if (i !== this.index || gap !== this.gap) {
-        const animate = this.index !== -2 && (playing || (!gap && !this.gap));
+        const animate = !this.cfg.lineOnly && this.index !== -2 && (playing || (!gap && !this.gap));
         this.index = i;
         this.gap = gap;
         if (gap) this.indicator.lastElementChild.textContent = this.lines[gap.next].text;
         this.place(i, animate);
         this.lineStart = i >= 0 ? this.lines[i].t : 0;
         const next = i + 1 < this.lines.length ? this.lines[i + 1].t : this.lineStart + 5000;
-        if (i >= 0 && !gap) this.light(i, next);
+        if (!this.cfg.lineOnly && i >= 0 && !gap) this.light(i, next);
         else { this.anims.forEach(a => a.cancel()); this.anims = []; }
         this.onLine?.(i);
       }
@@ -629,13 +630,13 @@
         }
       }
       const nl = this.lines[i + 1];
-      let wake = nl ? nl.t - LEAD : Infinity;
-      if (gap) {
+      let wake = nl ? nl.t - (this.cfg.lineOnly ? 0 : LEAD) : Infinity;
+      if (gap && !this.cfg.lineOnly) {
         const quarter = (gap.end - gap.start) / 4;
         const count = Math.min(3, Math.floor((pos - gap.start) / quarter));
         for (let k = 0; k < 3; k++) this.indicator.children[k].classList.toggle('lit', k < count);
         if (count < 3) wake = Math.min(wake, gap.start + (count + 1) * quarter);
-      } else if (candidate) wake = Math.min(wake, candidate.start);
+      } else if (!gap && candidate) wake = Math.min(wake, candidate.start);
       this.nextWake = wake;
       return Number.isFinite(wake) ? wake - pos : null;
     }

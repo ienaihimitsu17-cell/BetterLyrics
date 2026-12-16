@@ -705,7 +705,7 @@ internal sealed class CaptionSurface : WebSurface
 {
     readonly FlowApp _app;
 
-    public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true, TopmostCheckMs = 1000 }) => _app = app;
+    public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true }) => _app = app;
 
     protected override void OnPageReady() => SetClickThrough(true);
 
