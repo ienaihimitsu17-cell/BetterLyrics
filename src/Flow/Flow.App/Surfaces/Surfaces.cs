@@ -21,6 +21,7 @@ internal sealed class StripSurface : WebSurface
 
     public bool ExpandsDown => _down;
     public bool Vertical => _side != null;
+    public bool ShowsBanner => !Vertical || _expanded;
 
     public StripSurface(FlowApp app) : base("strip.html", new SurfaceOptions { Topmost = true, TopmostCheckMs = 500 }) => _app = app;
 

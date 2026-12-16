@@ -59,7 +59,7 @@ internal sealed partial class FlowApp
         if (ms <= 0) return;
         var n = banner.Song;
         surface.Post(new { type = "upnext", title = n.Title, artist = n.Artist, image = n.Image, ms });
-        track.UpNextShown |= surface.IsShown;
+        track.UpNextShown |= surface.IsShown && surface is not StripSurface { ShowsBanner: false };
     }
 
     void UpNextTick()

@@ -189,6 +189,7 @@
     e.stopPropagation();
     const r = card.getBoundingClientRect();
     clearTimeout(collapseTimer);
+    const wasExpanded = expanded, initialSize = card.dataset.size;
     const s = sizing = { x: e.screenX, y: e.screenY, w: r.width, h: r.height, moved: 0, cw: r.width, ch: r.height };
     clearTimeout(shapeTimer);
     envelope = null;
@@ -229,15 +230,20 @@
       window.removeEventListener('blur', mu);
       window.removeEventListener('pointercancel', mu, true);
       window.removeEventListener('lostpointercapture', mu, true);
-      if (frame) { cancelAnimationFrame(frame); draw(); }
+      const commit = ev?.type === 'mouseup';
+      if (frame) { cancelAnimationFrame(frame); if (commit) draw(); }
       sizing = null;
       el.classList.remove('active');
-      if (s.moved >= 4) setCard(s.cw, s.ch); // the saved height determines the final layout
+      if (!commit) {
+        expanded = wasExpanded;
+        card.classList.toggle('expanded', expanded);
+        setCard(s.w, s.h, initialSize);
+      } else if (s.moved >= 4) setCard(s.cw, s.ch); // the saved height determines the final layout
       // Restore click-through before the potentially expensive final text reflow.
       sendShape();
       card.classList.remove('sizing');
       bar.classList.remove('sizing');
-      flow.send('sizeEnd', { w: s.cw, h: s.ch, moved: s.moved >= 4 });
+      flow.send('sizeEnd', { w: s.cw, h: s.ch, moved: commit && s.moved >= 4 });
       if (s.moved < 4 && mode === 'y' && ev?.type === 'mouseup') flow.send('menu');
       fitLyrics();
       reportRegions();

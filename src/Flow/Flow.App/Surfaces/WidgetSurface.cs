@@ -189,6 +189,12 @@ internal sealed class WidgetSurface : WebSurface
 
     void EndSizing(JsonElement msg)
     {
+        if (!_sizing)
+        {
+            // The page may already have committed a mouseup before it saw sizeCancel.
+            if (msg.TryGetProperty("moved", out var late) && late.GetBoolean()) { _expanded = false; PushLook(); }
+            return;
+        }
         _sizing = false;
         if (_cScreen != null || S.WidgetLocked || (msg.TryGetProperty("moved", out var moved) && !moved.GetBoolean())) return;
         if (msg.TryGetProperty("w", out var w) && msg.TryGetProperty("h", out var h) && w.TryGetDouble(out var cw) && h.TryGetDouble(out var ch))
