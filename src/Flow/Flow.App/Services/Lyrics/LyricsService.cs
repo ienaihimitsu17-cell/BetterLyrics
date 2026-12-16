@@ -376,7 +376,7 @@ internal sealed partial class LyricsService
         {
             try
             {
-                var r = JsonSerializer.Deserialize<LyricsResult>(await File.ReadAllTextAsync(path, ct));
+                var r = LyricsConvert.FromDisk(JsonSerializer.Deserialize<LyricsResult>(await File.ReadAllTextAsync(path, ct)));
                 if (r?.Key == q.Key && $"{r.Source}|{r.CandidateId}" == pick) return r;
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
@@ -507,7 +507,7 @@ internal sealed partial class LyricsService
 
     static LyricsResult? ReadCache(string key)
     {
-        try { return File.Exists(CacheFile(key)) ? JsonSerializer.Deserialize<LyricsResult>(File.ReadAllText(CacheFile(key))) : null; }
+        try { return File.Exists(CacheFile(key)) ? LyricsConvert.FromDisk(JsonSerializer.Deserialize<LyricsResult>(File.ReadAllText(CacheFile(key)))) : null; }
         catch (Exception) { return null; }
     }
 

@@ -445,7 +445,7 @@ internal static partial class YtMusicParser
             if (!isArtist) continue;
             var name = Str(Get(run, "text"));
             if (name == null) continue;
-            names.Add(name);
+            names.Add(ExternalText.Decode(name));
             first ??= id;
         }
         return (string.Join(", ", names), first);
@@ -523,9 +523,9 @@ internal static partial class YtMusicParser
     private static string Text(JsonElement? element)
     {
         if (element is not { } e || e.ValueKind != JsonValueKind.Object) return string.Empty;
-        if (e.TryGetProperty("simpleText", out var simple) && simple.ValueKind == JsonValueKind.String) return simple.GetString() ?? string.Empty;
+        if (e.TryGetProperty("simpleText", out var simple) && simple.ValueKind == JsonValueKind.String) return ExternalText.Decode(simple.GetString()) ?? string.Empty;
         if (!e.TryGetProperty("runs", out var runs) || runs.ValueKind != JsonValueKind.Array) return string.Empty;
-        return string.Concat(runs.EnumerateArray().Select(run => run.TryGetProperty("text", out var t) ? t.GetString() : null));
+        return ExternalText.Decode(string.Concat(runs.EnumerateArray().Select(run => run.TryGetProperty("text", out var t) ? t.GetString() : null)));
     }
 
     internal static string? Thumbnail(JsonElement? element, bool large = false)

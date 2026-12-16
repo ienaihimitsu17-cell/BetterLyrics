@@ -111,7 +111,7 @@ internal static class SongRecognizer
             var image = track.TryGetProperty("images", out var im) ? S(im, "coverarthq") ?? S(im, "coverart") : null;
             double offset = 0;
             if (root.TryGetProperty("matches", out var ms) && ms.ValueKind == JsonValueKind.Array && ms.GetArrayLength() > 0 && ms[0].TryGetProperty("offset", out var off) && off.TryGetDouble(out var o)) offset = o;
-            var m = new Match(S(track, "title") ?? "", S(track, "subtitle") ?? "", image, offset);
+            var m = new Match(ExternalText.Decode(S(track, "title")) ?? "", ExternalText.Decode(S(track, "subtitle")) ?? "", image, offset);
             Log.Write($"recognize: {m.Title} - {m.Artist}");
             return (m.Title.Length > 0 ? m : null, m.Title.Length > 0 ? null : "어떤 곡인지 찾지 못했어요");
         }

@@ -28,7 +28,8 @@ internal sealed record NowPlaying(
     public string MetadataKey => $"{Source}\u0001{Key}\u0001{InitialAlbum ?? Album}";
     public string RecordingKey => $"{MetadataKey}\u0001{VideoId}";
     // Existing hand picks and timing corrections are stored by title and artist.
-    public string Key => $"{Title}\u0001{Artist}";
+    public string? OriginalKey { get; init; }
+    public string Key => OriginalKey ?? $"{Title}\u0001{Artist}";
 }
 
 /// <summary>
@@ -290,9 +291,11 @@ internal sealed class MediaService
         var playing = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
         var duration = (timeline.EndTime - timeline.StartTime).TotalMilliseconds;
         var artist = string.IsNullOrWhiteSpace(props.Artist) ? props.AlbumArtist : props.Artist;
-        var now = new NowPlaying(props.Title, artist ?? "", props.AlbumTitle ?? "", Math.Max(0, duration),
+        var now = new NowPlaying(ExternalText.Decode(props.Title), ExternalText.Decode(artist) ?? "", ExternalText.Decode(props.AlbumTitle) ?? "", Math.Max(0, duration),
             (timeline.Position - timeline.StartTime).TotalMilliseconds, timeline.LastUpdatedTime.ToUnixTimeMilliseconds(),
             playing, null, NowPlaying.DefaultPalette, s.SourceAppUserModelId, s.SourceAppUserModelId.Contains(PearAppId, StringComparison.OrdinalIgnoreCase));
+        if (now.Title != props.Title || now.Artist != (artist ?? ""))
+            now = now with { OriginalKey = $"{props.Title}\u0001{artist}" };
         if (playback?.PlaybackRate is double rate && rate > 0 && double.IsFinite(rate)) now = now with { Rate = rate };
         try { return (now, props.Thumbnail); }
         catch (Exception ex)

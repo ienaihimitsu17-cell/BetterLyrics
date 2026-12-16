@@ -214,6 +214,7 @@ internal sealed class FlowSettings
     public RecentSong? LastSong { get; set; }
     /// <summary>최근 들은 곡: newest first, each song once.</summary>
     public List<RecentSong> RecentSongs { get; set; } = [];
+    public bool RecentTextDecoded { get; set; }
 
     [JsonIgnore] public static FlowSettings Current { get; private set; } = new();
 
@@ -322,6 +323,14 @@ internal sealed class FlowSettings
         if (IslandX is < 0 or > 1 || double.IsNaN(IslandX)) IslandX = 0.5;
         if (IslandY is < 0 or > 4000 || double.IsNaN(IslandY)) IslandY = 0;
         RecentSongs ??= [];
+        if (!RecentTextDecoded)
+        {
+            static RecentSong Decode(RecentSong song) => song with
+                { Title = ExternalText.Decode(song.Title), Artist = ExternalText.Decode(song.Artist) };
+            if (LastSong != null) LastSong = Decode(LastSong);
+            RecentSongs = RecentSongs.Where(s => s != null).Select(Decode).ToList();
+            RecentTextDecoded = true;
+        }
         LyricsEnabled ??= [];
         Hotkeys ??= [];
         ModeMonitors ??= [];

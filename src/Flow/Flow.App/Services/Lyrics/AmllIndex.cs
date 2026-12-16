@@ -32,7 +32,7 @@ internal sealed class AmllIndex
                     if (m.GetArrayLength() != 2) continue;
                     var field = m[0].GetString();
                     if (field is not ("musicName" or "artists")) continue;
-                    var values = m[1].EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+                    var values = m[1].EnumerateArray().Select(v => ExternalText.Decode(v.GetString()) ?? "").Where(v => v.Length > 0).ToArray();
                     if (field == "musicName") titles = values;
                     else artists = values;
                 }

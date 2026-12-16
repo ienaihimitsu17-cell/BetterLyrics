@@ -117,8 +117,8 @@ internal sealed class PearClient : IPearVolume
         var duration = r.TryGetProperty("songDuration", out var seconds) && seconds.ValueKind == JsonValueKind.Number &&
             seconds.TryGetInt32(out var length) && length > 0 ? length.ToString() : YtMusicParser.FieldText(r, "lengthText");
         var title = S("alternativeTitle");
-        return new SongRef(id, string.IsNullOrWhiteSpace(title) ? S("title") ?? "" : title,
-            S("artist") ?? YtMusicParser.FieldText(r, "shortBylineText") ?? "", S("imageSrc") ?? YtMusicParser.Thumbnail(r), S("playlistId"), duration);
+        return new SongRef(id, ExternalText.Decode(string.IsNullOrWhiteSpace(title) ? S("title") ?? "" : title),
+            ExternalText.Decode(S("artist")) ?? YtMusicParser.FieldText(r, "shortBylineText") ?? "", S("imageSrc") ?? YtMusicParser.Thumbnail(r), S("playlistId"), duration);
     }
 
     /// <summary>Pear's own playback clock: whole seconds played and whether it is paused.</summary>
@@ -128,7 +128,7 @@ internal sealed class PearClient : IPearVolume
         if (!r.TryGetProperty("elapsedSeconds", out var e) || e.ValueKind != JsonValueKind.Number) return null;
         var paused = r.TryGetProperty("isPaused", out var p) && p.ValueKind == JsonValueKind.True;
         var title = r.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
-        return (e.GetDouble(), paused, title, ReadSong(r)?.VideoId);
+        return (e.GetDouble(), paused, ExternalText.Decode(title), ReadSong(r)?.VideoId);
     }
 
     public async Task<SongRef?> CurrentSongAsync() => await GetJsonAsync("/api/v1/song-info") is { } r ? ReadSong(r) : null;

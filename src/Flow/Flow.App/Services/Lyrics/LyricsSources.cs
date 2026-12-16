@@ -111,14 +111,74 @@ internal static partial class LyricsConvert
     public static bool IsSynced(IReadOnlyList<LyricLine> lines) => lines.Count > 0 && lines.All(l => l.T >= 0) &&
         (lines.Count == 1 || lines.Any(l => l.T != lines[0].T || l.Words is { Count: > 1 }));
 
+    // A provider can split a single reference across two timed syllables.
+    // Give the symbol to the first one and keep the following syllable's time.
+    static IReadOnlyList<LyricWord>? DecodeWords(IReadOnlyList<LyricWord>? words)
+    {
+        if (words == null || !words.Any(w => w.Text.Contains('&'))) return words;
+        var raw = string.Concat(words.Select(w => w.Text));
+        var entity = ExternalText.Entity().Match(raw);
+        if (!entity.Success) return words;
+        var result = new List<LyricWord>(words.Count);
+        int end = 0, pos = 0;
+        foreach (var w in words)
+        {
+            var start = end;
+            end += w.Text.Length;
+            if (pos >= end) continue;
+            if (pos == start && (!entity.Success || entity.Index >= end))
+            {
+                result.Add(w);
+                pos = end;
+                continue;
+            }
+            var text = new System.Text.StringBuilder();
+            while (entity.Success && entity.Index < end)
+            {
+                text.Append(raw, pos, entity.Index - pos).Append(ExternalText.DecodeEntity(entity.Value));
+                pos = entity.Index + entity.Length;
+                entity = entity.NextMatch();
+            }
+            if (pos < end) text.Append(raw, pos, end - pos);
+            pos = Math.Max(pos, end);
+            if (text.Length > 0) result.Add(w with { Text = text.ToString() });
+        }
+        return result;
+    }
+
+    static LyricLine DecodeLine(LyricLine line)
+    {
+        var text = ExternalText.Decode(line.Text);
+        var tr = ExternalText.Decode(line.Tr);
+        var ro = ExternalText.Decode(line.Ro);
+        var bg = ExternalText.Decode(line.Bg);
+        var words = DecodeWords(line.Words);
+        return text == line.Text && tr == line.Tr && ro == line.Ro && bg == line.Bg && words == line.Words ? line :
+            line with { Text = text, Words = words, Tr = tr, Ro = ro, Bg = bg };
+    }
+
+    // Existing picks and disk cache entries predate text normalization.
+    public static LyricsResult? FromDisk(LyricsResult? r) => r == null || r.TextDecoded ? r : r with
+    {
+        Title = ExternalText.Decode(r.Title), Artist = ExternalText.Decode(r.Artist),
+        Lines = r.Lines.Select(DecodeLine).ToList(), TextDecoded = true,
+    };
+
     public static LyricsResult Make(SongQuery q, LyricsSource src, string id, string title, string artist, double? durationMs, List<LyricLine> lines)
     {
+        // YTM uses the media session's title and artist. AMLL decodes its index before matching.
+        if (src is not (LyricsSource.YouTubeMusic or LyricsSource.Amll))
+        {
+            title = ExternalText.Decode(title);
+            artist = ExternalText.Decode(artist);
+        }
+        for (int i = 0; i < lines.Count; i++) lines[i] = DecodeLine(lines[i]);
         var synced = IsSynced(lines);
         if (synced && lines.Zip(lines.Skip(1)).Any(p => p.First.T > p.Second.T))
             lines = lines.OrderBy(l => l.T).ToList();
         if (!synced) lines = lines.Select(l => l with { T = -1, Words = null }).ToList();
         var words = synced && lines.Count(l => l.Words is { Count: > 1 }) * 2 >= lines.Count;
-        return new LyricsResult(q.Key, src, id, title, artist, durationMs, synced, words, lines, Score(q, title, artist, durationMs));
+        return new LyricsResult(q.Key, src, id, title, artist, durationMs, synced, words, lines, Score(q, title, artist, durationMs)) { TextDecoded = true };
     }
 }
 
