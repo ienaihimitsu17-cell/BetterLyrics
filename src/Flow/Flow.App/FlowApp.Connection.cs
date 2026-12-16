@@ -1,0 +1,149 @@
+using System.Diagnostics;
+using Flow.Services;
+
+namespace Flow;
+
+// One settled signal feeds both notices. The settings page can also ask for
+// the latest measurement without changing the island's priority or lifetime.
+internal sealed partial class FlowApp
+{
+    bool _repairing, _announced;
+    Process? _pearWatch;
+
+    object PanelConnection() => new
+    {
+        type = "pearStatus", state = Pear.Connection.Stable.ToString(), busy = _repairing,
+    };
+
+    object PearStatus()
+    {
+        var connection = Pear.Connection;
+        string? version = null;
+        var installed = PearProcess.Installed;
+        if (installed)
+        {
+            try { version = FileVersionInfo.GetVersionInfo(PearProcess.ExecutablePath).FileVersion; }
+            catch (Exception) { } // e.g. the executable is being updated
+        }
+        return new
+        {
+            type = "pearStatus", state = connection.Current.ToString(), busy = _repairing,
+            running = PearProcess.IsRunning(), installed, version,
+            ok = connection.Current == PearState.Connected, ms = connection.ResponseMs,
+            mixer = _sessions?.Mode == "session",
+            issue = connection.LastIssue.ToString(), seconds = connection.IssueSeconds,
+            at = connection.IssueAt == default ? null : connection.IssueAt.ToString("O"),
+        };
+    }
+
+    void PublishPearStatus()
+    {
+        if (_panel is { Presented: true }) _panel.Post(PanelConnection());
+        if (_settings is { Presented: true }) _settings.Post(PearStatus());
+    }
+
+    void PearSettled(PearState state)
+    {
+        if (_quitting) return;
+        PublishPearStatus();
+        if (state == PearState.Connected && _pearWatch == null)
+        {
+            // Idle Pear may have no media or mixer session to report its exit.
+            var process = PearProcess.FindRunning();
+            if (process != null)
+            {
+                _pearWatch = process;
+                process.Exited += (_, _) => UiThread.Run(() =>
+                {
+                    if (_quitting || _pearWatch != process) return;
+                    _pearWatch = null;
+                    process.Dispose();
+                    if (!_repairing) Pear.Connection.RefreshProcess();
+                });
+                try { process.EnableRaisingEvents = true; }
+                catch (Exception) { process.Dispose(); _pearWatch = null; }
+            }
+        }
+        if (_repairing) return;
+        // Checking can be the only signal if an idle player never publishes a song.
+        // Resolve it once on entry. No recurring connection probes.
+        if (state is PearState.Checking or PearState.Starting) _ = Pear.PingAsync();
+        if (state == PearState.Checking) return;
+        var recovered = state == PearState.Connected;
+        if (recovered && !_announced) return;
+        var ms = recovered ? 2000 : state is PearState.Starting or PearState.Authorizing ? 5000 : 8500;
+        FlashWhen(new { type = "flash", kind = "pear", state = state.ToString(), ms }, () =>
+        {
+            if (_quitting || _repairing || state != Pear.Connection.Current) return false;
+            _announced = !recovered;
+            return true;
+        });
+    }
+
+    void PearAction(string? action)
+    {
+        switch (action)
+        {
+            case "enableConfirmed" when Pear.Connection.Current == PearState.ApiDisabled:
+            case "start":
+            case "reconnect": _ = RepairPearAsync(action); break;
+            case "approval": OpenSettings("connect"); break;
+            case "install": Shell.Open("https://github.com/pear-devs/pear-desktop#windows"); break;
+            case "logs": Shell.Open(FlowPaths.Logs); break;
+            case "diagnose": DiagnoseVolume(); break;
+        }
+    }
+
+    async Task RepairPearAsync(string action)
+    {
+        if (_repairing || _quitting) return;
+        _repairing = true;
+        PublishPearStatus();
+        try
+        {
+            var enable = action == "enableConfirmed";
+            if (enable)
+            {
+                _testCancel?.Cancel();
+                _volume.Reset(starting: true);
+                if (!await PearPlugins.EnableApiAsync())
+                {
+                    Pear.Connection.RefreshProcess();
+                    if (!_quitting && Screens.Available) Toast?.Pop(Screens.Roles().Work, S.ToastPosition, "API 서버를 켜지 못했어요. Pear 설정을 확인해 주세요.");
+                    return;
+                }
+            }
+            if (_quitting) return;
+            var launch = !PearProcess.IsRunning() && PearProcess.Installed;
+            if (launch)
+            {
+                _volume.Player(false, false, false);
+                _volume.Reset(starting: true);
+                PearProcess.EnsureRunning(hidden: true);
+            }
+            if (Pear.Connection.Current != PearState.AccessDenied || launch || enable)
+                Pear.Connection.RefreshProcess(launch || enable);
+            await Pear.ReconnectAsync(() => _quitting);
+            if (_quitting) return;
+            UpdateVolumePlayer(Media.Current);
+            if (Pear.Connection.Current == PearState.Connected)
+            {
+                if (_volume.IsPear) _ = _volume.RefreshAsync();
+                if (_panel is { Presented: true }) RefreshPanel(_panel);
+            }
+        }
+        catch (Exception ex) { Log.Write($"Pear reconnect failed ({ex.GetType().Name})"); }
+        finally
+        {
+            _repairing = false;
+            if (!_quitting)
+            {
+                var state = Pear.Connection.Current;
+                // Don't start another ping after the explicit retry budget.
+                if (state == Pear.Connection.Stable && state is not (PearState.Checking or PearState.Starting))
+                    PearSettled(state);
+                else PublishPearStatus();
+            }
+        }
+    }
+}

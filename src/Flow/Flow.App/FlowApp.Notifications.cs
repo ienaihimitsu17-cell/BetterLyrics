@@ -7,14 +7,16 @@ namespace Flow;
 internal sealed partial class FlowApp
 {
     /// <summary>Shows a flyout on the island (volume, media, next song, a recognized song) for a moment.</summary>
-    async void Flash(object message)
+    void Flash(object message) => FlashWhen(message, null);
+
+    async void FlashWhen(object message, Func<bool>? relevant)
     {
         var screen = FlyoutScreen();
         if (!Screens.Available || Covered(screen)) return; // never over a game
         if (S.HiddenAll) return;
         if (await ReadyAsync(Island) is not { } isl || S.HiddenAll || !Screens.Available) return;
         screen = FlyoutScreen();
-        if (!Covered(screen)) isl.Flash(message, screen);
+        if (!Covered(screen) && (relevant == null || relevant())) isl.Flash(message, screen);
     }
 
     void OnMediaKey(MediaKeys.Key key)

@@ -216,6 +216,43 @@ internal static class PearPlugins
         catch (Exception) { return null; }
     }
 
+    internal static void EnableLocalApi(string path)
+    {
+        // Keep all unrelated options and credentials intact. Never enable a LAN listener.
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var api = root["plugins"]!["api-server"]!.AsObject();
+        api["hostname"] = "127.0.0.1";
+        api["enabled"] = true;
+        Save(path, root);
+    }
+
+    public static async Task<bool> EnableApiAsync()
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            if (ApiEnabled() != false || !PearProcess.Installed) return false;
+            var path = ConfigPath;
+            // The disabled server can't handle /quit. Only touch the verified
+            // installation, never every process with the same executable name.
+            using var process = PearProcess.FindRunning();
+            if (process == null) return false;
+            try
+            {
+                if (process.CloseMainWindow())
+                    await Task.WhenAny(process.WaitForExitAsync(), Task.Delay(1500));
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                if (PearProcess.IsRunning()) return false;
+                EnableLocalApi(path);
+                return ApiEnabled() == true;
+            }
+            finally { if (process.HasExited) PearProcess.EnsureRunning(hidden: true); }
+        }
+        catch (Exception ex) { Log.Write($"Pear API change failed ({ex.GetType().Name})"); return false; }
+        finally { Gate.Release(); }
+    }
+
     public static bool IsEnabled(string id)
     {
         try

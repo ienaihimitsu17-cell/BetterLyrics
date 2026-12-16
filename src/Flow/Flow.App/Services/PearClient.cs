@@ -226,6 +226,22 @@ internal sealed class PearClient : IPearVolume
         return r is { IsSuccessStatusCode: true } ? (int)sw.ElapsedMilliseconds : null;
     }
 
+    // Explicit retries only. A valid token survives a network failure. An
+    // authorization refusal must not cause three consecutive permission dialogs.
+    internal async Task ReconnectAsync(Func<bool> cancelled, Func<int, Task>? delay = null)
+    {
+        if (Connection.Current == PearState.AccessDenied) Forget();
+        var generation = _connection;
+        foreach (var wait in new[] { 0, 1000, 3000 })
+        {
+            if (wait != 0) await (delay?.Invoke(wait) ?? Task.Delay(wait));
+            if (generation != _connection || cancelled() || Connection.Current is
+                PearState.Stopped or PearState.NotInstalled or PearState.ApiDisabled or PearState.AccessDenied) return;
+            if (wait != 0 && Connection.Current == PearState.Connected) return;
+            if (await PingAsync() != null) return;
+        }
+    }
+
     /// <summary>Forgets the access token so Pear asks to allow Flow again.</summary>
     public void Forget()
     {
@@ -275,6 +291,7 @@ internal sealed class PearClient : IPearVolume
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 if (json != null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+                var sent = Environment.TickCount64;
                 var res = await _http.SendAsync(req, cts.Token);
                 if (connection != _connection) { res.Dispose(); return null; }
                 if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
@@ -285,7 +302,9 @@ internal sealed class PearClient : IPearVolume
                     FlowSettings.Save();
                     continue;
                 }
-                Connection.Response(res.StatusCode, path == "/api/v1/volume" && revision == Connection.Revision);
+                var health = path == "/api/v1/volume" && method == HttpMethod.Get;
+                if (res.IsSuccessStatusCode || revision == Connection.Revision)
+                    Connection.Response(res.StatusCode, health, health ? (int)(Environment.TickCount64 - sent) : null);
                 return res;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -295,7 +314,7 @@ internal sealed class PearClient : IPearVolume
                 {
                     var refused = ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError };
                     if (refused) _unreachableUntil = DateTime.UtcNow.AddSeconds(1);
-                    if (refused || path == "/api/v1/volume") Connection.Failed(revision);
+                    if (refused || (path == "/api/v1/volume" && method == HttpMethod.Get)) Connection.Failed(revision);
                 }
                 return null;
             }

@@ -96,8 +96,13 @@ internal sealed partial class FlowApp
 
     async Task PushPearStatusAsync(WebSurface to)
     {
-        var ms = await Pear.PingAsync();
-        to.Post(new { type = "pearStatus", state = Pear.Connection.Current.ToString(), ok = ms != null, ms, running = PearProcess.IsRunning(), installed = PearProcess.Installed });
+        if (!_repairing)
+        {
+            // Opening the approval guide must not launch a second authorization dialog.
+            if (!PearProcess.IsRunning() || PearPlugins.ApiEnabled() == false) Pear.Connection.RefreshProcess();
+            else if (Pear.Connection.Current is not (PearState.AccessDenied or PearState.Authorizing)) await Pear.PingAsync();
+        }
+        if (to.IsShown) to.Post(PearStatus());
     }
 
     /// <summary>One setting changed in the settings window (or first run): save, apply, tell every screen.</summary>
@@ -187,13 +192,11 @@ internal sealed partial class FlowApp
             // 연결
             case "pearWithFlow": S.PearWithFlow = B(); if (S.PearWithFlow) EnsurePear(); break;
             case "pearOnly": S.PearOnly = B(); Media.Refresh(); break;
+            case "pearReconnect": _ = RepairPearAsync("reconnect"); return;
             case "pearPort":
-            case "pearReconnect":
-                if (key == "pearPort") S.PearPort = Math.Clamp(I(), 1, 65535);
+                S.PearPort = Math.Clamp(I(), 1, 65535);
                 Pear.Forget();
-                _testCancel?.Cancel();
-                _volume.Reset(starting: true);
-                _ = _volume.RefreshAsync(12);
+                _ = RepairPearAsync("reconnect");
                 break;
             // 도움말 · 정보
             case "hints": S.Hints = B(); break;
@@ -215,6 +218,6 @@ internal sealed partial class FlowApp
             PushLook();
         if (key is "autoMode" or "mode" or "hotkey" or "hotkeysDefault") PushModes();
         // Every open settings-like screen shows the new values.
-        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: key is "pearPort" or "pearReconnect" or "pearWithFlow");
+        foreach (var s in new WebSurface?[] { _settings, _firstRun }) if (s is { IsShown: true }) PushSettings(s, withPearStatus: key == "pearWithFlow");
     }
 }

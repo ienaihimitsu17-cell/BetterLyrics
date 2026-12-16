@@ -101,7 +101,14 @@ internal sealed partial class FlowApp
             Media.Current.IsPear && Media.Current.Playing &&
             Media.Current.DurationMs - Media.PositionNow() > 6000 + (_volume.Crossfade ? lead : 0),
             previous: S.PearSessionLimit, guardMs: fade, inspect: Pear.InspectVolumeAsync);
-        output.LimitChanged += limit => { S.PearSessionLimit = limit; FlowSettings.Save(); };
+        Pear.Connection.Settled += PearSettled;
+        output.LimitChanged += limit =>
+        {
+            var first = S.PearSessionLimit == null;
+            S.PearSessionLimit = limit;
+            FlowSettings.Save();
+            if (first) PublishPearStatus();
+        };
         output.WriteBlocked += () =>
         {
             if (!_quitting && Screens.Available)
@@ -202,6 +209,8 @@ internal sealed partial class FlowApp
     {
         if (_quitting) return;
         _quitting = true;
+        Pear.Connection.Settled -= PearSettled;
+        _pearWatch?.Dispose();
         _testCancel?.Cancel();
         if (_testRun != null) await _testRun;
         _monitor?.Dispose();

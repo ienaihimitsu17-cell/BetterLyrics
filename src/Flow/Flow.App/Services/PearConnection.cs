@@ -21,10 +21,25 @@ internal sealed class PearConnection(Func<long>? clock = null,
     public PearState Current { get; private set; }
     public event Action<PearState>? Changed;
 
+    // The existing volume tick settles changes without a UI timer or a health poll.
+    long _since;
+    long? _first;
+    public PearState Stable { get; private set; }
+    public event Action<PearState>? Settled;
+    public int? ResponseMs { get; private set; }
+    public PearState LastIssue { get; private set; }
+    public DateTime IssueAt { get; private set; }
+    public int IssueSeconds => (int)Math.Max(0, ((_issueEnd ?? Now) - _issueStart) / 1000);
+    long _issueStart;
+    long? _issueEnd;
+
     void Set(PearState state)
     {
         if (Current == state) return;
         Current = state;
+        _since = Now;
+        _first ??= _since;
+        if (state != PearState.Connected) ResponseMs = null;
         Changed?.Invoke(state);
     }
 
@@ -53,7 +68,7 @@ internal sealed class PearConnection(Func<long>? clock = null,
 
     public void Authorizing() => Set(PearState.Authorizing);
 
-    public void Response(HttpStatusCode status, bool healthCheck = false)
+    public void Response(HttpStatusCode status, bool healthCheck = false, int? ms = null)
     {
         if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
@@ -64,6 +79,7 @@ internal sealed class PearConnection(Func<long>? clock = null,
         {
             ++_revision;
             _startingUntil = 0;
+            if (ms != null) ResponseMs = ms;
             Set(PearState.Connected);
         }
         else if (healthCheck) Set(PearState.ApiError);
@@ -81,5 +97,21 @@ internal sealed class PearConnection(Func<long>? clock = null,
     public void Tick()
     {
         if (Current == PearState.Starting && Now >= _startingUntil) Check();
+        if (Stable == Current) return;
+        var delay = Current is PearState.Starting or PearState.Checking or PearState.Authorizing ? 3000 : 750;
+        if (Now - _since < delay || (Current != PearState.Connected && Now - _first < 3000)) return;
+        Stable = Current;
+        if (Stable == PearState.Connected)
+        {
+            if (LastIssue != PearState.Unknown) _issueEnd ??= _since;
+        }
+        else if (Stable != PearState.Checking)
+        {
+            LastIssue = Stable;
+            IssueAt = DateTime.Now.AddMilliseconds(_since - Now);
+            _issueStart = _since;
+            _issueEnd = null;
+        }
+        Settled?.Invoke(Stable);
     }
 }

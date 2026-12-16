@@ -43,6 +43,7 @@ internal sealed partial class FlowApp
         }
         if (surface is PanelSurface)
         {
+            surface.Post(PanelConnection());
             surface.Post(SleepMessage());
             surface.Post(new { type = "recognizing", value = _recognizing });
             if (_found is { } song)

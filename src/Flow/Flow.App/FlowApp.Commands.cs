@@ -35,6 +35,7 @@ internal sealed partial class FlowApp
             case "recognize": RecognizeNow(); return true;
             case "sleep" when msg.TryGetProperty("minutes", out var sm) && sm.TryGetInt32(out var minutes): SetSleep(minutes); return true;
             case "openHome": ShowHome(); return true;
+            case "pearAction": PearAction(Str("action")); return true;
             case "pearShow": PearProcess.Show(); return true;
             case "showWidget": ShowWidget(); return true;
         }
