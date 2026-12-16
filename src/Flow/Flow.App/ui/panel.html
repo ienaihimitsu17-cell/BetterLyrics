@@ -713,18 +713,33 @@
     e.preventDefault();
     const row = h.closest('.row'), rows = [...row.parentElement.children];
     const from = rows.indexOf(row), y0 = e.clientY, hgt = row.getBoundingClientRect().height + 2;
-    let to = from;
+    let to = from, frame = 0, dy = 0;
     row.classList.add('dragging');
-    const mm = ev => {
-      const dy = ev.clientY - y0;
+    const target = () => Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / hgt)));
+    const draw = () => {
+      frame = 0;
+      if (!row.isConnected) return;
       row.style.transform = `translateY(${dy}px)`;
-      to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / hgt)));
-      rows.forEach((r, i) => { if (r !== row) r.style.transform = from < to && i > from && i <= to ? `translateY(${-hgt}px)` : from > to && i < from && i >= to ? `translateY(${hgt}px)` : ''; });
+      const next = target();
+      if (next === to) return;
+      // Only the rows crossed since the last frame need a new transform.
+      for (let i = Math.min(to, next); i <= Math.max(to, next); i++) {
+        if (i === from) continue;
+        rows[i].style.transform = i > from && i <= next ? `translateY(${-hgt}px)` : i < from && i >= next ? `translateY(${hgt}px)` : '';
+      }
+      to = next;
+    };
+    const mm = ev => {
+      dy = ev.clientY - y0;
+      if (!frame) frame = requestAnimationFrame(draw);
     };
     const mu = e => {
       window.removeEventListener('mousemove', mm, true); window.removeEventListener('mouseup', mu, true);
       window.removeEventListener('blur', mu);
-      rows.forEach(r => { r.style.transform = ''; r.classList.remove('dragging'); });
+      cancelAnimationFrame(frame);
+      for (let i = Math.min(from, to); i <= Math.max(from, to); i++) rows[i].style.transform = '';
+      row.classList.remove('dragging');
+      to = target();
       if (e.type === 'mouseup' && to !== from && row.isConnected && !moving) {
         // UI rows can skip non-song renderers. Wait for Pear to publish new
         // physical indices before accepting another move, remove or play.

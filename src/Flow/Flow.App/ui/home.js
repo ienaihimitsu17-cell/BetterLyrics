@@ -236,12 +236,13 @@
   };
 
   // ---- song list sheet ----
-  let list = null;
+  let list = null, closeTimer;
   $('#playallIc').innerHTML = flow.iconFilled('play', 13);
   const openList = (browseId, title, playlistId) => {
     list = { browseId, playlistId, items: [] };
     $('#playall').hidden = !playlistId;
     const sh = $('#sheet');
+    clearTimeout(closeTimer);
     sh.hidden = false; sh.classList.remove('out');
     $('#stitle').textContent = title || '';
     $('#ssub').textContent = '';
@@ -256,7 +257,8 @@
     const sh = $('#sheet');
     if (sh.hidden) return;
     sh.classList.add('out');
-    setTimeout(() => { sh.hidden = true; sh.classList.remove('out'); regions(); }, 200);
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => { sh.hidden = true; sh.classList.remove('out'); regions(); }, 200);
     list = null;
   };
   flow.on('list', m => {
