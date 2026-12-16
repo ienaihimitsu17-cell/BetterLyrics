@@ -104,7 +104,7 @@ internal abstract partial class WebSurface
 
     public nint Hwnd { get; }
     public bool IsShown { get; private set; }
-    bool _minimized;
+    bool _minimized, _confirming;
     public bool Minimized => IsShown && (_minimized || IsIconic(Hwnd));
     public bool Rendering => IsShown && !_minimized && IsReady;
     public bool IsClosed { get; private set; }
@@ -182,6 +182,7 @@ internal abstract partial class WebSurface
                 ReleaseInput();
                 if (!_minimized) ShowWindow(Hwnd, Native.SW_HIDE);
                 Wake();
+                _confirming = false;
                 _navigation = null;
                 Core!.Reload();
             }
@@ -268,6 +269,7 @@ internal abstract partial class WebSurface
                 switch (type)
                 {
                     case "ready": _pageReady.TrySetResult(); break;
+                    case "modal": _confirming = IsShown && root.GetProperty("open").GetBoolean(); break;
                     case "regions": if (IsShown) ReadRegions(root); break;
                     case "openUrl":
                         if (_page == "settings.html" && root.TryGetProperty("url", out var u) &&
@@ -485,6 +487,7 @@ internal abstract partial class WebSurface
     {
         ++_visibilityVersion;
         var was = IsShown;
+        _confirming = false;
         IsShown = false;
         _minimized = false;
         HiddenSince ??= DateTime.UtcNow;
@@ -971,7 +974,8 @@ internal abstract partial class WebSurface
                 result = 0;
                 return true;
             case 0x0010: // WM_CLOSE
-                OnCloseRequested();
+                if (_confirming) Post(new { type = "cancelPrompt" });
+                else OnCloseRequested();
                 return true;
             case 0x0021: // WM_MOUSEACTIVATE
                 if (NoActivate) { result = 3; /* MA_NOACTIVATE */ return true; }
@@ -985,7 +989,7 @@ internal abstract partial class WebSurface
                 }
                 return false;
             case 0x0084: // WM_NCHITTEST
-                result = HitTest(lParam);
+                result = _confirming ? 1 : HitTest(lParam);
                 return true;
             case 0x0024 when _opt.Resizable: // WM_GETMINMAXINFO: not smaller than the page can be
                 Marshal.WriteInt32(lParam, 24, (int)Math.Round(_opt.MinWidth * Scale));
@@ -1000,7 +1004,7 @@ internal abstract partial class WebSurface
             case 0x0319: // WM_APPCOMMAND (some mouse drivers emit browser commands)
                 var command = (int)(((msg == 0x0319 ? lParam : wParam) >> 16) & 0xFFF);
                 if (command is not (1 or 2)) return false;
-                if (Rendering && this is HomeSurface or PanelSurface or SettingsSurface)
+                if (!_confirming && Rendering && this is HomeSurface or PanelSurface or SettingsSurface)
                     Post(new { type = "navigate", delta = command == 1 ? -1 : 1 });
                 result = 1;
                 return true;

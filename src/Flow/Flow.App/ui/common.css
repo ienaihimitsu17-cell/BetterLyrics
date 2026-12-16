@@ -232,3 +232,36 @@ body.light .rail-arrow { background: #fffffff0; color: #251a2d; }
 
 button.more-list { width: 100%; color: var(--sub); padding: 14px; }
 button.more-list:hover { color: var(--text); }
+
+/* Confirmation stays inside the rounded window, including its blurred scrim. */
+dialog.flow-ask {
+  position: fixed; inset: var(--pad, 0px); width: auto; height: auto; max-width: none; max-height: none;
+  margin: 0; border: none; padding: 10px; border-radius: 16px; overflow: auto; color: #fff;
+  background: rgba(10,7,16,.38); backdrop-filter: blur(4px); animation: askFade .16s ease both;
+}
+.flow-ask[open] { display: flex; }
+.flow-ask::backdrop, .flow-ask.standalone { background: transparent; backdrop-filter: none; }
+.pop ~ .flow-ask { inset: 20px; }
+@media (max-width: 360px) { .pop ~ .flow-ask { inset-inline: 8px; } }
+.ask-card {
+  margin: auto; width: min(360px, 100%); padding: 20px 20px 16px; border-radius: 18px;
+  background: #2b2233; box-shadow: 0 16px 44px #0004, inset 0 0 0 1px #ffffff18;
+  animation: askRise .24s var(--spring) both; word-break: keep-all; overflow-wrap: anywhere;
+}
+.ask-card h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.ask-card p { margin: 8px 0 16px; font-size: 13px; line-height: 1.6; color: rgba(255,255,255,.76); }
+.ask-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; }
+.ask-actions button { border-radius: 10px; padding: 9px 16px; font-size: 13px; font-weight: 700; background: #ffffff18; }
+.ask-actions button:last-child { color: #251e28; background: #fff; }
+.ask-actions button:hover { opacity: .84; }
+body.light .flow-ask { color: #211b24; background-color: rgba(26,19,30,.24); }
+body.light .flow-ask.standalone { background-color: transparent; }
+body.light .ask-card { background: #fff; }
+body.light .ask-card p { color: #514958; }
+body.light .ask-actions button:first-child { background: #f0eef1; }
+body.light .ask-actions button:last-child { background: #261e29; color: #fff; }
+.flow-ask.leaving { animation: askLeave .13s ease-in both; }
+.flow-ask.leaving .ask-card { animation: none; }
+@keyframes askFade { from { opacity: 0; } }
+@keyframes askRise { from { transform: translateY(7px) scale(.975); } }
+@keyframes askLeave { to { opacity: 0; } }

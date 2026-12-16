@@ -69,6 +69,7 @@
     let index = 0, replaying = false;
     const save = () => { entries[index].position = capture(); };
     const move = delta => {
+      if (document.querySelector('dialog[open]')) return false;
       const next = entries[index + delta];
       if (!next) return false;
       save();

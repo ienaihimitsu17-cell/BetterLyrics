@@ -158,6 +158,66 @@
     if (typeof m.hints === 'boolean') hints = m.hints;
     if (!hints && owner) dismiss();
   });
+  // Keep an alert in the invoking WebView. The top layer makes the rest of
+  // the document inert, and the host temporarily removes caption hit tests.
+  let cancelPrompt;
+  flow.on('cancelPrompt', () => cancelPrompt?.());
+  flow.on('visible', m => { if (!m.value) cancelPrompt?.(true); });
+  flow.confirm = (title, description, label, standalone = false) => {
+    if (cancelPrompt) return Promise.resolve(false);
+    dismiss();
+    return new Promise(resolve => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'flow-ask' + (standalone ? ' standalone' : '');
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'ask-title');
+      dialog.setAttribute('aria-describedby', 'ask-body');
+      dialog.innerHTML = '<div class="ask-card"><h2 id="ask-title"></h2><p id="ask-body"></p>' +
+        '<div class="ask-actions"><button>취소</button><button autofocus></button></div></div>';
+      dialog.querySelector('h2').textContent = title;
+      dialog.querySelector('p').textContent = description;
+      const [cancel, accept] = dialog.querySelectorAll('button');
+      accept.textContent = label;
+      let closing = false, hidden = false;
+      async function finish(ok) {
+        if (closing) return;
+        closing = true;
+        dialog.classList.add('leaving');
+        if (!hidden) await Promise.allSettled(dialog.getAnimations({ subtree: true }).map(a => a.finished));
+        window.removeEventListener('keydown', key, true);
+        dialog.close();
+        dialog.remove();
+        cancelPrompt = null;
+        flow.send('modal', { open: false });
+        resolve(ok && !hidden);
+      }
+      function key(e) {
+        e.stopImmediatePropagation(); // no playback shortcuts or settings capture behind the alert
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          (document.activeElement === accept ? cancel : accept).focus();
+        } else if (e.key === 'Escape' || e.key === 'Enter') {
+          e.preventDefault();
+          if (!e.repeat) finish(e.key === 'Enter' && document.activeElement !== cancel);
+        }
+      }
+      cancelPrompt = (hide = false) => { hidden ||= hide; finish(false); };
+      dialog.oncancel = e => { e.preventDefault(); finish(false); };
+      dialog.onmousedown = e => e.stopPropagation();
+      dialog.onclick = e => {
+        e.stopPropagation();
+        if (e.target === dialog || e.target === cancel) finish(false);
+        if (e.target === accept && e.detail <= 1) finish(true);
+      };
+      document.body.append(dialog);
+      window.addEventListener('keydown', key, true);
+      flow.send('modal', { open: true });
+      dialog.showModal();
+    });
+  };
+
   function hint(e) {
     if (!hints || e.buttons) return;
     const el = e.target.closest?.('[aria-label]:not(svg):not(.interlude)');
