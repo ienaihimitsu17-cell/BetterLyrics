@@ -528,7 +528,7 @@ internal static partial class YtMusicParser
         return string.Concat(runs.EnumerateArray().Select(run => run.TryGetProperty("text", out var t) ? t.GetString() : null));
     }
 
-    private static string? Thumbnail(JsonElement? element, bool large = false)
+    internal static string? Thumbnail(JsonElement? element, bool large = false)
     {
         var thumbnails = FindFirst(element, "thumbnails");
         if (thumbnails is not { ValueKind: JsonValueKind.Array } list || list.GetArrayLength() == 0) return null;

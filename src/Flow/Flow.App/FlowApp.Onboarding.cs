@@ -21,19 +21,25 @@ internal sealed partial class FlowApp
         else OpenHome(true);
     }
 
+    int _setupRevision;
+
     /// <summary>First run, step 1: is Pear there, signed in, and lyrics ready?</summary>
     public async Task CheckSetupAsync(FirstRunSurface to)
     {
+        var revision = ++_setupRevision;
         to.Post(new { type = "checks", pear = (bool?)null, signedIn = (bool?)null, lyrics = (bool?)null });
         if (S.PearWithFlow) EnsurePear();
         bool? pear = null;
         for (var i = 0; i < 6 && pear != true; i++)
         {
+            if (revision != _setupRevision || to.IsClosed || _quitting) return;
             pear = await Pear.PingAsync() != null;
             if (pear != true) await Task.Delay(1500);
         }
-        bool? signedIn = pear == true ? await Pear.SignedInAsync() : false;
-        to.Post(new { type = "checks", pear, signedIn, lyrics = true, installed = PearProcess.Installed });
+        if (revision != _setupRevision || to.IsClosed || _quitting) return;
+        bool? signedIn = pear == true ? await Pear.SignedInAsync() : null;
+        if (revision != _setupRevision || to.IsClosed || _quitting) return;
+        to.Post(new { type = "checks", pear, signedIn, lyrics = Lyrics.HasSources, installed = PearProcess.Installed });
     }
 
     public async void StartTour()

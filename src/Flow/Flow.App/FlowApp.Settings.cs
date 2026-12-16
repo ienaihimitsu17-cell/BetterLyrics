@@ -19,7 +19,7 @@ internal sealed partial class FlowApp
         if (_quitting) return;
         _volume.Crossfade = PearPlugins.IsEnabled("crossfade");
         _volume.Reset(starting: true);
-        var text = ok ? $"{name} {(on ? "켰어요" : "껐어요")}" : $"{name}를 바꾸지 못했어요 · 로그를 봐 주세요";
+        var text = ok ? $"{name} 설정을 {(on ? "켰어요" : "껐어요")}" : $"{name}를 바꾸지 못했어요 · 로그를 봐 주세요";
         from.Post(new { type = "toast", text });
         if (ok && on && id == "discord") Log.Write("Discord: needs the Discord app running on this PC");
         _ = _volume.RefreshAsync(12);

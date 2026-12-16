@@ -292,6 +292,8 @@ internal sealed partial class LyricsService
         return d <= 3000 ? "맞음" : d <= 8000 ? "조금 다름" : "다름";
     }
 
+    public bool HasSources => EnabledSources().Any();
+
     IEnumerable<LyricsSource> EnabledSources()
     {
         var s = FlowSettings.Current;

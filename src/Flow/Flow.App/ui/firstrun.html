@@ -76,8 +76,8 @@
     <p class="lead">Flow는 Pear(유튜브 뮤직 앱)의 노래에 가사를 띄워요. 필요한 것들을 확인할게요.</p>
     <div class="body">
       <div class="chk" id="cPear"><span class="st"></span><div class="tx"><b>Pear 찾음</b><span>음악을 재생하는 앱</span></div></div>
-      <div class="chk" id="cSign"><span class="st"></span><div class="tx"><b>유튜브 뮤직 로그인됨</b><span>내 보관함 · 좋아요를 쓰려면 필요해요</span></div></div>
-      <div class="chk" id="cLyr"><span class="st"></span><div class="tx"><b>가사 엔진 준비됨</b><span>QQ · 넷이즈 · LRCLIB 등 7곳에서 찾아요</span></div></div>
+      <div class="chk" id="cSign"><span class="st"></span><div class="tx"><b>유튜브 뮤직 로그인</b><span>내 보관함 · 좋아요를 쓰려면 필요해요</span></div></div>
+      <div class="chk" id="cLyr"><span class="st"></span><div class="tx"><b>가사 검색 설정</b><span>켜 둔 가사 출처가 있는지 확인해요</span></div></div>
       <div class="help" id="help"></div>
     </div>
   </section>
@@ -136,11 +136,13 @@
   };
   flow.on('checks', m => {
     mark('cPear', m.pear); mark('cSign', m.signedIn); mark('cLyr', m.lyrics);
+    if (m.pear != null && m.signedIn == null) $('cSign').querySelector('.st').textContent = '—';
     const h = $('help');
     if (m.pear === false) h.innerHTML = m.installed === false
       ? 'Pear Desktop이 설치되어 있지 않아요. 설치한 뒤 <button id="re">다시 확인</button>'
       : 'Pear가 응답하지 않아요. Pear 설정에서 API Server를 켜고 <button id="re">다시 확인</button>';
-    else if (m.signedIn === false) h.innerHTML = 'Pear 창에서 유튜브 뮤직에 로그인하면 보관함을 쓸 수 있어요. <button id="open">Pear 창 열기</button> · <button id="re">다시 확인</button>';
+    else if (m.pear && !m.signedIn) h.innerHTML = '로그인을 확인하지 못했어요. <button id="open">Pear 창 열기</button> · <button id="re">다시 확인</button>';
+    else if (m.lyrics === false) h.textContent = '설정에서 가사 출처를 켜 주세요.';
     else h.textContent = m.pear === true ? '모두 준비됐어요.' : '확인하는 중이에요…';
     $('re')?.addEventListener('click', () => flow.send('recheck'));
     $('open')?.addEventListener('click', () => flow.send('pearShow'));

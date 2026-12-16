@@ -60,12 +60,14 @@ internal static class PearProcess
     /// <summary>Ends Pear when it didn't quit on request ("Flow와 같이 켜고 끄기").</summary>
     public static void Kill()
     {
-        foreach (var p in Process.GetProcessesByName("YouTube Music"))
+        using var process = FindRunning();
+        if (process == null) { Log.Write("Pear shutdown skipped: installation not verified"); return; }
+        try
         {
-            try { p.Kill(entireProcessTree: true); } catch (Exception) { }
-            p.Dispose();
+            process.Kill(entireProcessTree: true);
+            Log.Write("Pear did not quit on request; sent termination to the verified installation");
         }
-        Log.Write("Pear did not quit on request; closed it");
+        catch (Exception ex) { Log.Write($"Pear shutdown failed ({ex.GetType().Name})"); }
     }
 
     /// <summary>Shows Pear's window (starting it again focuses the running one).</summary>
@@ -284,6 +286,7 @@ internal static class PearPlugins
             for (var i = 0; i < 40 && PearProcess.IsRunning(); i++) await Task.Delay(150);
             if (PearProcess.IsRunning()) PearProcess.Kill();
             await Task.Delay(300);
+            if (PearProcess.IsRunning()) return false;
         }
         var ok = false;
         try
@@ -303,7 +306,11 @@ internal static class PearPlugins
         if (wasRunning) PearProcess.EnsureRunning(FlowSettings.Current.PearHidden);
         if (ok)
         {
-            await Task.Delay(6000); // did Pear keep it after starting?
+            if (wasRunning)
+            {
+                await Task.Delay(6000); // did Pear keep it after starting?
+                if (!PearProcess.IsRunning()) { Log.Write("Pear restart failed"); return false; }
+            }
             if (IsEnabled(id) != on) { Log.Write($"Pear plugin {id}: Pear changed it back"); ok = false; }
         }
         return ok;

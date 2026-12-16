@@ -106,7 +106,7 @@ internal sealed class PearClient : IPearVolume
             seconds.TryGetInt32(out var length) && length > 0 ? length.ToString() : YtMusicParser.FieldText(r, "lengthText");
         var title = S("alternativeTitle");
         return new SongRef(id, string.IsNullOrWhiteSpace(title) ? S("title") ?? "" : title,
-            S("artist") ?? YtMusicParser.FieldText(r, "shortBylineText") ?? "", S("imageSrc"), S("playlistId"), duration);
+            S("artist") ?? YtMusicParser.FieldText(r, "shortBylineText") ?? "", S("imageSrc") ?? YtMusicParser.Thumbnail(r), S("playlistId"), duration);
     }
 
     /// <summary>Pear's own playback clock: whole seconds played and whether it is paused.</summary>
@@ -311,7 +311,8 @@ internal sealed class PearClient : IPearVolume
     {
         var page = await BrowseAsync("VLLM");
         if (page == null) return null;
-        return page.Shelves.Any(s => s.Items.Count > 0);
+        // An empty likes playlist is also valid for a signed-in account.
+        return page.Shelves.Any(s => s.Items.Count > 0) ? true : null;
     }
 
     async Task<JsonElement?> GetJsonAsync(string path)
