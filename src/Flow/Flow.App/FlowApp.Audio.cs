@@ -47,8 +47,7 @@ internal sealed partial class FlowApp
         var reactive = shown && !covered && S.StageReactive;
         if (shown) _stage!.Post(new { type = "stageActivity", covered, reactive });
         if (!reactive) { StopStageBeat(); return; }
-        if (_beat is { Failed: false }) return;
-        StopStageBeat();
+        if (_meter != null && _monitor is { Failed: false }) return;
 
         _meter = new((source, l, b) =>
         {
@@ -56,14 +55,14 @@ internal sealed partial class FlowApp
             if (_meter == source && _stage is { IsShown: true, IsReady: true })
                 _stage.Post(new { type = "beat", l, b });
         });
-        _beat = Audio.StartLoopback(_meter.Add);
+        WatchMix();
     }
 
     void StopStageBeat()
     {
+        if (_meter == null) return;
         _meter = null;
-        _beat?.Dispose();
-        _beat = null;
+        WatchMix();
     }
 
     sealed class BeatMeter(Action<BeatMeter, double, double> send)

@@ -96,7 +96,6 @@ internal sealed partial class FlowApp
     bool _sleepEndOfSong;
     long _sleepPlayback;
     bool _recognizing;
-    Audio.Loopback? _beat;
     bool _touring;
 
     public FlowApp(MessageWindow host, bool autostart)

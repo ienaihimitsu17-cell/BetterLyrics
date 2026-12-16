@@ -236,7 +236,7 @@ internal static partial class Audio
 
     internal sealed class Loopback : IDisposable
     {
-        readonly Action<float[], int, int>? _onSamples;
+        public volatile Action<float[], int, int>? OnSamples;
         readonly MixHistory? _history;
         volatile bool _stop;
         public volatile bool Failed;
@@ -244,7 +244,7 @@ internal static partial class Audio
         public Loopback(Action<float[], int, int>? onSamples, MixHistory? history = null)
         {
             _history = history;
-            _onSamples = onSamples;
+            OnSamples = onSamples;
             // everything Core Audio happens on this one (multithreaded) thread
             new Thread(Run) { IsBackground = true, Name = "Flow loopback", Priority = ThreadPriority.AboveNormal }.Start();
         }
@@ -314,6 +314,7 @@ internal static partial class Audio
                         var n = (int)frames;
                         if (mono.Length < n) mono = new float[n];
                         const uint AUDCLNT_BUFFERFLAGS_SILENT = 2;
+                        var consume = OnSamples;
                         if (_history != null)
                         {
                             var count = n * channels;
@@ -329,10 +330,9 @@ internal static partial class Audio
                                     }
                                 }
                             }
-                            capture.ReleaseBuffer(frames);
                             _history.Add(Environment.TickCount64, energy, count);
-                            continue;
                         }
+                        if (consume == null) { capture.ReleaseBuffer(frames); continue; }
                         if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) Array.Clear(mono, 0, n);
                         else unsafe
                         {
@@ -348,7 +348,7 @@ internal static partial class Audio
                             }
                         }
                         capture.ReleaseBuffer(frames);
-                        try { _onSamples!(mono, n, rate); } catch (Exception ex) { Log.Write($"loopback consumer failed: {ex.Message}"); }
+                        try { consume(mono, n, rate); } catch (Exception ex) { Log.Write($"loopback consumer failed: {ex.Message}"); }
                     }
                 }
             }

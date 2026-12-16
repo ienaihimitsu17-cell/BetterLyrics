@@ -7,7 +7,8 @@ internal sealed partial class FlowApp
 {
     bool _showingFade;
     SessionVolume _sessions = null!;
-    readonly Audio.MixHistory _mix = new();
+    Audio.MixHistory _mix = new();
+    long _mixUntil;
     Audio.Loopback? _monitor;
     CancellationTokenSource? _testCancel;
     Task? _testRun;
@@ -16,19 +17,32 @@ internal sealed partial class FlowApp
     void WatchMix()
     {
         if (!OperatingSystem.IsWindows()) return;
-        if (!_quitting && Media.Current.Playing)
+        var measuring = Media.Current.Playing && (_testCancel != null || Environment.TickCount64 < _mixUntil);
+        if (_quitting || (_meter == null && !measuring))
         {
-            if (_monitor == null || _monitor.Failed)
-            {
-                _testCancel?.Cancel();
-                _monitor = new Audio.Loopback(null, _mix);
-            }
+            _monitor?.Dispose();
+            _monitor = null;
+            return;
         }
-        else { _monitor?.Dispose(); _monitor = null; }
+        // One endpoint reader for the stage and diagnostics. The first input
+        // after idle has no pre-roll; report that honestly instead of recording all day.
+        if (_monitor == null || _monitor.Failed)
+        {
+            if (_monitor?.Failed == true) _testCancel?.Cancel();
+            _monitor?.Dispose();
+            _mix = new();
+            _monitor = new Audio.Loopback(null, _mix);
+        }
+        _monitor.OnSamples = _meter == null ? null : _meter.Add;
     }
 
     string MixAt(long at)
     {
+        if (at < Environment.TickCount64 - 500)
+        {
+            _mixUntil = Environment.TickCount64 + 4000;
+            if (_monitor == null) WatchMix();
+        }
         var db = _mix.At(at);
         var v = Audio.SpeakerVolume();
         return $"output={_mix.Device?.GetHashCode():x8} systemMix={(db == null ? "unavailable" : $"{db:F1}dBFS")} defaultEndpoint={v?.Level} endpointMuted={v?.Muted}";
@@ -48,8 +62,9 @@ internal sealed partial class FlowApp
             if (!_quitting && Screens.Available) Toast?.Pop(Screens.Roles().Work, S.ToastPosition, text);
         }
 
-        if (!Media.Current.IsPear || !Media.Current.Playing || _volume.Output is null || _volume.Muted ||
-            _volume.Fading || _volume.Recovery != null || _volume.AwaitingPause || _volume.Pending || _monitor is not { Failed: false })
+        bool CanTest() => Media.Current.IsPear && Media.Current.Playing && _volume.Output != null && !_volume.Muted &&
+            !_volume.Fading && _volume.Recovery == null && !_volume.AwaitingPause && !_volume.Pending;
+        if (!CanTest())
         {
             Notify("Pear 재생 중에 다시 시도해 주세요");
             return;
@@ -57,6 +72,15 @@ internal sealed partial class FlowApp
         using var cancel = _testCancel = new();
         try
         {
+            WatchMix();
+            for (var i = 0; i < 40 && _monitor is { Failed: false } && _mix.Device == null; i++)
+                await Task.Delay(25, cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            if (_monitor is not { Failed: false } || _mix.Device == null || !CanTest())
+            {
+                Notify("음량을 측정하지 못했어요");
+                return;
+            }
             Log.Write($"volume test started displayed={_volume.Output} playing=true crossfade={_volume.Crossfade} {_sessions.Diagnostics}");
             var result = await _sessions.TestAsync(_mix, Audio.SpeakerVolume,
                 level => { _testLevel = level; ShowVolume(false); }, cancel.Token);
@@ -67,6 +91,7 @@ internal sealed partial class FlowApp
         finally
         {
             _testCancel = null;
+            WatchMix();
             _testLevel = null;
             if (!_quitting) { ShowVolume(false); _ = _volume.RefreshAsync(); }
         }
@@ -128,9 +153,8 @@ internal sealed partial class FlowApp
             Pear.Connection.Tick();
             if (++audioTick % 3 == 0)
             {
-                if (_monitor?.Failed == true) WatchMix();
-                if (_beat?.Failed == true) UpdateStageReactive();
-                if (S.MediaFlyout && _monitor == null && _beat == null) _ = Audio.CheckSpeakersAsync();
+                if (_monitor != null) WatchMix();
+                if (S.MediaFlyout && _monitor == null) _ = Audio.CheckSpeakersAsync();
             }
             if (_volumeProcess != null && !SamePearProcess()) UpdateVolumePlayer(Media.Current);
             if (_volume.WaitingForSession) return; // the pending write owns its retry schedule
