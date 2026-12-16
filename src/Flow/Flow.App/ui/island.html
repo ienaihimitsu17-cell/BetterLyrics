@@ -12,6 +12,8 @@
     background: #0B0A0F; color: #fff; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.07);
     transition: left .6s var(--spring), width .6s var(--spring), height .6s var(--spring), border-radius .6s var(--spring), opacity .3s ease, transform .6s var(--spring);
     --text: #fff; --sub: rgba(255,255,255,.66); --dim: rgba(255,255,255,.42); --track: rgba(255,255,255,.2); }
+  body { transition: opacity .18s ease; }
+  body.leaving { opacity: 0; }
   .isl.gone { opacity: 0; transform: translateY(-14px) scale(.9); pointer-events: none; }
   /* dragged to the bottom of the screen: it rests on the bottom edge and grows upward */
   body.bottom .isl { top: auto; bottom: 10px; }
@@ -290,7 +292,10 @@
     if (Date.now() < fullUntil) { const [mw, mh] = [Math.max(W, 520), Math.max(H, 180)]; flow.send('shape', { rects: [[innerWidth / 2 - mw / 2 - 8, top(mh) - 8, mw + 16, mh + 16, 28]] }); return; }
     flow.send('shape', { rects: [[innerWidth / 2 - W / 2 - 4, top(H) - 4, W + 8, H + 8, Math.min(H / 2, 28) + 4]] });
   }
-  P.on('visible', m => { if (m.value) { render(); pill.relayout(); big.relayout(); P.sync(); } });
+  P.on('visible', m => {
+    document.body.classList.toggle('leaving', !m.value);
+    if (m.value) { render(); pill.relayout(); big.relayout(); P.sync(); }
+  });
 
   if (flow.demo) {
     document.body.style.background = 'linear-gradient(160deg,#3a4a6a,#1a2030)';

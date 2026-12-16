@@ -136,7 +136,11 @@ internal sealed class WidgetSurface : WebSurface
             var resized = rect.Width != w || rect.Height != h || _scale != sc;
             _scale = sc;
             if (resized || rect.Right != r + pad || rect.Bottom != b + pad)
-                SetBounds(r + pad - w, b + pad - h, w, h);
+            {
+                var target = Placement.At(r + pad - w, b + pad - h, w, h);
+                if (resized) SetBounds(target);
+                else GlideTo(target);
+            }
             // Keep input bounded even before the first page layout or after a DPI change.
             if (resized && !_sizing) BoundCard();
             if (sendLayout && IsShown && IsReady) SendLayout();
@@ -153,9 +157,12 @@ internal sealed class WidgetSurface : WebSurface
         PushLook();
     }
 
-    public override Native.RECT ContentRect()
+    // A visible panel settles towards the same anchor, without chasing each glide frame.
+    public Native.RECT LandingCard => CardRect(Destination);
+    public override Native.RECT ContentRect() => CardRect(WindowRect());
+
+    Native.RECT CardRect(Native.RECT r)
     {
-        var r = WindowRect();
         var sc = CssScale;
         var card = _expanded ? CardSize(WidgetSize.Normal) : Card();
         r.Right -= (int)Math.Round(Pad * sc);
@@ -163,6 +170,11 @@ internal sealed class WidgetSurface : WebSurface
         r.Left = r.Right - (int)Math.Round(Math.Min(_area.W, card.W) * sc);
         r.Top = r.Bottom - (int)Math.Round(Math.Min(_area.H, card.H) * sc);
         return r;
+    }
+
+    protected override void OnBoundsChanged()
+    {
+        if (MovingWindow && IsShown) _app.WidgetLayoutChanged(this);
     }
 
     protected override void OnHidden() => _app.WidgetLayoutChanged(this);
@@ -314,6 +326,7 @@ internal sealed class WidgetSurface : WebSurface
         if (_cScreen != null || !Native.GetCursorPos(out var p)) return;
         var win = WindowRect();
         _grab = (win.Right - p.X, win.Bottom - p.Y);
+        _app.WidgetLayoutChanged(this);
     }
 
     protected override bool OnMoving(ref Native.RECT rect)

@@ -387,7 +387,7 @@ internal sealed class PanelSurface : WebSurface
     void Beside(WebSurface from, Placement.Side? preferred = null)
     {
         var widget = from as WidgetSurface;
-        var card = from.ContentRect();
+        var card = widget?.LandingCard ?? from.ContentRect();
         var screen = widget?.AnchorScreen ?? MonitorOf(card);
         var sc = screen.Scale;
         var choices = Placement.Adjacent(screen.Work, card, sc, _width, _height, widget != null);
@@ -412,11 +412,25 @@ internal sealed class PanelSurface : WebSurface
         }
     }
 
+    (int X, int Y)? _offset;
+
     public void Follow(WidgetSurface widget)
     {
         if (_widget != widget || !IsShown || MovingWindow) return;
         if (!widget.IsShown) Undock();
-        else Beside(widget, _side);
+        else if (widget.MovingWindow)
+        {
+            var card = widget.ContentRect();
+            var r = WindowRect();
+            // The work area may have clipped the original alignment.
+            var (x, y) = _offset ??= (r.Left - card.Left, r.Top - card.Top);
+            FollowNow(Placement.At(card.Left + x, card.Top + y, r.Width, r.Height));
+        }
+        else
+        {
+            _offset = null;
+            Beside(widget, _side);
+        }
     }
 
     void PlaceFree()
@@ -460,9 +474,9 @@ internal sealed class PanelSurface : WebSurface
                 return;
             }
             _waitingForRoom = null;
-            // Don't fight the OS drag loop. Settle the owner's final bounds on drop.
-            lyrics.FitDock(pair.Lyrics);
-            Move(pair.Panel);
+            if (!lyrics.MovingWindow && !lr.Equals(pair.Lyrics))
+                GlideTo(pair.Panel, lyrics, pair.Lyrics);
+            else Move(pair.Panel);
             _rightSide = pair.Panel.Left >= pair.Lyrics.Right;
             if (_dockedTo == lyrics) return;
             SetOwner(lyrics.Hwnd);
@@ -477,6 +491,7 @@ internal sealed class PanelSurface : WebSurface
         if (!IsDocked) return;
         var owned = _dockedTo != null;
         _widget = null;
+        _offset = null;
         _side = null;
         _dockedTo = null;
         if (IsClosed) return;
@@ -484,15 +499,29 @@ internal sealed class PanelSurface : WebSurface
         if (IsShown) Post(new { type = "docked", value = false });
     }
 
-    void Move(Native.RECT r)
+    void Move(Native.RECT r) => GlideTo(r);
+
+    void FollowNow(Native.RECT r)
     {
-        if (!r.Equals(WindowRect())) SetBounds(r);
+        if (Gliding || !r.Equals(WindowRect())) SetBounds(r);
     }
 
     /// <summary>The lyrics window moved or changed size: a docked panel goes along.</summary>
     public void Follow(LyricsWindowSurface lyrics)
     {
-        if ((_dockedTo == lyrics || _waitingForRoom == lyrics) && IsShown && !MovingWindow) DockTo(lyrics);
+        if (_placing || !IsShown || MovingWindow) return;
+        if (lyrics.MovingWindow || lyrics.Gliding)
+        {
+            if (_dockedTo != lyrics) return;
+            // WM_MOVE/WM_SIZE already runs inside the OS move. Don't change
+            // sides or queue an animation behind the leading window.
+            var lr = lyrics.WindowRect();
+            var width = WindowRect().Width;
+            var gap = (int)Math.Round(Gap * lyrics.Scale);
+            var left = _rightSide == false ? lr.Left - gap - width : lr.Right + gap;
+            FollowNow(Placement.At(left, lr.Top, width, lr.Height));
+        }
+        else if (_dockedTo == lyrics || _waitingForRoom == lyrics) DockTo(lyrics);
     }
 
     /// <summary>The lyrics window closed: a docked panel closes with it.</summary>
@@ -553,25 +582,33 @@ internal sealed class PanelSurface : WebSurface
     protected override bool OnMoving(ref Native.RECT rect)
     {
         if (_placing) return false;
+        var dx = 0;
+        var dy = 0;
+        var radius = Snap * Scale;
         if (WidgetMagnet(rect, out var side, out var next))
         {
-            int w = rect.Width, h = rect.Height;
-            if (side is Placement.Side.Left or Placement.Side.Right)
+            radius = Snap * _app.Widget!.CssScale;
+            switch (side)
             {
-                rect.Left = side == Placement.Side.Left ? next.Right - w : next.Left;
-                rect.Right = rect.Left + w;
+                case Placement.Side.Left: dx = next.Right - rect.Right; break;
+                case Placement.Side.Right: dx = next.Left - rect.Left; break;
+                case Placement.Side.Above: dy = next.Bottom - rect.Bottom; break;
+                default: dy = next.Top - rect.Top; break;
             }
-            else
-            {
-                rect.Top = side == Placement.Side.Above ? next.Bottom - h : next.Top;
-                rect.Bottom = rect.Top + h;
-            }
-            return true;
         }
-        if (_app.LyricsWindowShown is not { } lyrics || !Magnet(lyrics, rect, out _, out var target)) return false;
-        // Keep the grabbed point under the pointer vertically until release.
-        rect.Right = target.Left + rect.Width;
-        rect.Left = target.Left;
+        else if (_app.LyricsWindowShown is { } lyrics && Magnet(lyrics, rect, out var right, out _))
+        {
+            var lr = lyrics.WindowRect();
+            var sc = MonitorOf(lr).Scale;
+            var gap = (int)Math.Round(Gap * sc);
+            dx = right ? lr.Right + gap - rect.Left : lr.Left - gap - rect.Right;
+            radius = Snap * sc;
+        }
+        else return false;
+        var x = (int)Math.Round(Placement.Pull(dx, radius));
+        var y = (int)Math.Round(Placement.Pull(dy, radius));
+        if (x == 0 && y == 0) return false;
+        rect = Placement.At(rect.Left + x, rect.Top + y, rect.Width, rect.Height);
         return true;
     }
 
@@ -596,7 +633,7 @@ internal sealed class PanelSurface : WebSurface
         Undock();
         _waitingForRoom = null;
         KeepReachable();
-        _free = WindowRect();
+        _free = Destination;
         _freeScale = Scale;
         if (S.PanelDocked && lyrics != null) { S.PanelDocked = false; FlowSettings.Save(); }
     }
@@ -783,7 +820,6 @@ internal sealed class IslandSurface : WebSurface
 
     protected override void OnInputReset()
     {
-        ++_glideId;
         _on = null;
     }
 
@@ -828,7 +864,6 @@ internal sealed class IslandSurface : WebSurface
 
     void PlaceOn(Screen screen)
     {
-        ++_glideId;
         _on = screen;
         _scale = ScaleFor(screen);
         var (x, y, w, h) = Spot(screen, S.IslandX, S.IslandBottom, S.IslandY);
@@ -857,7 +892,6 @@ internal sealed class IslandSurface : WebSurface
     }
 
     // ---- dragging: it follows the pointer exactly (no jumps); the magnet acts when it is let go ----
-    protected override void OnMoveStarted() => ++_glideId;
 
     protected override void OnMoved() // dropped: settle on the nearest spot if it is close, else stay
     {
@@ -876,45 +910,8 @@ internal sealed class IslandSurface : WebSurface
         if (w != rect.Width || h != rect.Height) SetBounds(x, y, w, h);
         else ResizeBrowser();
         Post(new { type = "anchor", bottom });
-        if (tx != x || ty != y) Glide(x, y, tx, ty);
+        GlideTo(Placement.At(tx, ty, w, h));
     }
-
-    volatile int _glideId;
-
-    /// <summary>Wait for refresh off-thread. Only the UI thread can move the current HWND.</summary>
-    void Glide(int fromX, int fromY, int toX, int toY)
-    {
-        var id = ++_glideId;
-        var dist = Math.Sqrt(Math.Pow(toX - fromX, 2) + Math.Pow(toY - fromY, 2)) / _scale;
-        var ms = Math.Clamp(160 + dist * 1.2, 180, 340);
-        var pending = 0;
-        new Thread(() =>
-        {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var last = (fromX, fromY);
-            while (id == _glideId)
-            {
-                var t = Math.Min(1, sw.Elapsed.TotalMilliseconds / ms);
-                var e = 1 - Math.Pow(1 - t, 4);
-                var x = (int)Math.Round(fromX + (toX - fromX) * e);
-                var y = (int)Math.Round(fromY + (toY - fromY) * e);
-                if ((x, y) != last && (t >= 1 || Interlocked.Exchange(ref pending, 1) == 0))
-                {
-                    last = (x, y);
-                    UiThread.Run(() =>
-                    {
-                        Interlocked.Exchange(ref pending, 0);
-                        if (id == _glideId && !IsClosed && IsShown)
-                            Native.SetWindowPos(Hwnd, 0, x, y, 0, 0, Native.SWP_NOSIZE | 0x0004 /* NOZORDER */ | Native.SWP_NOACTIVATE);
-                    });
-                }
-                if (last == (toX, toY)) break;
-                if (DwmFlush() != 0) Thread.Sleep(4);
-            }
-        }) { IsBackground = true, Name = "Flow island glide" }.Start();
-    }
-
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmFlush();
 
     /// <summary>The island as B's look (true) or only for flyouts (false).</summary>
     public void SetPersistent(bool on, Screen screen)
@@ -1205,12 +1202,11 @@ internal sealed class LyricsWindowSurface : WebSurface
         if (!_placed) { PlaceCentered(1080, 700); _placed = true; }
     }
 
-    public void FitDock(Native.RECT r)
+    protected override void OnMoved()
     {
-        if (!MovingWindow && !r.Equals(WindowRect())) SetBounds(r);
+        _app.LyricsWindowMoved(this);
+        if (!Gliding) KeepReachable();
     }
-
-    protected override void OnMoved() => _app.LyricsWindowMoved(this);
 
     protected override void OnPageReady()
     {

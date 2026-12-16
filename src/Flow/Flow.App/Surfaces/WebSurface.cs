@@ -96,7 +96,7 @@ internal abstract partial class WebSurface
     public bool Presented => _presented && IsShown && IsReady;
     bool _settingBounds;
     bool Movable => _opt.AppWindow || _opt.Resizable;
-    protected bool MovingWindow => _movingWindow;
+    internal bool MovingWindow => _movingWindow;
     bool _movingWindow;
     public bool IntroPending => _firstMessage != null;
     nint _parent;
@@ -329,7 +329,7 @@ internal abstract partial class WebSurface
     protected bool LeftReleased { get; private set; }
     protected bool LeftCaptureLost => !LeftReleased && GetCapture() != Hwnd;
     protected virtual void OnCaptureLost() { }
-    protected virtual void OnMoved() { }
+    protected virtual void OnMoved() { if (Movable) KeepReachable(); }
     /// <summary>The window moved or changed size (also while being dragged).</summary>
     protected virtual void OnBoundsChanged() { }
     /// <summary>The window stopped being shown, including close and loss.</summary>
@@ -451,6 +451,7 @@ internal abstract partial class WebSurface
 
     void ReleaseInput()
     {
+        StopMotion();
         _keepOnTop?.Dispose();
         _keepOnTop = null;
         _outsideWatch?.Dispose();
@@ -648,6 +649,12 @@ internal abstract partial class WebSurface
     /// <summary>Moves/resizes in physical pixels (screen coordinates, or the parent's when embedded).</summary>
     protected void SetBounds(int x, int y, int w, int h)
     {
+        StopMotion();
+        ApplyBounds(x, y, w, h);
+    }
+
+    void ApplyBounds(int x, int y, int w, int h)
+    {
         if (IsClosed) return;
         if (_parent != 0)
         {
@@ -789,12 +796,16 @@ internal abstract partial class WebSurface
         if (IsClosed || !Screens.Available || IsIconic(Hwnd)) return;
         var r = WindowRect();
         var fit = FitWindow(r);
-        if (!fit.Equals(r)) SetBounds(fit);
-        else ResizeBrowser();
+        if (fit.Equals(r)) ResizeBrowser();
+        // There is no visible path back from a disconnected monitor.
+        else if (Screens.All().Any(s => s.Bounds.Left < r.Right && s.Bounds.Right > r.Left &&
+            s.Bounds.Top < r.Bottom && s.Bounds.Bottom > r.Top)) GlideTo(fit);
+        else SetBounds(fit);
     }
 
     public void CancelDisplayDrag()
     {
+        StopMotion();
         if (_movingWindow || GetCapture() == Hwnd)
         {
             _movingWindow = false;
@@ -882,7 +893,11 @@ internal abstract partial class WebSurface
             case 0x0215: // WM_CAPTURECHANGED: a normal release is already forwarded as mouseup
                 if (!_releasing) OnCaptureLost();
                 return false;
+            case 0x00A1: // WM_NCLBUTTONDOWN
+                StopMotion();
+                return false;
             case 0x0231: // WM_ENTERSIZEMOVE
+                StopMotion();
                 _movingWindow = true;
                 OnMoveStarted();
                 return false;

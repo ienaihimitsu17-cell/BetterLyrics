@@ -5,7 +5,9 @@
 <title>Flow 감상형</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  body { background: #120D18; }
+  body::before { content: ''; position: absolute; inset: 0; background: #120D18; }
+  body { transition: opacity .18s ease; }
+  body.leaving { opacity: 0; }
   #bg { z-index: 0; }
   .stage { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; gap: 6vw; padding: 0 7vw 0 8vw; opacity: 0; }
   .stage.ready { opacity: 1; transition: opacity .9s ease; }
@@ -172,7 +174,11 @@
   setInterval(tick, 10000);
   window.addEventListener('resize', () => { lyr.configure(cfg()); });
   const stage = $('stage');
-  P.on('visible', m => { if (m.value) stage.classList.add('ready'); else if (raf) rest(); });
+  P.on('visible', m => {
+    document.body.classList.toggle('leaving', !m.value);
+    if (m.value) stage.classList.add('ready');
+    else if (raf) rest();
+  });
   flow.on('intro', () => { stage.classList.add('ready', 'intro'); });
 
   if (flow.demo) {

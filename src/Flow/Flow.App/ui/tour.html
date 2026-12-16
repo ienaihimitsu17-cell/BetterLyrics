@@ -8,6 +8,7 @@
   /* Dims the monitor except a soft spotlight on the real widget / taskbar lyrics. */
   .dim { position: absolute; inset: 0; opacity: 0; transition: opacity .5s ease; }
   .dim.on { opacity: 1; }
+  .dim:not(.on) { transition-duration: .18s; }
   .hole {
     position: absolute; border-radius: 22px;
     box-shadow: 0 0 0 200vmax rgba(8, 6, 14, .62), 0 0 0 3px rgba(255,255,255,.85), 0 0 34px 6px rgba(255,190,150,.45);

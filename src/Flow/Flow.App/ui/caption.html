@@ -9,6 +9,7 @@
   body { pointer-events: none; }
   .cap { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 4px; opacity: 0; transition: opacity .5s ease; }
   .cap.on { opacity: 1; }
+  .cap:not(.on) { transition-duration: .18s; }
   .song { font-size: 14px; font-weight: 800; color: rgba(255,255,255,.9); margin-bottom: 6px; display: flex; align-items: center; gap: 8px;
     text-shadow: 0 1px 3px rgba(0,0,0,.9); opacity: 0; transform: translateY(6px); transition: opacity .5s ease, transform .6s var(--spring); }
   .song { max-width: 100%; }

@@ -8,6 +8,7 @@
   /* Shown on every monitor at once: click the one the mode should go to. */
   .scrim { position: absolute; inset: 0; background: rgba(12, 9, 18, .42); cursor: pointer; opacity: 0; transition: opacity .3s ease, background .3s ease; display: flex; align-items: center; justify-content: center; }
   .scrim.on { opacity: 1; }
+  .scrim:not(.on) { transition-duration: .18s; }
   .scrim:hover { background: rgba(255, 122, 89, .16); }
   .scrim::after { content: ''; position: absolute; inset: 10px; border-radius: 18px; border: 3px solid transparent; transition: border-color .25s ease; pointer-events: none; }
   .scrim:hover::after { border-color: rgba(255, 176, 143, .9); }

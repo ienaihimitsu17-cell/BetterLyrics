@@ -88,6 +88,13 @@
     flow.send('pick', { id: it.id });
   }
 
+  flow.on('visible', m => {
+    if (m.value) return;
+    clearTimeout(hoverT);
+    root?.classList.remove('on');
+    sub?.classList.remove('on');
+  });
+
   flow.on('menu', m => {
     closeSub();
     root?.remove();

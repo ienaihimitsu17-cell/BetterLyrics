@@ -5,6 +5,17 @@ internal enum TaskbarEdge { None, Bottom, Top, Left, Right }
 // Work area and requested outer bounds are both in signed, physical desktop pixels.
 internal static class Placement
 {
+    // Zero pull and zero slope at the boundary. Keep the pointer axis free
+    // along the edge, then align the remaining distance after release.
+    internal static double Pull(double delta, double radius)
+    {
+        var weight = Math.Max(0, 1 - Math.Abs(delta) / radius);
+        return delta * weight * weight;
+    }
+
+    public static Native.RECT At(int x, int y, int width, int height) =>
+        new() { Left = x, Top = y, Right = x + width, Bottom = y + height };
+
     public static Native.RECT Fit(Native.RECT work, int x, int y, int width, int height)
     {
         // On a high-DPI display even the menu can be taller than the desktop.
