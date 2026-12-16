@@ -133,6 +133,10 @@ internal sealed partial class FlowApp
             case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
             // 모드 · 배치
             case "autoMode": S.AutoMode = B(); _stableTicks = 0; break;
+            case "gameCompanion":
+                S.GameCompanion = Str() switch { "A" => "A", "B" => "B", _ => "off" };
+                Arrange();
+                break;
             case "autoGame": S.AutoGame = B(); break;
             case "autoIdle": S.AutoIdle = B(); break;
             case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;

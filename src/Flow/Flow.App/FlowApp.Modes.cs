@@ -21,8 +21,9 @@ internal sealed partial class FlowApp
             S.AutoMode = false;
             Log.Write("auto mode off (chosen by hand)");
         }
-        // A widget closed with × comes back when the mode changes or a mode is picked by hand.
-        if (!auto || mode != _applied) S.WidgetClosed = false;
+        // A game interrupting B must not reopen a widget dismissed with ×.
+        var keepClosed = S.GameCompanion != "off" && (mode == "C" || (auto && _applied == "C"));
+        if (!keepClosed && (!auto || mode != _applied)) S.WidgetClosed = false;
         if (!auto) S.HiddenAll = false;
         S.Mode = mode;
         FlowSettings.Save();
@@ -109,8 +110,6 @@ internal sealed partial class FlowApp
         }
         FlowSettings.Save();
         ApplyMode(mode, auto: false);
-        _widget?.PlaceFor(null);
-        _strip?.Place();
     }
 
     void SetAuto(bool on)
@@ -128,21 +127,27 @@ internal sealed partial class FlowApp
         var mode = _touring ? "B" : _applied;
         var hidden = !_touring && (S.HiddenAll || _pauseHidden);
         var (work, game) = Screens.Roles();
-        var fs = Fullscreen;
+        // Keep the caption on the same display during the automatic exit debounce.
+        // Manual C works even without a foreground fullscreen window.
+        var previous = S.AutoMode && S.AutoGame && _captionScreen != null ? Screens.ByDevice(_captionScreen.Id) : null;
+        _captionScreen = mode == "C" ? Fullscreen ?? previous ?? Picked("C") ?? game : null;
+        var companion = mode == "C" && S.GameCompanion is "A" or "B" ? FreeScreen() : null;
+        var desktop = companion == null ? mode : S.GameCompanion;
 
-        Screen? Picked(string m) => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(m) ?? "");
+        if (_toast is { IsShown: true } toast && Reserved(Screens.Of(toast.Hwnd))) toast.HideNow();
 
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
         var islandScreen = FlyoutScreen();
-        var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !Covered(islandScreen);
+        var islandOn = S.IslandOn && !S.HiddenAll && !_touring && !Reserved(islandScreen);
         if (islandOn) Surface(ref _island, () => new IslandSurface(this), Arrange)?.SetPersistent(true, islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
+        else if (_island is { IsShown: true } flash && flash.Display is { } on && Reserved(on)) flash.HideNow();
 
         // Widget (B)
-        var widgetOn = !hidden && mode == "B" && (_touring || (S.WidgetOn && !S.WidgetClosed));
+        var widgetOn = !hidden && desktop == "B" && (_touring || (S.WidgetOn && !S.WidgetClosed));
         if (widgetOn && Surface(ref _widget, () => new WidgetSurface(this), Arrange) is { } widget)
         {
-            widget.PlaceFor(null);
+            widget.PlaceFor(companion != null && Reserved(WidgetScreen) ? companion : null);
             var onFsScreen = Covered(widget.AnchorScreen);
             if (onFsScreen) widget.HideNow();
             else if (!widget.IsShown)
@@ -154,25 +159,25 @@ internal sealed partial class FlowApp
         else if (_widget is { IsShown: true }) _widget.Hide();
 
         // Taskbar lyrics (B only)
-        var stripOn = !hidden && mode == "B" && S.StripOn;
+        var stripOn = !hidden && desktop == "B" && S.StripOn;
         if (stripOn && Surface(ref _strip, () => new StripSurface(this), Arrange) is { } strip && strip.Place())
         {
-            var onFsScreen = Covered(Screens.Of(strip.Hwnd));
+            var onFsScreen = Covered(StripScreen);
             if (onFsScreen) strip.HideNow(); else if (!strip.IsShown) strip.Show();
         }
         else if (_strip is { IsShown: true }) _strip.Hide();
 
         // Wallpaper lyrics (A)
-        if (!S.HiddenAll && mode == "A")
+        if (!S.HiddenAll && desktop == "A")
         {
             if (Surface(ref _stage, () => new StageSurface(this), Arrange) is { } stage)
-                stage.ShowOn(Picked("A") ?? work);
+                stage.ShowOn(CompanionTarget(Picked("A") ?? work));
         }
         else if (_stage is { IsShown: true }) _stage.Hide();
 
         // Game subtitles (C): on the full-screen game's monitor, else the one picked for C, else the game monitor
-        if (!hidden && mode == "C")
-            Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(fs ?? Picked("C") ?? game);
+        if (!hidden && _captionScreen is { } caption)
+            Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(caption);
         else if (_caption is { IsShown: true }) _caption.Hide();
 
         // The free lyrics window follows "모두 숨기기"
@@ -190,12 +195,27 @@ internal sealed partial class FlowApp
     }
 
     Screen WidgetScreen => WidgetSurface.SavedAnchor().Screen;
-    Screen FlyoutScreen() => Screens.ByDevice(S.IslandMonitor) ?? WidgetScreen;
+    Screen? _captionScreen;
+    static Screen? Picked(string mode) => Screens.ByDevice(S.ModeMonitors.GetValueOrDefault(mode) ?? "");
+    internal bool Reserved(Screen s) => s == _captionScreen || Covered(s);
+
+    // Only the effective display changes. Never replace the user's regular placement.
+    Screen? FreeScreen(Screen? preferred = null)
+    {
+        if (preferred != null && !Reserved(preferred)) return preferred;
+        var work = Screens.Roles().Work;
+        return !Reserved(work) ? work : Screens.All().FirstOrDefault(s => !Reserved(s));
+    }
+
+    Screen CompanionTarget(Screen preferred) =>
+        _captionScreen != null && S.GameCompanion is "A" or "B" ? FreeScreen(preferred) ?? preferred : preferred;
+    internal Screen StripScreen => CompanionTarget(Picked("B") ?? Screens.Roles().Work);
+    Screen FlyoutScreen() => CompanionTarget(Screens.ByDevice(S.IslandMonitor) ?? WidgetScreen);
 
     public void WidgetMoved()
     {
         // A drop can change the default island monitor or put the card over a game.
-        if (Fullscreen != null || (S.IslandOn && string.IsNullOrEmpty(S.IslandMonitor))) Arrange();
+        if (_captionScreen != null || Fullscreen != null || (S.IslandOn && string.IsNullOrEmpty(S.IslandMonitor))) Arrange();
         if (_settings is { IsShown: true }) PushSettings(_settings, false);
     }
 
@@ -208,11 +228,6 @@ internal sealed partial class FlowApp
         var fsChanged = !_covered.SequenceEqual(covered);
         _covered = covered;
         var fsNow = Fullscreen;
-        if (fsChanged && fsNow != null)
-        {
-            if (_toast is { IsShown: true } t && Covered(Screens.Of(t.Hwnd))) t.HideNow();
-            if (_island is { IsShown: true, Persistent: false } i && Covered(FlyoutScreen())) i.HideNow();
-        }
         UpNextTick();
 
         var idle = Native.IdleSeconds();

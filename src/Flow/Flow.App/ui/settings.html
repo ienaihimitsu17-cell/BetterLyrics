@@ -56,8 +56,13 @@
         <div class="row"><span>위젯 <em>· B</em></span><i class="tog" data-key="widgetOn"></i></div>
         <div class="row"><span>작업표시줄 가사 <em>· B</em></span><i class="tog" data-key="stripOn"></i></div>
       </div>
+      <div class="group"><h3>게임할 때</h3>
+        <div class="row"><span>게임 자막과 함께 다른 모니터에 표시</span>
+          <div class="pills" role="group" aria-label="다른 모니터에 표시" data-key="gameCompanion" data-options="off:표시 안 함,A:감상형 (A),B:작업형 (B)"></div></div>
+        <p class="note">모니터가 하나거나 모두 전체화면이면 자막만 보여요. 감상형은 GPU를 더 사용해요. 저사양 PC에는 작업형을 추천해요.</p>
+      </div>
       <div class="group"><h3>자동 전환</h3>
-        <div class="row"><span>게임 · 전체화면이 켜지면 → C 게임형</span><i class="tog" data-key="autoGame"></i></div>
+        <div class="row"><span>게임 · 전체화면이 켜지면 → C 게임형 <em>· 전체화면 영상과 발표도 포함</em></span><i class="tog" data-key="autoGame"></i></div>
         <div class="row"><span>입력이 없으면 → A 감상형 <em>· <span id="idleLabel">5분</span></em></span>
           <div class="right"><div class="stepper"><button data-step="-1" aria-label="1분 줄이기">−</button><b id="idleVal">5</b><button data-step="1" aria-label="1분 늘리기">+</button></div><i class="tog" data-key="autoIdle"></i></div></div>
         <div class="row dis"><span>화면 공유를 시작하면 → D 숨김 <em>· 나중에</em></span><i class="tog disabled"></i></div>

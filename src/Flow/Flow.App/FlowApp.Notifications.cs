@@ -12,11 +12,11 @@ internal sealed partial class FlowApp
     async void FlashWhen(object message, Func<bool>? relevant)
     {
         var screen = FlyoutScreen();
-        if (!Screens.Available || Covered(screen)) return; // never over a game
+        if (!Screens.Available || Reserved(screen)) return; // never over a game
         if (S.HiddenAll) return;
         if (await ReadyAsync(Island) is not { } isl || S.HiddenAll || !Screens.Available) return;
         screen = FlyoutScreen();
-        if (!Covered(screen) && (relevant == null || relevant())) isl.Flash(message, screen);
+        if (!Reserved(screen) && (relevant == null || relevant())) isl.Flash(message, screen);
     }
 
     void OnMediaKey(MediaKeys.Key key)
@@ -98,7 +98,7 @@ internal sealed partial class FlowApp
                 var island = await ReadyAsync(Island);
                 if (island == null || track.QueueRevision != revision || !CanShowNext(track)) return;
                 var screen = FlyoutScreen();
-                if (!Screens.Available || Covered(screen)) return;
+                if (!Screens.Available || Reserved(screen)) return;
                 island.Flash(new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 }, screen);
                 track.UpNextShown |= island.IsShown;
             }
@@ -118,7 +118,7 @@ internal sealed partial class FlowApp
         if (Fullscreen != null && _applied != "C") return; // never over a game
         Screen screen;
         var corner = S.ToastPosition;
-        if (_applied == "C" && Fullscreen != null)
+        if (_applied == "C")
         {
             if (FreeScreen() is not { } free) return;
             screen = free;

@@ -84,7 +84,7 @@ internal sealed class StripSurface : WebSurface
     {
         if (_placing || _moving || _edge != null) return true;
         if (!Screens.Available) return false;
-        var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
+        var screen = _app.StripScreen;
         _scale = screen.Scale;
         var previous = _side;
         _bar = Rail(screen);
@@ -927,6 +927,11 @@ internal sealed class IslandSurface : WebSurface
     {
         var rect = WindowRect();
         var (screen, fx, bottom, offY) = Read(rect, SnapDrop);
+        if (_app.Reserved(screen) && _on is { } home)
+        {
+            PlaceOn(home);
+            return;
+        }
         S.IslandX = fx;
         S.IslandBottom = bottom;
         S.IslandY = offY;
@@ -954,6 +959,7 @@ internal sealed class IslandSurface : WebSurface
     }
 
     public bool Persistent => _persistent;
+    public Screen? Display => _on;
 
     /// <summary>Shows a flyout (volume, media, next song) for a moment.</summary>
     public void Flash(object message, Screen screen)

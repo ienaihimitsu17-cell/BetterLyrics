@@ -214,17 +214,41 @@ internal static partial class Screens
     public static Screen[] Fullscreen()
     {
         var hwnd = GetForegroundWindow();
-        if (hwnd == 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return [];
-        GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == (uint)Environment.ProcessId) return [];
-        var name = new StringBuilder(256);
-        GetClassName(hwnd, name, name.Capacity);
-        if (Array.IndexOf(ShellClasses, name.ToString()) >= 0 || !Native.GetWindowRect(hwnd, out var r)) return [];
-        return Covered(r, Native.MonitorFromWindow(hwnd, 2));
+        if (!AppBounds(hwnd, out var r)) return [];
+        var covered = Covered(r, Native.MonitorFromWindow(hwnd, 2));
+        var settings = FlowSettings.Current;
+        if (covered.Length == 0 || covered.Length == All().Count || settings.GameCompanion == "off" ||
+            !(settings.Mode == "C" || (settings.AutoMode && settings.AutoGame))) return covered;
+
+        // Another monitor can have its own fullscreen app. Probe the unobstructed
+        // upper left area, away from the usual widget, island and strip locations.
+        // Keep the foreground game's monitor first and avoid a desktop-wide scan.
+        foreach (var screen in All())
+        {
+            if (covered.Contains(screen)) continue;
+            var b = screen.Bounds;
+            var child = WindowFromPoint(new() { X = b.Left + b.Width / 4, Y = b.Top + b.Height / 4 });
+            if (child != 0 && AppBounds(GetAncestor(child, 2 /* GA_ROOT */), out var other) && Covers(other, b))
+                covered = [.. covered, screen];
+        }
+        return covered;
     }
 
-    internal static Screen[] Covered(Native.RECT r, nint preferred) => All().Where(s =>
-        r.Left <= s.Bounds.Left && r.Top <= s.Bounds.Top && r.Right >= s.Bounds.Right && r.Bottom >= s.Bounds.Bottom)
+    static bool AppBounds(nint hwnd, out Native.RECT bounds)
+    {
+        bounds = default;
+        if (hwnd == 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == (uint)Environment.ProcessId) return false;
+        var name = new StringBuilder(256);
+        GetClassName(hwnd, name, name.Capacity);
+        return !ShellClasses.Contains(name.ToString()) && Native.GetWindowRect(hwnd, out bounds);
+    }
+
+    static bool Covers(Native.RECT r, Native.RECT b) =>
+        r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom;
+
+    internal static Screen[] Covered(Native.RECT r, nint preferred) => All().Where(s => Covers(r, s.Bounds))
         .OrderByDescending(s => s.Handle == preferred).ToArray();
 
     // ---------------------------------------------------------------- wallpaper layer
@@ -276,6 +300,8 @@ internal static partial class Screens
     [DllImport("user32.dll")] static extern nint SendMessageTimeout(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(Native.POINT point);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint hwnd, StringBuilder name, int max);

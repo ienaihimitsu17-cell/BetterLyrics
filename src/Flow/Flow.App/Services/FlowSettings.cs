@@ -93,6 +93,7 @@ internal sealed class FlowSettings
     // ---- 모드 · 배치
     public string Mode { get; set; } = "B";
     public bool AutoMode { get; set; } = true;
+    public string GameCompanion { get; set; } = "off";
     public bool AutoGame { get; set; } = true;
     public bool AutoIdle { get; set; } = true;
     public int IdleMinutes { get; set; } = 5;
@@ -350,6 +351,7 @@ internal sealed class FlowSettings
         if (!StartupChosen) StartWithWindows = false; // earlier builds switched it on without asking
         if (!PauseHideChosen) HideWhenPaused = false;  // same: the widget vanished 5 s after pausing
         if (Mode is not ("A" or "B" or "C" or "D")) Mode = "B";
+        if (GameCompanion is not ("A" or "B")) GameCompanion = "off";
         IdleMinutes = Math.Clamp(IdleMinutes, 1, 120);
         BlurPercent = Math.Clamp(BlurPercent, 0, 100);
         OpacityPercent = Math.Clamp(OpacityPercent, 0, 80);

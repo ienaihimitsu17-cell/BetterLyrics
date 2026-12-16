@@ -85,11 +85,6 @@ internal sealed partial class FlowApp
     Screen[] _covered = [];
     Screen? Fullscreen => _covered.FirstOrDefault();
     bool Covered(Screen screen) => _covered.Any(s => s.Device == screen.Device);
-    Screen? FreeScreen()
-    {
-        var work = Screens.Roles().Work;
-        return !Covered(work) ? work : Screens.All().FirstOrDefault(s => !Covered(s));
-    }
     DateTime _speakerQuietUntil = DateTime.UtcNow.AddSeconds(5);
 
     DateTime? _sleepAt;

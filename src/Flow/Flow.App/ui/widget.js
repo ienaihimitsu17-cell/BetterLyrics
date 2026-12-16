@@ -113,7 +113,7 @@
 
   // ---------- small size opens on hover ----------
   let expanded = false, collapseTimer = 0;
-  const canExpand = () => !sizing && card.dataset.size === 'small' && !look.modeC;
+  const canExpand = () => !sizing && card.dataset.size === 'small';
   flow.on('expanded', () => {
     if (!expanded || sizing) return;
     const h = Math.min(236, area.maxH);

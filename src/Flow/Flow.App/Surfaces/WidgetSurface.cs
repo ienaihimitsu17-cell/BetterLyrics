@@ -6,7 +6,7 @@ namespace Flow.Surfaces;
 /// <summary>
 /// The player widget (mockup "위젯 4스타일 × 3크기"). The card sits in the bottom-right of the window with a margin for
 /// its shadow and the hover bar, so it grows up and to the left when it gets bigger.
-/// In B it is where the user put it, in the size they chose. In C it is large, on the monitor without the game.
+/// Game captions can temporarily displace the card without changing its saved monitor or size.
 /// </summary>
 internal sealed class WidgetSurface : WebSurface
 {
@@ -22,7 +22,6 @@ internal sealed class WidgetSurface : WebSurface
 
     (double W, double H) Card()
     {
-        if (_cScreen != null) return CardSize(WidgetSize.Large);
         var p = CardSize(S.WidgetSize);
         return (S.WidgetWidth ?? p.W, S.WidgetHeight ?? p.H);
     }
@@ -44,9 +43,6 @@ internal sealed class WidgetSurface : WebSurface
 
     static FlowSettings S => FlowSettings.Current;
 
-    /// <summary>The size shown right now (C always shows the large card).</summary>
-    public WidgetSize EffectiveSize => _cScreen != null ? WidgetSize.Large : S.WidgetSize;
-
     protected override void OnShowing()
     {
         BoundCard(); // a previous renderer may have left the whole reserve open during a drag
@@ -57,8 +53,12 @@ internal sealed class WidgetSurface : WebSurface
 
     public void PlaceFor(Screen? cScreen)
     {
-        if (_cScreen != cScreen) _expanded = false;
-        _cScreen = cScreen;
+        if (_cScreen != cScreen)
+        {
+            CancelDisplayDrag();
+            _cScreen = cScreen;
+            if (IsShown) HideNow();
+        }
         Place();
     }
 
@@ -70,8 +70,8 @@ internal sealed class WidgetSurface : WebSurface
         if (_cScreen is { } c)
         {
             var sc = c.Scale;
-            var h = CardSize(WidgetSize.Large).H;
-            return (c.Work.Right - (int)Math.Round(40 * sc), c.Work.Top + (c.Work.Height + (int)Math.Round(h * sc)) / 2, c);
+            return EffectiveAnchor(c, c.Work.Right - (int)Math.Round((S.WidgetAnchor?.Right ?? Pad) * sc),
+                c.Work.Bottom - (int)Math.Round((S.WidgetAnchor?.Bottom ?? Pad) * sc));
         }
         return SavedAnchor();
     }
@@ -127,7 +127,7 @@ internal sealed class WidgetSurface : WebSurface
             var (r, b, screen) = Anchor();
             var sc = screen.Scale;
             var work = screen.Work;
-            _area = _cScreen == null ? (Reserve(work.Width / sc, 1100), Reserve(work.Height / sc, 1000)) : Card();
+            _area = (Reserve(work.Width / sc, 1100), Reserve(work.Height / sc, 1000));
             _dragLimit = (DragLimit(_area.W, (r - work.Left) / sc, 300), DragLimit(_area.H, (b - work.Top) / sc, 84));
             var pad = (int)Math.Round(Pad * sc);
             var rect = WindowRect();
@@ -254,7 +254,7 @@ internal sealed class WidgetSurface : WebSurface
         {
             case "expand": // small size: hover opens it like a dynamic island
                 var on = msg.GetProperty("on").GetBoolean();
-                if (_cScreen != null || (on && Card().H > 110)) break;
+                if (on && Card().H > 110) break;
                 _expanded = on;
                 _app.WidgetLayoutChanged(this);
                 if (on) Post(new { type = "expanded", value = true });
@@ -361,6 +361,7 @@ internal sealed class WidgetSurface : WebSurface
         var b = rect.Bottom - pad;
         var handle = Native.MonitorFromPoint(new Native.POINT { X = r - 1, Y = b - 1 }, 2 /* nearest */);
         var screen = Screens.All().FirstOrDefault(x => x.Handle == handle) ?? AnchorScreen;
+        if (_app.Reserved(screen)) { Place(); return; }
         var work = screen.Work;
         // Remember the drop, not a temporary correction for the current layout.
         S.SaveAnchor(screen, Math.Clamp(r, work.Left, work.Right), Math.Clamp(b, work.Top, work.Bottom));

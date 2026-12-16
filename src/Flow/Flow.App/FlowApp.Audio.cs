@@ -42,7 +42,7 @@ internal sealed partial class FlowApp
 
     void UpdateStageReactive()
     {
-        var shown = _applied == "A" && _stage is { IsShown: true, IsReady: true } && !S.HiddenAll;
+        var shown = _stage is { IsShown: true, IsReady: true } && !S.HiddenAll;
         var covered = _stage?.Display is { } display && Covered(display);
         var reactive = shown && !covered && S.StageReactive;
         if (shown) _stage!.Post(new { type = "stageActivity", covered, reactive });

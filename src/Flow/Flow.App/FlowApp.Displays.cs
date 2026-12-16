@@ -44,7 +44,7 @@ internal sealed partial class FlowApp
         if (!changed)
         {
             // Taskbar alignment/visibility can change without changing any work area.
-            if (_applied == "B") Arrange();
+            if (_applied == "B" || _strip is { IsShown: true }) Arrange();
             return;
         }
 
