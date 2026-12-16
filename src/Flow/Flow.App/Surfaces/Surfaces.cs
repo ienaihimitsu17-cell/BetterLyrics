@@ -407,12 +407,15 @@ internal sealed class PanelSurface : WebSurface
         if (attached)
         {
             _side = placement.Side;
+            // The card and panel can both be mid-glide when the next grab
+            // interrupts them. Keep their intended, work-area-clipped alignment.
+            _offset = (placement.Rect.Left - card.Left, placement.Rect.Top - card.Top);
             _widget = widget;
             if (IsShown) Post(new { type = "docked", value = true });
         }
     }
 
-    (int X, int Y)? _offset;
+    (int X, int Y) _offset;
 
     public void Follow(WidgetSurface widget)
     {
@@ -421,16 +424,10 @@ internal sealed class PanelSurface : WebSurface
         else if (widget.MovingWindow)
         {
             var card = widget.ContentRect();
-            var r = WindowRect();
-            // The work area may have clipped the original alignment.
-            var (x, y) = _offset ??= (r.Left - card.Left, r.Top - card.Top);
-            FollowNow(Placement.At(card.Left + x, card.Top + y, r.Width, r.Height));
+            var r = Destination;
+            FollowNow(Placement.At(card.Left + _offset.X, card.Top + _offset.Y, r.Width, r.Height));
         }
-        else
-        {
-            _offset = null;
-            Beside(widget, _side);
-        }
+        else Beside(widget, _side);
     }
 
     void PlaceFree()
@@ -518,7 +515,6 @@ internal sealed class PanelSurface : WebSurface
         if (!IsDocked) return;
         var owned = _dockedTo != null;
         _widget = null;
-        _offset = null;
         _side = null;
         _dockedTo = null;
         if (IsClosed) return;

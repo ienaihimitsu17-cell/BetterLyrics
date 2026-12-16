@@ -344,7 +344,11 @@ internal sealed class WidgetSurface : WebSurface
     protected override void OnMoved()
     {
         _grab = null;
-        if (_cScreen != null || _sizing) return;
+        if (_cScreen != null || _sizing)
+        {
+            _app.WidgetLayoutChanged(this);
+            return;
+        }
         var rect = WindowRect();
         var pad = (int)Math.Round(Pad * CssScale);
         var r = rect.Right - pad;
