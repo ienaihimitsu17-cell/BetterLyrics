@@ -184,6 +184,41 @@ internal static partial class Audio
     [DllImport("kernel32.dll")] static extern bool Process32FirstW(nint snapshot, ref ProcessEntry entry);
     [DllImport("kernel32.dll")] static extern bool Process32NextW(nint snapshot, ref ProcessEntry entry);
 
+    // A single snapshot for diagnostics, including differently named Electron helpers.
+    // Never use this name-only accounting list to authorize a request.
+    internal static unsafe HashSet<int> PearProcessIds()
+    {
+        var snapshot = CreateToolhelp32Snapshot(2, 0);
+        if (snapshot == -1) throw new System.ComponentModel.Win32Exception();
+        try
+        {
+            Dictionary<int, int> parents = [];
+            HashSet<int> pear = [];
+            ProcessEntry entry = new() { Size = (uint)sizeof(ProcessEntry) };
+            if (!Process32FirstW(snapshot, ref entry)) throw new System.ComponentModel.Win32Exception();
+            do
+            {
+                parents[entry.Pid] = entry.Parent;
+                if (PearNames.Contains(Path.GetFileNameWithoutExtension(new string(entry.Name)), StringComparer.OrdinalIgnoreCase))
+                    pear.Add(entry.Pid);
+            } while (Process32NextW(snapshot, ref entry));
+            IncludeChildren(pear, parents);
+            return pear;
+        }
+        finally { CloseHandle(snapshot); }
+    }
+
+    internal static void IncludeChildren(HashSet<int> roots, Dictionary<int, int> parents)
+    {
+        int count;
+        do
+        {
+            count = roots.Count;
+            foreach (var (pid, parent) in parents)
+                if (roots.Contains(parent)) roots.Add(pid);
+        } while (count != roots.Count);
+    }
+
     internal static unsafe int Parent(int pid)
     {
         var snapshot = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);

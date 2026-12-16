@@ -161,6 +161,14 @@ internal static class PearPlugins
             if (!File.Exists(ConfigPath)) return $"Pear settings not found ({ConfigPath})";
             var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigPath));
             string On(string id) => root?["plugins"]?[id]?["enabled"]?.GetValue<bool>() == true ? "on" : "off";
+            string Flag(System.Text.Json.Nodes.JsonNode? value) => value?.GetValue<bool>() switch
+            {
+                true => "on", false => "off", null => "default"
+            };
+            Log.Write($"Pear rendering config: visualizer={Flag(root?["plugins"]?["visualizer"]?["enabled"])} " +
+                $"performance={Flag(root?["plugins"]?["performance-improvement"]?["enabled"])} " +
+                $"videoToggle={Flag(root?["plugins"]?["video-toggle"]?["enabled"])} hideVideo={Flag(root?["plugins"]?["video-toggle"]?["hideVideo"])} " +
+                $"disableAcceleration={Flag(root?["options"]?["disableHardwareAcceleration"])}");
             var saved = root?["plugins"]?["precise-volume"]?["savedVolume"]?.ToJsonString() ?? "-";
             return $"Pear volume plugins: precise-volume {On("precise-volume")} (saved {saved}), exponential-volume {On("exponential-volume")}, crossfade {On("crossfade")} · {ConfigPath}";
         }

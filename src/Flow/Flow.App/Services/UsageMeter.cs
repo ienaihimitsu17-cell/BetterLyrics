@@ -25,6 +25,9 @@ internal sealed partial class UsageMeter
 
     public void Attach(CoreWebView2Environment env) => _env = env;
 
+    bool _logGame;
+    public void GameStarted() => _logGame = true;
+
     public UsageSample Sample(int controllers)
     {
         var parts = new List<(string, double, double)>();
@@ -44,7 +47,7 @@ internal sealed partial class UsageMeter
                     {
                         CoreWebView2ProcessKind.Browser => "화면 엔진",
                         CoreWebView2ProcessKind.Renderer => "화면 그리기",
-                        CoreWebView2ProcessKind.Gpu => "그래픽(GPU)",
+                        CoreWebView2ProcessKind.Gpu => "그래픽 프로세스(CPU)",
                         CoreWebView2ProcessKind.Utility => "보조",
                         _ => "기타",
                     }));
@@ -74,9 +77,11 @@ internal sealed partial class UsageMeter
         }
 
         Last = new UsageSample(totalMb, Math.Max(0, totalCpu), parts);
-        if (now - _lastLogged > TimeSpan.FromMinutes(1))
+        if ((now - _lastLogged).TotalSeconds >= (_logGame ? 10 : 60))
         {
             _lastLogged = now;
+            _logGame = false;
+            if (OperatingSystem.IsWindows()) _ = Task.Run(() => LogPearAsync(seen));
             if (_env != null) LogRenderers(_env, partsByPid);
             Log.Write($"usage {Last.Short} | controllers={controllers} renderers={renderers} | " + string.Join(", ", parts.Select(x => $"{x.Item1} {x.Item2:0}MB {x.Item3:0.0}%")));
         }

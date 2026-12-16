@@ -17,6 +17,7 @@ internal sealed partial class FlowApp
             _gameActive = active;
             if (active)
             {
+                Meter.GameStarted();
                 _recognition?.Cancel();
                 _testCancel?.Cancel();
                 _mixUntil = 0;

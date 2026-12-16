@@ -213,8 +213,10 @@ internal sealed partial class FlowApp
         Audio.SpeakerVolumeChanged += OnSpeakerVolume;
         if (S.MediaFlyout) UiThread.After(TimeSpan.FromSeconds(3), Audio.WatchSpeakerVolume); // after start-up noise
         _syncTimer = UiThread.Every(TimeSpan.FromSeconds(20), () => _ = CheckDriftAsync());
+        var sampleTick = 0;
         _meterTimer = UiThread.Every(TimeSpan.FromSeconds(2), () =>
         {
+            if (_captionOnly && sampleTick++ % 5 != 0) return;
             _budget.Sample();
             UpdateTooltip(Meter.Sample(WebSurface.ControllerCount));
         });
