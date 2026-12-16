@@ -15,8 +15,14 @@
   $('#nav').innerHTML = PAGES.map(([id, name, icon, c]) => `<button class="nav" data-go="${id}" aria-label="${name}" style="--c:${c}"><span class="ni">${flow.icon(icon, 15, 2)}</span><span class="nav-label">${name}</span></button>`).join('');
   $('#close').innerHTML = flow.icon('close', 14, 2.4, '닫기');
 
+  const navHistory = P.navigation(page, () => $('.page.on').scrollTop, (id, top) => {
+    go(id);
+    $('.page.on').scrollTop = top;
+    flow.send('settingsPage', { value: page });
+  });
   const go = id => {
     if (!PAGES.some(p => p[0] === id)) id = 'general';
+    navHistory.record(id);
     if (id !== 'keys') stopRecording();
     if (page === 'connect' && id !== page && status) repair(status.state, !!status.busy);
     page = id;
@@ -89,6 +95,7 @@
     el.setAttribute('aria-valuemin', 0);
     el.setAttribute('aria-valuemax', max);
     el.addEventListener('keydown', e => {
+      if (e.altKey) return;
       const cur = +el.getAttribute('aria-valuenow');
       const v = { ArrowLeft: cur - 1, ArrowDown: cur - 1, ArrowRight: cur + 1, ArrowUp: cur + 1,
         Home: 0, End: max, PageUp: cur + 10, PageDown: cur - 10 }[e.key];

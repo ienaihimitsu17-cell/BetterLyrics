@@ -471,7 +471,21 @@
   // ---------- tabs ----------
   let tab = 'now';
   const KICK = { now: '지금 재생 중', browse: '둘러보기', mine: '내 음악' };
+  const activeView = () => view ? $('view') : document.querySelector('.tab.on');
+  const navHistory = P.navigation({ tab }, () => activeView().scrollTop, (route, top) => {
+    closeSleepMenu();
+    if (tab !== route.tab || !route.view) go(route.tab);
+    else closeView(true);
+    if (route.view === 'list') openList(route.browseId, route.title, route.playlistId, top);
+    else if (route.view === 'search') { resultTop = top; search.restore(route.query); }
+    else {
+      if (route.view === 'recent') openRecent();
+      if (route.view === 'queue') openQueue();
+      activeView().scrollTop = top;
+    }
+  });
   const go = t => {
+    navHistory.record({ tab: t });
     if (t !== tab) flow.send('panelTab', { value: t });
     tab = t; closeView(true);
     pan.dataset.tab = t;
@@ -623,27 +637,35 @@
   const playRecent = i => { const it = recent[i]; if (!it) return; flow.send('play', { videoId: it.videoId, playlistId: null }); };
   $('recent').addEventListener('click', e => { const r = e.target.closest('[data-r]'); if (r) playRecent(+r.dataset.r); });
   function renderRecent() { $('vsub').textContent = `${recent.length}곡`; $('vbody').innerHTML = `<div class="rlist">${recent.map(recentRow).join('')}</div>`; }
-  $('allRecent').addEventListener('click', () => { view = 'recent'; showView('최근 들은 곡', ''); $('vall').hidden = true; renderRecent(); });
+  $('allRecent').addEventListener('click', openRecent);
+  function openRecent() {
+    navHistory.record({ tab, view: 'recent' });
+    view = 'recent'; showView('최근 들은 곡', ''); $('vall').hidden = true; renderRecent();
+  }
 
   // ---------- sub view: list / queue / search ----------
   let view = null, list = null;
   const showView = (title, sub) => {
-    if (view !== 'search') cancelSearch();
+    if (view !== 'search') { search.cancel(); q.value = ''; results = []; }
     $('vtitle').textContent = title; $('vsub').textContent = sub || '';
     $('view').classList.add('on'); pan.classList.add('viewing');
     document.querySelectorAll('.tab').forEach(s => s.classList.remove('on'));
     $('view').scrollTop = 0;
   };
+  function back() {
+    if (view && !navHistory.back()) closeView();
+  }
   function closeView(quiet) {
-    cancelSearch();
+    search.cancel(); q.value = ''; results = [];
     if (!view) return;
     view = null; list = null;
     $('view').classList.remove('on'); pan.classList.remove('viewing');
     if (!quiet) document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.dataset.tab === tab));
   }
-  $('back').addEventListener('click', () => closeView());
-  function openList(browseId, title, playlistId) {
-    view = 'list'; list = { browseId, playlistId, items: [] };
+  $('back').addEventListener('click', back);
+  function openList(browseId, title, playlistId, top = 0) {
+    navHistory.record({ tab, view: 'list', browseId, title, playlistId });
+    view = 'list'; list = { browseId, playlistId, items: [], top };
     showView(title || '', '불러오는 중…');
     $('vall').hidden = !playlistId; $('vall').innerHTML = flow.iconFilled('play', 11) + '전체 재생';
     $('vbody').innerHTML = '<div class="msg">곡을 불러오는 중…</div>';
@@ -653,7 +675,7 @@
   flow.on('list', m => {
     if (view !== 'list' || !list || m.browseId !== list.browseId) return;
     if (!P.listPage($('vbody'), list, m, (it, i) => `<div class="row${P.song && it.title === P.song.title ? ' cur' : ''}" data-l="${i}"><div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span></div>`, `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요.' : '곡이 없어요.'}</div>`)) return;
-    if (!m.continuation) list.sub = m.sub;
+    if (!m.continuation) { list.sub = m.sub; $('view').scrollTop = list.top; }
     if (!m.continuation) list.playlistId = m.playlistId || list.playlistId;
     $('vall').hidden = !list.playlistId;
     if (!m.continuation && m.title) $('vtitle').textContent = m.title;
@@ -662,7 +684,11 @@
   $('vall').addEventListener('click', () => {
     if (view === 'list' && list?.playlistId) { const it = list.items[0]; flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null }); }
   });
-  $('allQueue').addEventListener('click', () => { view = 'queue'; showView('이어서 재생', '끌어서 순서 바꾸기 · ×로 빼기'); $('vall').hidden = true; renderQueue(); flow.send('queue'); });
+  $('allQueue').addEventListener('click', openQueue);
+  function openQueue() {
+    navHistory.record({ tab, view: 'queue' });
+    view = 'queue'; showView('이어서 재생', '끌어서 순서 바꾸기 · ×로 빼기'); $('vall').hidden = true; renderQueue(); flow.send('queue');
+  }
   function renderQueue() { $('vbody').innerHTML = queue.length
       ? `<div class="qrows">${queue.map((it, i) => qRow(it, i, true)).join('')}</div><div id="fullMix">${mixRows(12)}</div>`
       : `<div class="msg">${queueError ? 'Pear에서 대기열을 받지 못했어요.' : '대기열이 비어 있어요.'}</div>`; }
@@ -674,11 +700,12 @@
     view = 'search'; showView('"' + text + '" 검색', '찾는 중…'); $('vall').hidden = true;
     $('vbody').innerHTML = '<div class="msg">찾는 중…</div>';
   };
-  const cancelSearch = P.searchBox(q, text => {
-    results = [];
-    if (view !== 'search') return;
-    if (!text) closeView();
-    else searching(text);
+  let resultTop = 0;
+  const search = P.searchBox(q, text => {
+    results = []; resultTop = 0;
+    if (!text) { if (view === 'search') back(); return; }
+    navHistory.record({ tab, view: 'search', query: text }, view === 'search');
+    searching(text);
   }, text => {
     if (view !== 'search') searching(text);
   }, m => {
@@ -687,10 +714,11 @@
     $('vsub').textContent = results.length ? `${results.length}개` : '';
     $('vbody').innerHTML = results.length ? results.map((it, i) => `<div class="row" data-s="${i}"><div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}${it.duration ? ' · ' + esc(it.duration) : ''}</span></div>${it.kind ? `<span class="kind">${esc(it.kind)}</span>` : ''}</div>`).join('')
       : `<div class="msg">${m.error ? 'Pear에 연결하지 못했어요.' : '찾는 결과가 없어요.'}</div>`;
+    $('view').scrollTop = resultTop;
   });
   q.addEventListener('keydown', e => {
     if (e.key === 'Enter' && results[0] && view === 'search') { flow.send('play', { videoId: results[0].videoId || null, playlistId: results[0].playlistId || null }); }
-    if (e.key === 'Escape') { e.stopPropagation(); q.value = ''; q.blur(); cancelSearch(); if (view === 'search') closeView(); }
+    if (e.key === 'Escape') { e.stopPropagation(); q.value = ''; q.blur(); search.cancel(); if (view === 'search') back(); }
   });
 
   $('vbody').addEventListener('click', e => {
@@ -757,14 +785,14 @@
   $('close').addEventListener('click', () => flow.send('close'));
   document.addEventListener('keydown', e => {
     if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); return; }
-    if (e.key === 'Escape' && document.activeElement !== q) { if (!$('sleepMenu').hidden) closeSleepMenu(); else if (view) closeView(); else flow.send('close'); }
+    if (e.key === 'Escape' && document.activeElement !== q) { if (!$('sleepMenu').hidden) closeSleepMenu(); else if (view) back(); else flow.send('close'); }
   });
   const anim = cls => { pan.classList.remove('showing', 'hiding'); void pan.offsetWidth; pan.classList.add('ready', cls); };
   P.on('visible', m => {
     anim(m.value ? 'showing' : 'hiding');
     if (m.value) setTimeout(() => { lyr.relayout(); P.sync(); regions(); }, 40);
-    else if (view === 'search') closeView();
-    else cancelSearch();
+    else if (view === 'search') { navHistory.record({ tab }, true); closeView(); }
+    else search.cancel();
   });
   pan.addEventListener('animationend', e => { if (e.target === pan) regions(); });
   function regions() {
@@ -795,7 +823,7 @@
       if (type === 'sleep') flow.emit({ type: 'sleep', on: d.minutes !== 0, endsAt: d.minutes > 0 ? Date.now() + d.minutes * 60000 : null, endOfSong: d.minutes < 0 });
       if (type === 'library') setTimeout(() => flow.emit({ type: 'recent', items: ['밤양갱', 'Ditto', 'Supernova', 'Hype Boy', 'OMG', '떠나', '입장정리'].map((t, i) => ({ title: t, sub: 'Artist', image: [A, B, C][i % 3], videoId: 'h' + i })) }), 150);
       if (type === 'library') setTimeout(() => flow.emit({ type: 'library', playlists: ['드라이브', '새벽 감성', '운동'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [A, B, C][i], browseId: 'VLP' + i, playlistId: 'P' + i })), albums: ['Afterglow', 'Dream'].map((t, i) => ({ title: t, sub: '앨범', kind: 'album', image: [C, A][i], browseId: 'MPRE' + i })) }), 200);
-      if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', browseId: d.browseId, title: d.title, sub: '재생목록', playlistId: d.playlistId || 'PLX', items: Array.from({ length: 8 }, (_, i) => ({ title: '곡 ' + (i + 1), sub: 'Artist', image: [A, B, C][i % 3], videoId: 'l' + i, duration: '3:0' + i })) }), 200);
+      if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', requestId: d.requestId, browseId: d.browseId, title: d.title, sub: '재생목록', playlistId: d.playlistId || 'PLX', items: Array.from({ length: 8 }, (_, i) => ({ title: '곡 ' + (i + 1), sub: 'Artist', image: [A, B, C][i % 3], videoId: 'l' + i, duration: '3:0' + i })) }), 200);
       if (type === 'search') setTimeout(() => flow.emit({ type: 'results', requestId: d.requestId, query: d.q, items: [{ title: d.q, sub: 'Artist', image: A, videoId: 'r1', kind: '노래', duration: '3:10' }, { title: d.q + ' 모음', sub: 'Flow', image: B, playlistId: 'r2', kind: '재생목록' }] }), 200);
     };
     flow.emit({ type: 'theme', mood: 'album', blur: 60, appearance: qs.get('light') === '1' ? 'light' : 'dark' });

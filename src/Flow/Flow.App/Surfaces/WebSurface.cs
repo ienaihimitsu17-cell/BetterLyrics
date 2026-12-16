@@ -991,6 +991,19 @@ internal abstract partial class WebSurface
                 Marshal.WriteInt32(lParam, 24, (int)Math.Round(_opt.MinWidth * Scale));
                 Marshal.WriteInt32(lParam, 28, (int)Math.Round(_opt.MinHeight * Scale));
                 return true;
+            // Own X buttons here, including over HTCAPTION. Forwarding them to
+            // Chromium as well could navigate twice or leave the bundled page.
+            case 0x020B or 0x020D or 0x00AB or 0x00AD: // XBUTTONDOWN / DBLCLK
+                result = 1;
+                return true;
+            case 0x020C or 0x00AC: // WM_XBUTTONUP / WM_NCXBUTTONUP
+            case 0x0319: // WM_APPCOMMAND (some mouse drivers emit browser commands)
+                var command = (int)(((msg == 0x0319 ? lParam : wParam) >> 16) & 0xFFF);
+                if (command is not (1 or 2)) return false;
+                if (Rendering && this is HomeSurface or PanelSurface or SettingsSurface)
+                    Post(new { type = "navigate", delta = command == 1 ? -1 : 1 });
+                result = 1;
+                return true;
             case 0x00A3: // WM_NCLBUTTONDBLCLK: no maximize
                 return true;
             case 0x00A4: // WM_NCRBUTTONDOWN: no system menu
@@ -1047,17 +1060,16 @@ internal abstract partial class WebSurface
             }
             else
             {
-                if (msg is 0x020B or 0x020C or 0x020D) data = (uint)((wParam >> 16) & 0xFFFF); // X buttons
                 pt = new Point((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
             }
             if (msg is 0x0201 or 0x0202) LeftReleased = msg == 0x0202;
-            if (msg is 0x0201 or 0x0204 or 0x0207 or 0x020B) SetCapture(Hwnd);
+            if (msg is 0x0201 or 0x0204 or 0x0207) SetCapture(Hwnd);
             if (msg == 0x0201 && NoActivate && TakesKeysOnClick && GetForegroundWindow() != Hwnd && Screens.FullscreenScreen() == null)
             {
                 ForceForeground(); // clicked: the keys (Space, arrows, M…) now go to this screen; never over a game
                 FocusPage();
             }
-            if (msg is 0x0202 or 0x0205 or 0x0208 or 0x020C && (wParam & 0x73) == 0)
+            if (msg is 0x0202 or 0x0205 or 0x0208 && (wParam & 0x13) == 0)
             {
                 _releasing = true;
                 try { ReleaseCapture(); }

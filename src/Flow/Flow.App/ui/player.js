@@ -62,6 +62,55 @@
     for (const el of elements) el.scrollTo({ top: 0, left: 0, behavior });
   };
 
+  // Each WebView owns its routes. Save small descriptors and scroll offsets,
+  // never DOM trees, results or URLs in the browser's navigation history.
+  P.navigation = (initial, capture, restore) => {
+    const entries = [{ route: initial }];
+    let index = 0, replaying = false;
+    const save = () => { entries[index].position = capture(); };
+    const move = delta => {
+      const next = entries[index + delta];
+      if (!next) return false;
+      save();
+      index += delta;
+      replaying = true;
+      try { restore(next.route, next.position); }
+      finally { replaying = false; }
+      return true;
+    };
+    flow.on('navigate', m => { if (m.delta === -1 || m.delta === 1) move(m.delta); });
+    document.addEventListener('keydown', e => {
+      const arrow = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
+      const back = e.key === 'BrowserBack' || (arrow && e.key === 'ArrowLeft');
+      if (!back && e.key !== 'BrowserForward' && !(arrow && e.key === 'ArrowRight')) return;
+      if (e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (!e.repeat) move(back ? -1 : 1);
+    });
+    // In WebView2 the host consumes these before SendMouseInput.
+    if (flow.demo) for (const type of ['mousedown', 'mouseup', 'auxclick']) {
+      document.addEventListener(type, e => {
+        if (e.button !== 3 && e.button !== 4) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (type === 'mouseup') move(e.button === 3 ? -1 : 1);
+      }, true);
+    }
+    return {
+      get current() { return entries[index].route; },
+      back: () => move(-1),
+      record(route, replace = false) {
+        if (replaying) return;
+        const same = i => JSON.stringify(route) === JSON.stringify(entries[i].route);
+        if (same(index)) return;
+        if (!replace) { save(); index++; }
+        else if (index && same(index - 1)) index--;
+        entries.splice(index, entries.length, { route });
+        if (entries.length > 30) { entries.shift(); index--; }
+      },
+    };
+  };
+
   // Both pages receive search replies, even for queries the user has already dismissed.
   P.searchBox = (input, reset, loading, receive) => {
     let timer, requestId, composing = false;
@@ -76,23 +125,23 @@
       // Keep the IME's default Enter, Escape and arrow behaviour.
       if (composing || e.isComposing || e.keyCode === 229) e.stopImmediatePropagation();
     });
+    const run = q => {
+      loading(q);
+      requestId = crypto.randomUUID();
+      flow.send('search', { page, q, requestId });
+    };
     input.addEventListener('input', () => {
       cancel();
       const q = input.value.trim();
       reset(q);
-      if (!q) return;
-      timer = setTimeout(() => {
-        loading(q);
-        requestId = crypto.randomUUID();
-        flow.send('search', { page, q, requestId });
-      }, 280);
+      if (q) timer = setTimeout(() => run(q), 280);
     });
     flow.on('results', m => {
       if (!requestId || m.requestId !== requestId || m.query !== input.value.trim()) return;
       requestId = null;
       receive(m);
     });
-    return cancel;
+    return { cancel, restore(q) { cancel(); input.value = q; run(q); } };
   };
 
   // Render only the newly requested page, retaining scroll position and row indices.

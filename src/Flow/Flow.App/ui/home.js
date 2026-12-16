@@ -158,12 +158,34 @@
   // ---- search ----
   const q = $('#q'), results = $('#results');
   let sel = -1, items = [];
+  let resultTop = 0;
+  const navHistory = P.navigation({}, () => ({
+    top: $('.left').scrollTop, rows: $$('.shelf .row').map(el => el.scrollLeft),
+    list: $('#slist').scrollTop, results: results.scrollTop,
+  }), ({ sheet, query }, pos) => {
+    q.value = '';
+    hideResults();
+    if (!sheet) hideList();
+    else if (list?.route !== sheet) showList(sheet, pos.list);
+    flow.stopShelves();
+    $('.left').scrollTop = pos.top;
+    $$('.shelf .row').forEach((el, i) => el.scrollLeft = pos.rows[i] || 0);
+    if (query) { resultTop = pos.results; search.restore(query); }
+  });
   const closeResults = () => {
-    cancelSearch();
+    if (!navHistory.current.query || !navHistory.back()) hideResults();
+  };
+  const hideResults = () => {
+    search.cancel();
+    resultTop = 0;
     items = []; sel = -1;
     if (!results.hidden) { results.hidden = true; regions(); }
   };
-  const cancelSearch = P.searchBox(q, closeResults, () => {
+  const search = P.searchBox(q, query => {
+    if (!query) { closeResults(); return; }
+    navHistory.record({ sheet: navHistory.current.sheet, query }, !!navHistory.current.query);
+    hideResults();
+  }, () => {
     results.classList.remove('returning');
     results.hidden = false;
     results.innerHTML = '<div class="empty">찾는 중…</div>';
@@ -175,6 +197,7 @@
     results.innerHTML = items.length
       ? items.map((it, i) => `<div class="row" data-i="${i}"><div class="thumb" style="background-image:url('${flow.esc(it.image || '')}')"></div><div class="t"><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}${it.duration ? ' · ' + flow.esc(it.duration) : ''}</span></div>${it.kind ? `<span class="kind">${flow.esc(it.kind)}</span>` : ''}</div>`).join('')
       : `<div class="empty">${m.error ? 'Pear에 연결하지 못했어요. Pear가 켜져 있는지 확인해 주세요.' : '찾는 결과가 없어요'}</div>`;
+    results.scrollTop = resultTop;
     regions();
   });
   const playItem = it => {
@@ -196,7 +219,7 @@
   });
   document.addEventListener('keydown', e => {
     if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); }
-    else if (e.key === 'Escape' && document.activeElement !== q) { if (!$('#sheet').hidden) closeList(); else flow.send('close'); }
+    else if (e.key === 'Escape' && document.activeElement !== q) { if (navHistory.current.query) closeResults(); else if (list) closeList(); else flow.send('close'); }
   });
 
   // ---- YouTube Music rows (빠른 선곡, 다시 듣기 …) ----
@@ -240,7 +263,13 @@
   let list = null, closeTimer;
   $('#playallIc').innerHTML = flow.iconFilled('play', 13);
   const openList = (browseId, title, playlistId) => {
-    list = { browseId, playlistId, items: [] };
+    const sheet = { browseId, title, playlistId };
+    navHistory.record({ sheet });
+    showList(sheet);
+  };
+  const showList = (route, top = 0) => {
+    const { browseId, title, playlistId } = route;
+    list = { route, browseId, playlistId, items: [], top };
     $('#playall').hidden = !playlistId;
     const sh = $('#sheet');
     clearTimeout(closeTimer);
@@ -255,8 +284,11 @@
     regions();
   };
   const closeList = () => {
+    if (list && !navHistory.back()) hideList();
+  };
+  const hideList = () => {
     const sh = $('#sheet');
-    if (sh.hidden) return;
+    if (!list) return;
     sh.classList.add('out');
     clearTimeout(closeTimer);
     closeTimer = setTimeout(() => { sh.hidden = true; sh.classList.remove('out'); regions(); }, 200);
@@ -265,7 +297,7 @@
   flow.on('list', m => {
     if (!list || m.browseId !== list.browseId) return;
     if (!P.listPage($('#slist'), list, m, (it, i) => `<div class="srow${P.song && it.title === P.song.title ? ' now' : ''}" data-i="${i}"><span class="n">${i + 1}</span><div class="th" style="background-image:url('${flow.esc(it.image || '').replace(/'/g, '%27')}')"></div><div class="t"><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div><span class="d">${flow.esc(it.duration || '')}</span></div>`, `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요. Pear가 켜져 있고 로그인돼 있는지 확인해 주세요.' : '곡이 없어요.'}</div>`)) return;
-    if (!m.continuation) list.sub = m.sub;
+    if (!m.continuation) { list.sub = m.sub; $('#slist').scrollTop = list.top; }
     if (!m.continuation) list.playlistId = m.playlistId || list.playlistId;
     $('#playall').hidden = !list.playlistId;
     if (!m.continuation && m.title) $('#stitle').textContent = m.title;
@@ -279,7 +311,7 @@
     if (!it && !list.playlistId) return;
     flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null });
   };
-  document.addEventListener('mousedown', e => { if (!e.target.closest('.searchwrap')) closeResults(); });
+  document.addEventListener('mousedown', e => { if (e.button === 0 && !e.target.closest('.searchwrap, #brand')) closeResults(); });
 
   // ---- toast ----
   let toastTimer = 0;
@@ -288,8 +320,9 @@
 
   $('#brand').addEventListener('click', () => {
     results.classList.add('returning');
-    q.value = ''; q.blur(); closeResults();
-    closeList();
+    navHistory.record({});
+    q.value = ''; q.blur(); hideResults();
+    hideList();
     flow.stopShelves();
     P.scrollStart($$('.left, .shelf .row'));
   });
@@ -376,7 +409,7 @@
       if (type === 'widgetStyle') flow.emit({ type: 'theme', ...P.theme, style: data.value });
       if (type === 'widgetSize') flow.emit({ type: 'theme', ...P.theme, size: data.value });
       if (type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['새로 받은 곡'].map((t, i) => shelfItem(t, 'Artist', 'song', i)) }] }), 400);
-      if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', browseId: data.browseId, title: data.title, sub: '내 보관함', playlistId: data.playlistId || 'LM',
+      if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', requestId: data.requestId, browseId: data.browseId, title: data.title, sub: '내 보관함', playlistId: data.playlistId || 'LM',
         items: Array.from({ length: 14 }, (_, i) => ({ title: ['Neon Tide', 'Golden Hour Static', 'Supernova', '밤양갱', 'Revolution'][i % 5] + (i > 4 ? ` ${i}` : ''), sub: ['Lumen', 'Paper Moons', 'aespa', 'BIBI', 'The Score'][i % 5], image: i % 2 ? art : cover2, videoId: 'v' + i, duration: `3:${String(10 + i).padStart(2, '0')}` })) }), 300);
     };
     flow.emit({ type: 'theme', style: 'cover', size: 'normal', mood: qs.get('mood') || 'album', blur: 60, translation: true });
