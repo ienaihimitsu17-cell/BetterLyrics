@@ -225,3 +225,6 @@ body.light .stack .lyr-back { background: #24161F; color: #fff; box-shadow: 0 6p
 .rail:hover .rail-arrow, .rail-arrow:focus-visible { opacity: 1; pointer-events: auto; }
 .rail-arrow:hover { background: #100d14; }
 body.light .rail-arrow { background: #fffffff0; color: #251a2d; }
+
+button.more-list { width: 100%; color: var(--sub); padding: 14px; }
+button.more-list:hover { color: var(--text); }

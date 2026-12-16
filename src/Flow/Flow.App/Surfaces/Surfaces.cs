@@ -647,7 +647,7 @@ internal sealed class PanelSurface : WebSurface
             case "dismissFound": _app.DismissFound(); return;
             case "panelTab": Tab = Str("value"); return;
             case "close": Hide(); return;
-            case "openList" when Str("browseId") is { Length: > 0 } bid: _ = _app.OpenListAsync(this, bid, Str("title"), Str("playlistId")); return;
+            case "openList" when Str("browseId") is { Length: > 0 } bid: _ = _app.OpenListAsync(this, bid, Str("title"), Str("playlistId"), Str("continuation"), Str("requestId")); return;
             case "queue": _ = _app.SendQueueAsync(this); return;
             case "queuePlay": _ = _app.QueueActionAsync(this, () => _app.Pear.PlayQueueIndexAsync(Int("index"))); return;
             case "queueMove": _ = _app.QueueActionAsync(this, () => _app.Pear.MoveInQueueAsync(Int("from"), Int("to"))); return;
@@ -1088,6 +1088,13 @@ internal sealed class SettingsSurface : WebSurface
     public void Go(string page) { _page = page; if (IsShown) Post(new { type = "page", value = page }); }
 
     bool _capturing;
+    protected override void OnDeactivated()
+    {
+        if (!_capturing) return;
+        OnInputReset();
+        Post(new { type = "cancelCapture" });
+    }
+
     protected override void OnInputReset()
     {
         if (_capturing) _app.SuspendHotkeys(false);

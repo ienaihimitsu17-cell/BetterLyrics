@@ -364,12 +364,19 @@
       return lo;
     }
 
+    // find() returns the last row at a timestamp. Two singers can enter together.
+    duetAt(i) {
+      return i > 0 && this.synced && this.lines[i]?.t === this.lines[i - 1]?.t && this.right[i] !== this.right[i - 1];
+    }
+
     /** Only the visible neighbourhood and the rows leaving it need new transforms. */
     place(idx, animate) {
       const n = this.els.length;
       if (!n) return;
       const c = this.cfg, H = this.stack.clientHeight, W = this.stack.clientWidth;
-      const cur = Math.max(0, Math.min(idx, n - 1));
+      const duet = !this.plain && !this.gap && this.duetAt(idx);
+      const inlinePair = duet && !c.before && !c.after && !this.browse;
+      const cur = duet && !c.before && c.after && !this.browse ? idx - 1 : Math.max(0, Math.min(idx, n - 1));
       if (!this.metrics.width && W) this.measure(); // built under display:none
       const browsing = !!this.browse;
       // Reflow can also shorten the document while the reader is near the end.
@@ -390,10 +397,15 @@
       const end = Math.min(n, browsing ? this.rowAt(y + H * 1.5, cur) + 1 : cur + c.after + 3);
       if (browsing) this.stack.classList.toggle('cur-above', this.tops[cur] < y);
       // The sung row can be far outside a scrolled view.
-      if (!this.plain && this.on !== idx) {
-        this.els[this.on]?.classList.remove('on');
-        this.els[idx]?.classList.add('on');
-        this.on = idx;
+      if (!this.plain) {
+        if (this.on !== idx || this.paired !== duet) {
+          this.els[this.on]?.classList.remove('on');
+          if (this.paired) this.els[this.on - 1]?.classList.remove('on');
+          this.els[idx]?.classList.add('on');
+          if (duet) this.els[idx - 1]?.classList.add('on');
+          this.on = idx;
+          this.paired = duet;
+        }
       }
 
       const move = i => {
@@ -410,8 +422,21 @@
           blur = c.blur?.[r - 1] ?? 0;
         }
 
+        const singing = duet && (i === idx - 1 || i === idx);
+        let x = this.xOf(i, sc, W);
+        if (singing) {
+          op = 1;
+          blur = 0;
+          if (inlinePair) {
+            const slot = Math.max(1, (W - 8) / 2);
+            sc = Math.max(.8, Math.min(this.fits[i], slot / Math.max(1, this.widths[i])));
+            x = this.right[i] ? W - Math.min(slot, this.widths[i] * sc) : 0;
+            ty = Math.max(0, (H - this.heights[i] * sc) / 2);
+            el.style.clipPath = `inset(0 ${Math.max(0, this.widths[i] - slot / sc)}px 0 0)`;
+          }
+        }
+        if ((!inlinePair || !singing) && el.style.clipPath) el.style.clipPath = '';
         if (gap) {
-          // Make room for the dots without inserting a lyric row or changing browse geometry.
           if (inline) {
             if (r >= 0) op = 0;
           } else if (r <= 0) {
@@ -434,11 +459,11 @@
             : `transform .8s ${SPRING} ${delay}ms, opacity .55s ease ${delay}ms, filter .55s ease`;
         }
         el.style.transition = transition;
-        el.style.transform = `translate3d(${px(this.xOf(i, sc, W))}px, ${px(ty)}px, 0) scale(${sc.toFixed(4)})`;
+        el.style.transform = `translate3d(${px(x)}px, ${px(ty)}px, 0) scale(${sc.toFixed(4)})`;
         el.style.opacity = op;
         el.style.pointerEvents = op > 0 ? '' : 'none';
         el.style.filter = blur ? `blur(${blur}px)` : '';
-        if (!this.plain) el.classList.toggle('done', i < idx || (!!this.gap && i === idx));
+        if (!this.plain) el.classList.toggle('done', (i < idx && !singing) || (!!this.gap && i === idx));
       };
       for (let i = this.first; i < this.end; i++) if (i < first || i >= end) move(i);
       for (let i = first; i < end; i++) move(i);
@@ -452,29 +477,32 @@
       this.anims = [];
       const el = this.els[idx];
       if (!el) return;
-      const words = [...el.querySelectorAll('.w')];
-      const timed = words.length > 0 && words.every(w => w.dataset.t != null);
       const illuminate = (w, delay, duration) => {
         this.anims.push(w.querySelector('.l').animate(
           [{ opacity: 0, transform: 'translate3d(0, 2px, 0)' }, { opacity: 1, transform: 'translate3d(0, 0, 0)' }],
           { duration: reduced.matches ? 0 : duration, delay: LEAD + delay, fill: 'both', easing: 'cubic-bezier(.25, .8, .25, 1)' }));
       };
       const atWord = w => illuminate(w, +w.dataset.t - this.lineStart, Math.max(160, Math.min(700, +w.dataset.d || 200)));
-      if (timed) words.forEach(atWord);
-      else {
-        const span = Math.max(400, (next - this.lineStart) * .86);
-        const weights = words.map(w => w.textContent.length / 2 + 1);
-        const total = weights.reduce((a, b) => a + b, 0) || 1;
-        let acc = 0;
-        words.forEach((w, k) => {
-          illuminate(w, span * acc / total, Math.max(260, Math.min(520, span * weights[k] / total * 1.6)));
-          acc += weights[k];
-        });
+      const first = this.duetAt(idx) ? idx - 1 : idx;
+      for (let i = first; i <= idx; i++) {
+        const words = [...this.els[i].querySelectorAll('.w')];
+        const timed = words.length > 0 && words.every(w => w.dataset.t != null);
+        if (timed) words.forEach(atWord);
+        else {
+          const span = Math.max(400, (next - this.lineStart) * .86);
+          const weights = words.map(w => w.textContent.length / 2 + 1);
+          const total = weights.reduce((a, b) => a + b, 0) || 1;
+          let acc = 0;
+          words.forEach((w, k) => {
+            illuminate(w, span * acc / total, Math.max(260, Math.min(520, span * weights[k] / total * 1.6)));
+            acc += weights[k];
+          });
+        }
       }
       // Marking the outgoing row done would also light any syllable still to come during the glide.
       const glide = this.lineStart - LEAD;
-      if (this.lines[idx - 1]?.words?.some(([t]) => t >= glide)) {
-        for (const w of this.els[idx - 1].querySelectorAll('.w')) if (+w.dataset.t >= glide) atWord(w);
+      if (this.lines[first - 1]?.words?.some(([t]) => t >= glide)) {
+        for (const w of this.els[first - 1].querySelectorAll('.w')) if (+w.dataset.t >= glide) atWord(w);
       }
     }
 

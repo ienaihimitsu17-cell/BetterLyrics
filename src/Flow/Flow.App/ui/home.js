@@ -242,6 +242,7 @@
   $('#playallIc').innerHTML = flow.iconFilled('play', 13);
   const openList = (browseId, title, playlistId) => {
     list = { browseId, playlistId, items: [] };
+    $('#playall').hidden = !playlistId;
     const sh = $('#sheet');
     sh.hidden = false; sh.classList.remove('out');
     $('#stitle').textContent = title || '';
@@ -249,7 +250,8 @@
     $('#skind').textContent = browseId === 'VLLM' ? '내 보관함' : '재생목록';
     $('#simg').style.backgroundImage = '';
     $('#slist').innerHTML = '<div class="msg">곡을 불러오는 중…</div>';
-    flow.send('openList', { browseId, title, playlistId: playlistId || null });
+    list.requestId = crypto.randomUUID();
+    flow.send('openList', { browseId, title, playlistId: playlistId || null, requestId: list.requestId });
     regions();
   };
   const closeList = () => {
@@ -261,18 +263,17 @@
   };
   flow.on('list', m => {
     if (!list || m.browseId !== list.browseId) return;
-    list.items = m.items || [];
-    list.playlistId = m.playlistId || list.playlistId;
-    if (m.title) $('#stitle').textContent = m.title;
-    $('#ssub').textContent = [m.sub, list.items.length ? `${list.items.length}곡` : ''].filter(Boolean).join(' · ');
+    if (!P.listPage($('#slist'), list, m, (it, i) => `<div class="srow${P.song && it.title === P.song.title ? ' now' : ''}" data-i="${i}"><span class="n">${i + 1}</span><div class="th" style="background-image:url('${flow.esc(it.image || '').replace(/'/g, '%27')}')"></div><div class="t"><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div><span class="d">${flow.esc(it.duration || '')}</span></div>`, `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요. Pear가 켜져 있고 로그인돼 있는지 확인해 주세요.' : '곡이 없어요.'}</div>`)) return;
+    if (!m.continuation) list.sub = m.sub;
+    if (!m.continuation) list.playlistId = m.playlistId || list.playlistId;
+    $('#playall').hidden = !list.playlistId;
+    if (!m.continuation && m.title) $('#stitle').textContent = m.title;
+    $('#ssub').textContent = [list.sub, list.items.length ? `${list.items.length}곡${list.next && !list.seen.has(list.next) ? " 이상" : ""}` : ''].filter(Boolean).join(' · ');
     if (m.image) $('#simg').style.backgroundImage = `url('${m.image.replace(/'/g, '%27')}')`;
     else if (list.items[0]?.image) $('#simg').style.backgroundImage = `url('${big(list.items[0].image).replace(/'/g, '%27')}')`;
-    $('#slist').innerHTML = list.items.length
-      ? list.items.map((it, i) => `<div class="srow${P.song && it.title === P.song.title ? ' now' : ''}" data-i="${i}"><span class="n">${i + 1}</span><div class="th" style="background-image:url('${flow.esc(it.image || '').replace(/'/g, '%27')}')"></div><div class="t"><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div><span class="d">${flow.esc(it.duration || '')}</span></div>`).join('')
-      : `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요. Pear가 켜져 있고 로그인돼 있는지 확인해 주세요.' : '곡이 없어요.'}</div>`;
   });
   const playFromList = i => {
-    if (!list) return;
+    if (!list || (i < 0 && !list.playlistId)) return;
     const it = i >= 0 ? list.items[i] : list.items[0];
     if (!it && !list.playlistId) return;
     flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null });

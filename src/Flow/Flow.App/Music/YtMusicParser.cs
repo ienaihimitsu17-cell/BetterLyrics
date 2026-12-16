@@ -37,7 +37,9 @@ internal static partial class YtMusicParser
     /// <summary>"Load more" token of a sectioned page (home feed, moods).</summary>
     public static string? ParseContinuation(JsonElement root)
     {
-        var section = FindFirst(root, "sectionListContinuation") ?? FindFirst(root, "sectionListRenderer");
+        var section = FindFirst(root, "musicPlaylistShelfContinuation") ?? FindFirst(root, "musicPlaylistShelfRenderer")
+            ?? FindFirst(root, "musicShelfContinuation") ?? FindFirst(root, "appendContinuationItemsAction")
+            ?? FindFirst(root, "sectionListContinuation") ?? FindFirst(root, "sectionListRenderer");
         return Str(FindFirst(Get(section, "continuations"), "continuation"))
             ?? Str(Get(FindFirst(section, "continuationCommand"), "token"));
     }

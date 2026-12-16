@@ -17,6 +17,7 @@
 
   const go = id => {
     if (!PAGES.some(p => p[0] === id)) id = 'general';
+    if (id !== 'keys') stopRecording();
     page = id;
     $$('.nav').forEach(n => n.classList.toggle('on', n.dataset.go === id));
     $$('.page').forEach(p => p.classList.toggle('on', p.dataset.page === id));
@@ -221,6 +222,9 @@
     setTimeout(regions, 0);
   };
   const stopRecording = () => { if (!recording) return; recording = null; flow.send('capture', { on: false }); renderKeys(); };
+  window.addEventListener('blur', stopRecording);
+  flow.on('cancelCapture', stopRecording);
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('[data-hk]')) stopRecording(); }, true);
   $('#keys').addEventListener('click', e => {
     const b = e.target.closest('[data-hk]');
     if (!b) return;
@@ -235,13 +239,15 @@
       return;
     }
     e.preventDefault();
+    e.stopImmediatePropagation(); // the last captured key must not also control playback
+    if (e.repeat || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') { stopRecording(); return; }
     if (e.key === 'Backspace' || e.key === 'Delete') { const id = recording; stopRecording(); setKey(id, ''); return; }
     if (['Control', 'Alt', 'Shift', 'Meta', 'OS', 'AltGraph'].includes(e.key)) return;
     let key = KEYNAME[e.key] || null;
     if (!key && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
     if (!key && /^Digit[0-9]$/.test(e.code)) key = e.code.slice(5);
-    if (!key && /^Numpad[0-9]$/.test(e.code)) key = e.code.slice(6);
+    if (/^Numpad[0-9]$/.test(e.code)) key = e.code;
     if (!key && /^F([1-9]|1[0-9]|2[0-4])$/.test(e.key)) key = e.key;
     if (!key) { toast('이 키는 쓸 수 없어요 · 글자, 숫자, F1~F24, 방향키, Space 중에서 골라 주세요'); return; }
     const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
@@ -252,7 +258,7 @@
     if (clash) { toast(`이미 "${clash.label}"에 쓰고 있어요`); return; }
     stopRecording();
     setKey(id, text);
-  });
+  }, true);
   const setKey = (id, text) => {
     const h = hotkeys.find(x => x.id === id);
     if (h) { h.keys = text; h.failed = false; }

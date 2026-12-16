@@ -123,28 +123,61 @@ internal static partial class Audio
     static IAudioEndpointVolume? Endpoint()
     {
         if (_endpoint != null) return _endpoint;
+        IMMDevice? dev = null;
         try
         {
-            var dev = DefaultSpeakers();
+            dev = DefaultSpeakers();
             if (dev == null) return null;
             var iid = typeof(IAudioEndpointVolume).GUID;
             if (dev.Activate(ref iid, CLSCTX_ALL, 0, out var o) != 0) return null;
             _endpointId = DeviceId(dev);
             _endpoint = (IAudioEndpointVolume)o;
             _callback = new VolumeCallback();
-            _endpoint.RegisterControlChangeNotify(_callback);
+            if (_endpoint.RegisterControlChangeNotify(_callback) != 0) _callback = null;
             return _endpoint;
         }
         catch (Exception ex) { Log.Write($"speaker volume unavailable: {ex.Message}"); return null; }
+        finally { if (dev != null) Marshal.ReleaseComObject(dev); }
+    }
+
+    static void DropEndpoint()
+    {
+        if (_endpoint == null) return;
+        try { if (_callback != null) _endpoint.UnregisterControlChangeNotify(_callback); }
+        catch (Exception) { }
+        Marshal.ReleaseComObject(_endpoint);
+        _endpoint = null;
+        _callback = null;
+        _endpointId = null;
     }
 
     static void CheckEndpoint(string? id)
     {
-        if (_endpoint == null || id == _endpointId) return;
-        try { if (_callback != null) _endpoint.UnregisterControlChangeNotify(_callback); }
-        catch (Exception) { }
-        _endpoint = null;
-        Endpoint();
+        if (_callback != null && id != null && id == _endpointId) return;
+        DropEndpoint();
+        if (id != null) Endpoint();
+    }
+
+    // While paused no loopback is watching for an output switch. Use the existing
+    // health tick and never wait for a slow driver on the UI thread.
+    static bool _checking;
+    public static async Task CheckSpeakersAsync()
+    {
+        if (_checking || !OperatingSystem.IsWindows()) return;
+        _checking = true;
+        try
+        {
+            var id = await Task.Run(() =>
+            {
+                var dev = DefaultSpeakers();
+                if (dev == null) return null;
+                try { return DeviceId(dev); }
+                finally { Marshal.ReleaseComObject(dev); }
+            });
+            CheckEndpoint(id);
+        }
+        catch (Exception ex) { Log.Write($"speaker check failed: {ex.Message}"); }
+        finally { _checking = false; }
     }
 
     /// <summary>Starts listening for speaker volume changes (keyboard keys, Bluetooth headphones, the tray…).</summary>
@@ -157,11 +190,14 @@ internal static partial class Audio
         if (ep == null) return null;
         try
         {
-            if (ep.GetMasterVolumeLevelScalar(out var level) != 0) return null;
-            ep.GetMute(out var muted);
+            if (ep.GetMasterVolumeLevelScalar(out var level) != 0 || ep.GetMute(out var muted) != 0)
+            {
+                DropEndpoint();
+                return null;
+            }
             return ((int)Math.Round(level * 100), muted);
         }
-        catch (Exception) { _endpoint = null; return null; } // speakers were switched: ask again next time
+        catch (Exception) { DropEndpoint(); return null; } // speakers were switched: ask again next time
     }
 
     // ---------------------------------------------------------------- loopback (what the speakers play)
@@ -248,24 +284,22 @@ internal static partial class Audio
                 if (client.Start() != 0) { Failed = true; return; }
 
                 var nextCheck = Environment.TickCount64 + 1500;
-                if (_history != null)
-                {
-                    var id = _history.Device = DeviceId(dev);
-                    UiThread.Run(() => CheckEndpoint(id));
-                }
+                var id = DeviceId(dev);
+                if (_history != null) _history.Device = id;
+                UiThread.Run(() => CheckEndpoint(id));
                 var mono = new float[4096];
                 while (!_stop)
                 {
                     Thread.Sleep(15);
-                    if (_history != null && Environment.TickCount64 >= nextCheck)
+                    if (Environment.TickCount64 >= nextCheck)
                     {
                         nextCheck = Environment.TickCount64 + 1500;
                         var current = DefaultSpeakers();
                         try
                         {
-                            if (current == null || DeviceId(current) != _history.Device)
+                            if (current == null || DeviceId(current) != id)
                             {
-                                Log.Write("volume: default endpoint changed, restarting meter");
+                                Log.Write("audio: default endpoint changed, stopping old capture");
                                 Failed = true;
                                 return;
                             }
@@ -276,7 +310,7 @@ internal static partial class Audio
                     {
                         if (capture.GetNextPacketSize(out var packet) != 0) { Failed = true; return; }
                         if (packet == 0) break;
-                        if (capture.GetBuffer(out var data, out var frames, out var flags, out _, out _) != 0) break;
+                        if (capture.GetBuffer(out var data, out var frames, out var flags, out _, out _) != 0) { Failed = true; return; }
                         var n = (int)frames;
                         if (mono.Length < n) mono = new float[n];
                         const uint AUDCLNT_BUFFERFLAGS_SILENT = 2;

@@ -15,13 +15,13 @@
   @keyframes stIn { from { opacity: 0; transform: scale(1.03); filter: blur(14px); } to { opacity: 1; transform: none; filter: none; } }
 
   .left { flex: none; width: 30vw; max-width: 520px; display: flex; flex-direction: column; gap: 26px; }
-  .art { width: 100%; aspect-ratio: 1; border-radius: 22px; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover;
+  #art { width: 100%; aspect-ratio: 1; border-radius: 22px; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover;
     box-shadow: 0 40px 80px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08); transition: border-radius .4s ease; }
-  body[data-cover="framed"] .art { border-radius: 4px; box-shadow: 0 0 0 14px #F4F0E8, 0 0 0 15px rgba(0,0,0,.2), 0 40px 80px rgba(0,0,0,.5); width: calc(100% - 28px); margin: 14px; }
+  body[data-cover="framed"] #art { border-radius: 4px; box-shadow: 0 0 0 14px #F4F0E8, 0 0 0 15px rgba(0,0,0,.2), 0 40px 80px rgba(0,0,0,.5); width: calc(100% - 28px); margin: 14px; }
   .clock { display: none; flex-direction: column; gap: 4px; }
   .clock b { font-size: clamp(64px, 8vw, 132px); font-weight: 900; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   .clock span { font-size: clamp(16px, 1.4vw, 24px); color: var(--sub); font-weight: 600; }
-  body[data-cover="clock"] .art { display: none; }
+  body[data-cover="clock"] #art { display: none; }
   body[data-cover="clock"] .clock { display: flex; }
   body[data-cover="hidden"] .left { display: none; }
   body[data-cover="hidden"] .stage { justify-content: center; }
@@ -39,8 +39,8 @@
   @media (aspect-ratio < 1/1) {
     .stage { --cover: min(42vw, 24vh); flex-direction: column; gap: 0; padding: 8.33vh 8vw 5vh; text-align: center; }
     .left { width: 100%; max-width: none; align-items: center; gap: 0; }
-    .art { width: var(--cover); border-radius: min(4vw, 2.25vh); }
-    body[data-cover="framed"] .art { width: calc(var(--cover) - 28px); }
+    #art { width: var(--cover); border-radius: min(4vw, 2.25vh); }
+    body[data-cover="framed"] #art { width: calc(var(--cover) - 28px); }
     .clock { height: var(--cover); justify-content: center; }
     .clock b { font-size: min(15vw, 9vh); }
     .meta { width: 100%; margin-top: 2.75vh; }

@@ -16,7 +16,7 @@ internal sealed partial class FlowApp
             case "search": _ = SearchAsync(Str("q") ?? "", Str("requestId")); return true;
             case "play": _ = Pear.PlayAsync(Str("videoId"), Str("playlistId")); return true;
             case "openList" when Str("browseId") is { Length: > 0 } bid && _home != null:
-                _ = OpenListAsync(_home, bid, Str("title"), Str("playlistId"));
+                _ = OpenListAsync(_home, bid, Str("title"), Str("playlistId"), Str("continuation"), Str("requestId"));
                 return true;
             case "mode": RequestMode(Str("mode") ?? "B"); return true;
             case "auto": SetAuto(msg.GetProperty("value").GetBoolean()); return true;
@@ -33,7 +33,6 @@ internal sealed partial class FlowApp
             case "openLyricsWindow": OpenLyricsWindow(); return true;
             case "openPanel": TogglePanel("now"); return true;
             case "recognize": RecognizeNow(); return true;
-            case "playFound": _ = PlayFoundAsync(null); return true;
             case "sleep" when msg.TryGetProperty("minutes", out var sm) && sm.TryGetInt32(out var minutes): SetSleep(minutes); return true;
             case "openHome": ShowHome(); return true;
             case "pearShow": PearProcess.Show(); return true;

@@ -15,6 +15,9 @@ internal sealed class PearClient : IPearVolume
     const string ClientId = "Flow";
     readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
     readonly SemaphoreSlim _authLock = new(1, 1);
+    // Pear resolves every outstanding search listener with the first IPC reply.
+    // Let an issued search finish even if its page has moved on.
+    readonly SemaphoreSlim _searchLock = new(1, 1);
     DateTime _unreachableUntil;
     int _connection; // Forget may run while a request or the authorization dialog is in flight
 
@@ -121,12 +124,16 @@ internal sealed class PearClient : IPearVolume
     {
         var body = new Dictionary<string, string> { ["query"] = query.Trim() };
         if (!string.IsNullOrEmpty(filterParams)) body["params"] = filterParams;
-        return await PostJsonAsync("/api/v1/search", body) is { } r ? YtMusicParser.ParsePage(r) : null;
+        await _searchLock.WaitAsync();
+        try { return await PostJsonAsync("/api/v1/search", body) is { } r ? YtMusicParser.ParsePage(r) : null; }
+        finally { _searchLock.Release(); }
     }
 
-    public async Task<MusicPage?> BrowseAsync(string browseId, string? browseParams = null)
+    public async Task<MusicPage?> BrowseAsync(string browseId, string? browseParams = null, string? continuation = null)
     {
-        var body = new Dictionary<string, string> { ["browseId"] = browseId };
+        var body = new Dictionary<string, string>();
+        if (!string.IsNullOrEmpty(continuation)) body["continuation"] = continuation;
+        else body["browseId"] = browseId;
         if (!string.IsNullOrEmpty(browseParams)) body["params"] = browseParams;
         return await PostJsonAsync("/api/v1/browse", body) is { } r ? YtMusicParser.ParsePage(r) : null;
     }
@@ -278,7 +285,9 @@ internal sealed class PearClient : IPearVolume
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
-                if (connection == _connection) _unreachableUntil = DateTime.UtcNow.AddSeconds(10);
+                // A stalled search or browse IPC says nothing about playback controls.
+                if (connection == _connection && ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError })
+                    _unreachableUntil = DateTime.UtcNow.AddSeconds(1);
                 return null;
             }
         }
@@ -293,6 +302,7 @@ internal sealed class PearClient : IPearVolume
         {
             if (connection != _connection) return null;
             if (FlowSettings.Current.PearToken is { Length: > 0 } again) return again;
+            if (DateTime.UtcNow < _unreachableUntil) return null;
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) }; // the user answers Pear's dialog
             using var res = await client.PostAsync($"{BaseUrl}/auth/{ClientId}", null);
             if (connection != _connection) return null;

@@ -82,7 +82,7 @@ internal sealed class Hotkeys
         mods = 0; vk = 0;
         if (string.IsNullOrWhiteSpace(text)) return false;
         var parts = text.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2) return false;
+        if (parts.Length == 0) return false;
         foreach (var p in parts[..^1])
         {
             switch (p.ToLowerInvariant())
@@ -94,10 +94,12 @@ internal sealed class Hotkeys
                 default: return false;
             }
         }
-        if (mods == 0) return false;
         var key = parts[^1];
-        if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0])) { vk = char.ToUpperInvariant(key[0]); return true; }
         if (key.Length is 2 or 3 && (key[0] is 'F' or 'f') && int.TryParse(key[1..], out var f) && f is >= 1 and <= 24) { vk = (uint)(0x6F + f); return true; }
+        if (mods == 0) return false;
+        if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0])) { vk = char.ToUpperInvariant(key[0]); return true; }
+        if (key.Length == 7 && key.StartsWith("Numpad", StringComparison.OrdinalIgnoreCase) && char.IsAsciiDigit(key[6]))
+        { vk = (uint)(0x60 + key[6] - '0'); return true; }
         vk = key.ToLowerInvariant() switch
         {
             "space" => 0x20, "left" => 0x25, "up" => 0x26, "right" => 0x27, "down" => 0x28,

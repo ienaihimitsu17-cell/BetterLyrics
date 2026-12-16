@@ -170,8 +170,11 @@ internal sealed partial class FlowApp
         else _ = LoadFeedAsync();
     }
 
+    bool _editingQueue;
+
     public async Task SendQueueAsync(WebSurface to)
     {
+        if (_editingQueue) return;
         var track = _track;
         var request = ++track.QueueRequest;
         var q = await Pear.QueueAsync(Media.Current.VideoId);
@@ -191,11 +194,19 @@ internal sealed partial class FlowApp
 
     public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action)
     {
-        var ok = false;
-        try { ok = await action(); } catch (Exception) { }
-        if (!ok) to.Post(new { type = "toast", text = "Pear가 그 요청을 받지 않았어요" });
-        await Task.Delay(350);
-        await SendQueueAsync(to);
+        if (_editingQueue) return;
+        // An earlier read can arrive during the edit and unlock obsolete indices.
+        ++_track.QueueRequest;
+        _editingQueue = true;
+        try
+        {
+            var ok = false;
+            try { ok = await action(); } catch (Exception) { }
+            if (!ok) to.Post(new { type = "toast", text = "Pear가 그 요청을 받지 않았어요" });
+            await Task.Delay(350);
+        }
+        finally { _editingQueue = false; }
+        if (_panel is { IsShown: true }) await SendQueueAsync(_panel);
     }
 
     /// <summary>"이 곡에서 이어지는": a radio from this song, the artist's songs, related music.</summary>
@@ -250,18 +261,19 @@ internal sealed partial class FlowApp
     };
 
     /// <summary>Songs of a playlist/album (좋아요 표시한 곡, a mix …) so one can be picked.</summary>
-    public async Task OpenListAsync(WebSurface to, string browseId, string? title, string? playlistId)
+    public async Task OpenListAsync(WebSurface to, string browseId, string? title, string? playlistId, string? continuation, string? requestId)
     {
-        var page = await Pear.BrowseAsync(browseId);
-        var items = page?.Shelves.SelectMany(sh => sh.Items).Where(i => i.VideoId != null).Take(300).Select(ItemJson).ToArray() ?? [];
+        var page = await Pear.BrowseAsync(browseId, continuation: continuation);
+        var items = page?.Shelves.SelectMany(sh => sh.Items).Where(i => i.VideoId != null).Select(ItemJson).ToArray() ?? [];
         to.Post(new
         {
-            type = "list",
+            type = "list", requestId, continuation, next = page?.Continuation,
             browseId,
             title = page?.Header?.Title is { Length: > 0 } t ? t : title ?? "",
             sub = page?.Header?.Subtitle ?? "",
             image = page?.Header?.ThumbnailUrl,
-            playlistId = playlistId ?? (browseId.StartsWith("VL") ? browseId[2..] : null),
+            playlistId = playlistId ?? (browseId.StartsWith("VL") ? browseId[2..] : null)
+                ?? page?.Header?.Play?.PlaylistId ?? page?.Shelves.FirstOrDefault()?.PlayAll?.PlaylistId,
             items,
             error = page == null,
         });

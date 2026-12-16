@@ -218,7 +218,6 @@ internal sealed class FlowSettings
             if (!LyricsOrder.Contains(s)) LyricsOrder.Add(s);
         LyricsOrder = LyricsOrder.Distinct().ToList();
         LyricsEnabled.Remove(LyricsSource.AppleMusic); // needs a login Flow doesn't have
-        if (Hotkeys.TryGetValue("toggle", out var tg) && tg == "Ctrl+Alt+Space") Hotkeys["toggle"] = "Ctrl+Alt+P"; // old default, taken on many PCs
         foreach (var (k, v) in Services.Hotkeys.Defaults())
             Hotkeys.TryAdd(k, v);
         if (!StartupChosen) StartWithWindows = false; // earlier builds switched it on without asking

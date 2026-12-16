@@ -37,16 +37,6 @@ internal sealed partial class FlowApp
         finally { _recognizing = false; Broadcast(new { type = "recognizing", value = false }); }
     }
 
-    /// <summary>The recognized song, played in YouTube Music (Pear).</summary>
-    async Task PlayFoundAsync(WebSurface? from)
-    {
-        if (_found is not { } m) return;
-        var page = await Pear.SearchAsync($"{m.Title} {m.Artist}");
-        var song = page?.Shelves.SelectMany(s => s.Items).FirstOrDefault(i => i.CanPlay && i.VideoId != null);
-        if (song != null) { await Pear.PlayAsync(song.VideoId, null); from?.Post(new { type = "toast", text = $"{m.Title} 재생" }); }
-        else from?.Post(new { type = "toast", text = "YouTube Music에서 그 곡을 찾지 못했어요" });
-    }
-
     // ---------------------------------------------------------------- A: the background moves with the music
     BeatMeter? _meter;
 
@@ -57,7 +47,8 @@ internal sealed partial class FlowApp
         var reactive = shown && !covered && S.StageReactive;
         if (shown) _stage!.Post(new { type = "stageActivity", covered, reactive });
         if (!reactive) { StopStageBeat(); return; }
-        if (_beat != null) return;
+        if (_beat is { Failed: false }) return;
+        StopStageBeat();
 
         _meter = new((source, l, b) =>
         {

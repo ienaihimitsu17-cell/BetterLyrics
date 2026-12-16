@@ -223,7 +223,7 @@
       <div class="found" id="found" hidden>
         <div class="fcv" id="fcv"></div>
         <div class="ft"><span class="fk" id="fk">찾은 곡</span><b id="ftt"></b><span id="fta"></span></div>
-        <button class="fplay" id="fplay" aria-label="YouTube Music에서 듣기"></button>
+        <button class="fplay" id="fplay" aria-label="YouTube Music에서 찾아보기"></button>
         <button class="fx" id="fx" aria-label="닫기"></button>
       </div>
       <div class="np">
@@ -311,7 +311,7 @@
   $('kIc').innerHTML = flow.icon('layers', 15, 2.2);
   $('sleepIc').innerHTML = flow.icon('moon', 15, 2.2, '잠자기 타이머');
   $('findIc').innerHTML = flow.icon('wave', 15, 2.2, '곡 찾기');
-  $('fplay').innerHTML = flow.iconFilled('play', 13);
+  $('fplay').innerHTML = flow.icon('search', 16);
   $('fx').innerHTML = flow.icon('close', 11, 2.6, '닫기');
 
   // ---------- 지금 나오는 곡 찾기 ----------
@@ -327,7 +327,11 @@
     f.hidden = false;
     if (!m.replay && tab !== 'now') go('now');
   });
-  $('fplay').addEventListener('click', () => flow.send('playFound'));
+  $('fplay').addEventListener('click', () => {
+    q.value = [$('ftt').textContent, $('fta').textContent].join(' ').trim();
+    q.dispatchEvent(new Event('input'));
+    searching(q.value);
+  });
   $('fx').addEventListener('click', () => { $('found').hidden = true; flow.send('dismissFound'); });
 
   // ---------- 잠자기 타이머 ----------
@@ -394,10 +398,11 @@
   });
   $('shuffle').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
   $('shuffle2').addEventListener('click', () => { flow.send('shuffle'); toast('대기열을 섞었어요'); });
-  let queue = [], queueError = false;
+  let queue = [], queueError = false, moving = false;
   flow.on('docked', m => document.body.classList.toggle('docked', !!m.value));
   const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" aria-label="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" aria-label="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
   flow.on('queue', m => {
+    moving = false;
     queueError = !!m.error;
     queue = m.items || [];
     const cur = queue.findIndex(x => x.current);
@@ -407,7 +412,7 @@
       : next.length ? next.map(it => qRow(it, queue.indexOf(it), false)).join('') : '<div class="msg">다음 곡이 없어요.</div>';
     if (view === 'queue') renderQueue();
   });
-  $('upnext').addEventListener('click', e => { const r = e.target.closest('[data-q]'); if (r) flow.send('queuePlay', { index: queue[+r.dataset.q].index }); });
+  $('upnext').addEventListener('click', e => { const r = e.target.closest('[data-q]'); if (r && !moving) flow.send('queuePlay', { index: queue[+r.dataset.q].index }); });
   flow.on('related', m => {
     const chips = m.chips || [];
     const col = [['#FF8DC7', '#FF7A59'], ['#5EC8FF', '#7C6BFF'], ['#FFD27A', '#E2553F']];
@@ -486,20 +491,22 @@
   function openList(browseId, title, playlistId) {
     view = 'list'; list = { browseId, playlistId, items: [] };
     showView(title || '', '불러오는 중…');
-    $('vall').hidden = false; $('vall').innerHTML = flow.iconFilled('play', 11) + '전체 재생';
+    $('vall').hidden = !playlistId; $('vall').innerHTML = flow.iconFilled('play', 11) + '전체 재생';
     $('vbody').innerHTML = '<div class="msg">곡을 불러오는 중…</div>';
-    flow.send('openList', { browseId, title, playlistId: playlistId || null });
+    list.requestId = crypto.randomUUID();
+    flow.send('openList', { browseId, title, playlistId: playlistId || null, requestId: list.requestId });
   }
   flow.on('list', m => {
     if (view !== 'list' || !list || m.browseId !== list.browseId) return;
-    list.items = m.items || []; list.playlistId = m.playlistId || list.playlistId;
-    if (m.title) $('vtitle').textContent = m.title;
-    $('vsub').textContent = [m.sub, list.items.length ? `${list.items.length}곡` : ''].filter(Boolean).join(' · ');
-    $('vbody').innerHTML = list.items.length ? list.items.map((it, i) => `<div class="row${P.song && it.title === P.song.title ? ' cur' : ''}" data-l="${i}"><div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span></div>`).join('')
-      : `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요.' : '곡이 없어요.'}</div>`;
+    if (!P.listPage($('vbody'), list, m, (it, i) => `<div class="row${P.song && it.title === P.song.title ? ' cur' : ''}" data-l="${i}"><div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span></div>`, `<div class="msg">${m.error ? 'Pear에서 목록을 받지 못했어요.' : '곡이 없어요.'}</div>`)) return;
+    if (!m.continuation) list.sub = m.sub;
+    if (!m.continuation) list.playlistId = m.playlistId || list.playlistId;
+    $('vall').hidden = !list.playlistId;
+    if (!m.continuation && m.title) $('vtitle').textContent = m.title;
+    $('vsub').textContent = [list.sub, list.items.length ? `${list.items.length}곡${list.next && !list.seen.has(list.next) ? " 이상" : ""}` : ''].filter(Boolean).join(' · ');
   });
   $('vall').addEventListener('click', () => {
-    if (view === 'list' && list) { const it = list.items[0]; flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null }); toast('전체 재생'); }
+    if (view === 'list' && list?.playlistId) { const it = list.items[0]; flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null }); toast('전체 재생'); }
   });
   $('allQueue').addEventListener('click', () => { view = 'queue'; showView('이어서 재생', '끌어서 순서 바꾸기 · ×로 빼기'); $('vall').hidden = true; renderQueue(); flow.send('queue'); });
   function renderQueue() { $('vbody').innerHTML = queue.length
@@ -536,7 +543,8 @@
     if (e.target.closest('.hd')) return;
     const rm = e.target.closest('.rm');
     const qr = e.target.closest('[data-q]');
-    if (rm && qr) { flow.send('queueRemove', { index: queue[+qr.dataset.q].index }); qr.style.opacity = .3; return; }
+    if (qr && moving) return;
+    if (rm && qr) { moving = true; flow.send('queueRemove', { index: queue[+qr.dataset.q].index }); qr.style.opacity = .3; return; }
     if (qr) { flow.send('queuePlay', { index: queue[+qr.dataset.q].index }); return; }
     const rr = e.target.closest('[data-r]');
     if (rr) { playRecent(+rr.dataset.r); return; }
@@ -547,7 +555,7 @@
   });
   // drag to reorder the queue
   $('vbody').addEventListener('mousedown', e => {
-    const h = e.target.closest('.hd'); if (!h || e.button !== 0) return;
+    const h = e.target.closest('.hd'); if (!h || moving || e.button !== 0) return;
     e.preventDefault();
     const row = h.closest('.row'), rows = [...row.parentElement.children];
     const from = rows.indexOf(row), y0 = e.clientY, hgt = row.getBoundingClientRect().height + 2;
@@ -559,17 +567,21 @@
       to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / hgt)));
       rows.forEach((r, i) => { if (r !== row) r.style.transform = from < to && i > from && i <= to ? `translateY(${-hgt}px)` : from > to && i < from && i >= to ? `translateY(${hgt}px)` : ''; });
     };
-    const mu = () => {
+    const mu = e => {
       window.removeEventListener('mousemove', mm, true); window.removeEventListener('mouseup', mu, true);
+      window.removeEventListener('blur', mu);
       rows.forEach(r => { r.style.transform = ''; r.classList.remove('dragging'); });
-      if (to !== from) {
-        // Pear moves by its own queue positions
+      if (e.type === 'mouseup' && to !== from && row.isConnected && !moving) {
+        // UI rows can skip non-song renderers. Wait for Pear to publish new
+        // physical indices before accepting another move, remove or play.
+        moving = true;
         const fromIdx = queue[from].index, toIdx = queue[to].index;
         const [m] = queue.splice(from, 1); queue.splice(to, 0, m); renderQueue();
         flow.send('queueMove', { from: fromIdx, to: toIdx });
       }
     };
     window.addEventListener('mousemove', mm, true); window.addEventListener('mouseup', mu, true);
+    window.addEventListener('blur', mu);
   });
 
   // ---------- window ----------

@@ -66,7 +66,10 @@ internal static class SongRecognizer
         });
         var until = DateTime.UtcNow.AddSeconds(seconds + 4);
         while (!done.Task.IsCompleted && !loop.Failed && DateTime.UtcNow < until)
+        {
             await Task.WhenAny(done.Task, Task.Delay(200, ct));
+            ct.ThrowIfCancellationRequested();
+        }
         if (loop.Failed) return null;
         lock (output)
         {
@@ -112,7 +115,7 @@ internal static class SongRecognizer
             Log.Write($"recognize: {m.Title} - {m.Artist}");
             return (m.Title.Length > 0 ? m : null, m.Title.Length > 0 ? null : "어떤 곡인지 찾지 못했어요");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write($"recognize failed: {ex.Message}"); return (null, "곡을 찾는 서버에 닿지 못했어요"); }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { Log.Write($"recognize failed: {ex.Message}"); return (null, "곡을 찾는 서버에 닿지 못했어요"); }
     }
 
     // ================================================================ the fingerprint

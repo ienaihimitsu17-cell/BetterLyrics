@@ -120,11 +120,16 @@ internal sealed partial class FlowApp
     void StartVolumePolling()
     {
         // Pick up replacement sessions while playing, even with every surface hidden.
-        int tick = 0;
+        int tick = 0, audioTick = 0;
         _volumeTimer ??= UiThread.Every(TimeSpan.FromSeconds(1), () =>
         {
-            if (_monitor?.Failed == true && ++tick % 3 == 0) WatchMix();
             if (_quitting) return;
+            if (++audioTick % 3 == 0)
+            {
+                if (_monitor?.Failed == true) WatchMix();
+                if (_beat?.Failed == true) UpdateStageReactive();
+                if (S.MediaFlyout && _monitor == null && _beat == null) _ = Audio.CheckSpeakersAsync();
+            }
             if (_volumeProcess != null && !SamePearProcess()) UpdateVolumePlayer(Media.Current);
             if (_volume.WaitingForSession) return; // the pending write owns its retry schedule
             if (_volume.IsPear && (Media.Current.Playing || (++tick % 4 == 0 && Live.Any(x => x.IsShown))))

@@ -86,6 +86,32 @@
     return cancel;
   };
 
+  // Render only the newly requested page, retaining scroll position and row indices.
+  P.listPage = (box, list, m, row, empty) => {
+    if (m.requestId && m.requestId !== list.requestId) return false;
+    if (!m.continuation) { box.replaceChildren(); list.items = []; list.seen = new Set(); }
+    else if (m.continuation !== list.next) return false;
+    box.querySelector('.more-list')?.remove();
+    const offset = list.items.length;
+    const items = m.items || [];
+    list.items.push(...items);
+    box.insertAdjacentHTML('beforeend', items.map((it, i) => row(it, i + offset)).join(''));
+    if (!m.error && m.continuation) list.seen.add(m.continuation);
+    list.next = m.error ? m.continuation : m.next;
+    if (list.next && !list.seen.has(list.next)) {
+      const more = document.createElement('button');
+      more.className = 'msg more-list';
+      more.textContent = m.error ? '다시 불러오기' : '더 보기';
+      more.onclick = () => {
+        more.disabled = true;
+        more.textContent = '불러오는 중…';
+        flow.send('openList', { browseId: list.browseId, requestId: list.requestId, continuation: list.next });
+      };
+      box.append(more);
+    } else if (!list.items.length) box.innerHTML = empty;
+    return true;
+  };
+
   // ---- lyrics engines ----
   P.offsetText = ms => (ms > 0 ? '+' : ms < 0 ? '−' : '') + (Math.abs(ms) / 1000).toFixed(1) + '초';
   P.fixSelection = target => {
