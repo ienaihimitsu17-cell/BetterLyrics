@@ -679,8 +679,13 @@ internal sealed class PanelSurface : WebSurface
                 return;
             case "queuePlay": _ = _app.QueueActionAsync(this, () => _app.Pear.PlayQueueIndexAsync(Int("index"))); return;
             case "queueMove": _ = _app.QueueActionAsync(this, () => _app.Pear.MoveInQueueAsync(Int("from"), Int("to"))); return;
-            case "queueRemove": _ = _app.QueueActionAsync(this, () => _app.Pear.RemoveFromQueueAsync(Int("index"))); return;
-            case "shuffle": _ = _app.QueueActionAsync(this, () => _app.Pear.ShuffleAsync(), "대기열을 섞었어요"); return;
+            case "queueRemove" or "queueClear" or "shuffle":
+                var playback = msg.TryGetProperty("playback", out var play) && play.TryGetInt64(out var n) ? n : -1;
+                if (!_app.QueueStillCurrent(this, playback, Int("request"))) return;
+                if (type == "queueClear") _ = _app.QueueActionAsync(this, _app.Pear.ClearQueueAsync);
+                else if (type == "shuffle") _ = _app.QueueActionAsync(this, _app.Pear.ShuffleAsync, "대기열을 섞었어요");
+                else _ = _app.QueueActionAsync(this, () => _app.Pear.RemoveFromQueueAsync(Int("index")));
+                return;
             case "related": _ = _app.SendRelatedAsync(this); return;
             case "library": _ = _app.SendLibraryAsync(this); return;
             case "home": _app.SendShelves(this); return;

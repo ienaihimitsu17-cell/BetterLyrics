@@ -248,6 +248,15 @@ internal sealed partial class FlowApp
         to.Post(new { type = "automix", playback = track.Playback, request, suggested = info!.Automix == null, items });
     }
 
+    // A new playback or a refresh while the dialog was open invalidates its indices.
+    public bool QueueStillCurrent(WebSurface to, long playback, int request)
+    {
+        if (Current(_track) && _track.Playback == playback && _track.QueueRequest == request) return true;
+        to.Post(new { type = "toast", text = "대기열이 바뀌었어요. 다시 확인해 주세요." });
+        _ = SendQueueAsync(to);
+        return false;
+    }
+
     public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action, string? success = null)
     {
         // Replaying a pending index after a shuffle could remove a different song.

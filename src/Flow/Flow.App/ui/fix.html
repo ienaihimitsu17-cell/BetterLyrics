@@ -180,7 +180,12 @@
   const tap = () => flow.send('tapSync', { revision, line: lines[selected].index, at: Date.now() });
   $('tap').onmousedown = e => { if (!e.button) tap(); };
   $('tap').onclick = e => { if (!e.detail) tap(); }; // keyboard activation
-  $('reset').onclick = () => flow.send('resetOffset', { revision });
+  async function confirmSong(type, title, message, label) {
+    const song = revision;
+    if (await flow.confirm(title, message, label) && revision === song) flow.send(type, { revision });
+  }
+  $('reset').onclick = () => confirmSong('resetOffset', '이 곡의 싱크를 초기화할까요?',
+    '이 곡에서 조절한 시간만 0초로 되돌려요. 전체 싱크 설정은 그대로예요.', '초기화');
   $('undo').onclick = () => flow.send('undoOffset', { revision });
   const showOffset = v => {
     offset = v || 0;
@@ -206,6 +211,7 @@
       b.classList.toggle('on', current === c.source + '|' + c.id);
     });
     lines = m.lines || [];
+    if (revision !== m.revision) flow.emit({ type: 'cancelPrompt' });
     revision = m.revision;
     select(lines.findIndex(l => l.index === m.line));
     showOffset(m.offset);
@@ -252,7 +258,8 @@
   hold($('plus'), 100);
   $('list').addEventListener('click', e => { const c = e.target.closest('.cand'); if (c) { const it = items[+c.dataset.i]; flow.send('pick', { revision, source: it.source, id: it.id }); } });
   $('none').addEventListener('click', () => flow.send('none', { revision }));
-  $('research').addEventListener('click', () => flow.send('research', { revision }));
+  $('research').onclick = () => confirmSong('research', '이 곡의 가사를 다시 찾을까요?',
+    '이 곡의 가사 캐시와 수동 선택을 지우고 다시 찾아요. 맞춰 둔 싱크는 유지돼요.', '다시 찾기');
   $('x').addEventListener('click', () => flow.send('close'));
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('tune').hidden) flow.send('close'); else disclose(false); } });
 

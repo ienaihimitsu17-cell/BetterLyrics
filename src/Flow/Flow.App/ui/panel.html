@@ -314,7 +314,7 @@
 
     <!-- song list / full queue / search results -->
     <section class="view" id="view">
-      <div class="vh"><button class="back" id="back" aria-label="뒤로 (Esc)"></button><div class="vt"><b id="vtitle"></b><span id="vsub"></span></div><button class="all" id="vall" hidden></button></div>
+      <div class="vh"><button class="back" id="back" aria-label="뒤로 (Esc)"></button><div class="vt"><b id="vtitle"></b><span id="vsub"></span></div><button class="all" id="clearQueue" hidden>비우기</button><button class="all" id="vall" hidden></button></div>
       <div id="vbody"></div>
     </section>
   </div>
@@ -511,11 +511,18 @@
     if (moving) toast('대기열을 바꾸는 중이에요. 잠시 후 다시 시도해 주세요.');
     return moving;
   }
-  for (const id of ['shuffle', 'shuffle2']) $(id).addEventListener('click', () => {
+  async function editQueue(type, title, message, label, index) {
     if (queueBusy()) return;
+    const snapshot = queue;
+    if (!await flow.confirm(title, message, label)) return;
+    if (snapshot !== queue || moving) { toast('대기열이 바뀌었어요. 다시 확인해 주세요.'); return; }
     moving = true;
-    flow.send('shuffle');
-  });
+    flow.send(type, { index, playback: queuePlayback, request: queueRequest });
+  }
+  for (const id of ['shuffle', 'shuffle2']) $(id).onclick = () =>
+    editQueue('shuffle', '대기열을 섞을까요?', '지금 순서로 되돌릴 수 없어요.', '섞기');
+  $('clearQueue').onclick = () =>
+    editQueue('queueClear', '대기열을 비울까요?', 'Pear 대기열의 모든 곡을 지워요. 재생 중인 음악도 멈출 수 있어요.', '비우기');
   let queue = [], queueError = false, moving = false;
   flow.on('docked', m => document.body.classList.toggle('docked', !!m.value));
   const qRow = (it, i, full) => `<div class="row${it.current ? ' cur' : ''}" data-q="${i}">${full ? `<span class="hd" aria-label="끌어서 순서 바꾸기">${flow.icon('drag', 13, 2.6)}</span>` : ''}<div class="th" style="background-image:${bgUrl(it.image)}"></div><div class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div><span class="d">${esc(it.duration || '')}</span>${full && !it.current ? `<button class="rm" aria-label="대기열에서 빼기">${flow.icon('close', 11, 2.6)}</button>` : ''}</div>`;
@@ -546,7 +553,7 @@
     queuePlayback = null;
     queue = []; mix = []; moving = queueError = false;
     $('upnext').innerHTML = '<div class="msg">대기열을 불러오는 중…</div>';
-    if (view === 'queue') $('vbody').replaceChildren();
+    if (view === 'queue') { $('clearQueue').hidden = true; $('vbody').replaceChildren(); }
   });
   flow.on('queue', m => {
     moving = false;
@@ -645,6 +652,7 @@
   let view = null, list = null;
   const showView = (title, sub) => {
     if (view !== 'search') { search.cancel(); q.value = ''; results = []; }
+    $('clearQueue').hidden = true;
     $('vtitle').textContent = title; $('vsub').textContent = sub || '';
     $('view').classList.add('on'); pan.classList.add('viewing');
     document.querySelectorAll('.tab').forEach(s => s.classList.remove('on'));
@@ -687,7 +695,9 @@
     navHistory.record({ tab, view: 'queue' });
     view = 'queue'; showView('이어서 재생', '끌어서 순서 바꾸기 · ×로 빼기'); $('vall').hidden = true; renderQueue(); flow.send('queue');
   }
-  function renderQueue() { $('vbody').innerHTML = queue.length
+  function renderQueue() {
+    $('clearQueue').hidden = !queue.length;
+    $('vbody').innerHTML = queue.length
       ? `<div class="qrows">${queue.map((it, i) => qRow(it, i, true)).join('')}</div><div id="fullMix">${mixRows(12)}</div>`
       : `<div class="msg">${queueError ? 'Pear에서 대기열을 받지 못했어요.' : '대기열이 비어 있어요.'}</div>`; }
 
@@ -724,7 +734,11 @@
     const rm = e.target.closest('.rm');
     const qr = e.target.closest('[data-q]');
     if (qr && queueBusy()) return;
-    if (rm && qr) { moving = true; flow.send('queueRemove', { index: queue[+qr.dataset.q].index }); qr.style.opacity = .3; return; }
+    if (rm && qr) {
+      const item = queue[+qr.dataset.q];
+      editQueue('queueRemove', '대기열에서 뺄까요?', '‘' + item.title + '’ 곡을 대기열에서 빼요.', '빼기', item.index);
+      return;
+    }
     if (qr) { flow.send('queuePlay', { index: queue[+qr.dataset.q].index }); return; }
     const rr = e.target.closest('[data-r]');
     if (rr) { playRecent(+rr.dataset.r); return; }
@@ -815,6 +829,7 @@
       if (type === 'shuffle') toast('대기열을 섞었어요');
       if (type === 'queue' || type === 'shuffle') flow.emit({ type: 'queue', items: Q });
       if (type === 'queueMove') { const [m] = Q.splice(d.from, 1); Q.splice(Math.min(d.to, Q.length), 0, m); Q = Q.map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
+      if (type === 'queueClear') { Q = []; flow.emit({ type: 'queue', items: Q }); }
       if (type === 'queueRemove') { Q = Q.filter(x => x.index !== d.index).map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'home' || type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Ditto'].map((t, i) => ({ title: t, sub: 'Artist', kind: 'song', image: [A, B, C][i % 3], videoId: 's' + i })) }, { title: '다시 듣기', items: ['드라이브', '집중 모드', 'Afterglow'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [C, A, B][i], playlistId: 'PL' + i, browseId: 'VLPL' + i })) }] }), 300);
       if (type === 'recognize') { flow.emit({ type: 'recognizing', value: true }); setTimeout(() => { flow.emit({ type: 'recognizing', value: false }); flow.emit({ type: 'found', title: '떠나', artist: 'THAMA', image: A }); }, 300); }

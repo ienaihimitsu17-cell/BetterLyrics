@@ -228,6 +228,12 @@ internal sealed class PearClient : IPearVolume
         return r is { IsSuccessStatusCode: true };
     }
 
+    public async Task<bool> ClearQueueAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Delete, "/api/v1/queue", null);
+        return r is { IsSuccessStatusCode: true };
+    }
+
     public async Task<bool> ShuffleAsync()
     {
         using var r = await SendAsync(HttpMethod.Post, "/api/v1/shuffle", null);
