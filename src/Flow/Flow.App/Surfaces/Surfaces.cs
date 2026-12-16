@@ -691,7 +691,7 @@ internal sealed class PanelSurface : WebSurface
             case "related": _ = _app.SendRelatedAsync(this); return;
             case "library": _ = _app.SendLibraryAsync(this); return;
             case "home": _app.SendShelves(this); return;
-            case "refreshFeed": _ = _app.LoadFeedAsync(); return;
+            case "refreshFeed": _ = _app.LoadFeedAsync(this); return;
         }
         if (_app.HandlePlayback(type, msg)) return;
         _app.HandleCommon(type, msg);

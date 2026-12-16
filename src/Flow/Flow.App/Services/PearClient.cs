@@ -154,13 +154,16 @@ internal sealed class PearClient : IPearVolume
         finally { _searchLock.Release(); }
     }
 
-    public async Task<MusicPage?> BrowseAsync(string browseId, string? browseParams = null, string? continuation = null)
+    public async Task<MusicPage?> BrowseAsync(string browseId, string? browseParams = null, string? continuation = null,
+        bool refresh = false, CancellationToken ct = default)
     {
         var body = new Dictionary<string, string>();
         if (!string.IsNullOrEmpty(continuation)) body["continuation"] = continuation;
         else body["browseId"] = browseId;
         if (!string.IsNullOrEmpty(browseParams)) body["params"] = browseParams;
-        return await PostJsonAsync("/api/v1/browse", body) is { } r ? YtMusicParser.ParsePage(r) : null;
+        var reply = await PostJsonAsync("/api/v1/browse", body, ct, refresh);
+        ct.ThrowIfCancellationRequested();
+        return reply is { } r ? YtMusicParser.ParsePage(r) : null;
     }
 
     /// <summary>Plays a song (with its radio) or a whole playlist/album, like clicking it in YouTube Music.</summary>
@@ -376,15 +379,16 @@ internal sealed class PearClient : IPearVolume
         catch (JsonException) { return null; }
     }
 
-    async Task<JsonElement?> PostJsonAsync(string path, Dictionary<string, string> body, CancellationToken beforeSend = default)
+    async Task<JsonElement?> PostJsonAsync(string path, Dictionary<string, string> body, CancellationToken beforeSend = default, bool refresh = false)
     {
-        using var r = await SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), 15, beforeSend: beforeSend);
+        using var r = await SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), 15,
+            refresh ? beforeSend : default, beforeSend, noCache: refresh);
         if (r is not { IsSuccessStatusCode: true }) return null;
         try { using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync()); return doc.RootElement.Clone(); }
         catch (JsonException) { return null; }
     }
 
-    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3, CancellationToken ct = default, CancellationToken beforeSend = default)
+    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3, CancellationToken ct = default, CancellationToken beforeSend = default, bool noCache = false)
     {
         if (DateTime.UtcNow < _unreachableUntil) return null;
         var connection = _connection;
@@ -399,6 +403,7 @@ internal sealed class PearClient : IPearVolume
             {
                 using var req = new HttpRequestMessage(method, BaseUrl + path);
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                if (noCache) req.Headers.CacheControl = new() { NoCache = true };
                 if (json != null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));

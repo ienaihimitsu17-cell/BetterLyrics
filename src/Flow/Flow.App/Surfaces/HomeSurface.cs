@@ -65,7 +65,7 @@ internal sealed class HomeSurface : WebSurface
                 Hide();
                 break;
             case "refreshFeed":
-                _ = _app.LoadFeedAsync();
+                _ = _app.LoadFeedAsync(this);
                 break;
         }
     }

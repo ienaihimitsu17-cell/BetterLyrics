@@ -11,24 +11,78 @@ internal sealed partial class FlowApp
 {
     MusicPage? _homePage;
 
-    /// <summary>Cards under "바로 듣기": where you left off, liked songs, a mix, and a mood for this time of day.</summary>
     int _feedTries;
     object? _feed;
-    bool _loadingFeed;
+    CancellationTokenSource? _feedLoad;
+    int _feedVersion;
+    bool _refreshingFeed;
 
     void ShowFeed(HomeSurface home)
     {
         if (_feed != null) home.Post(_feed);
-        if (_homePage != null) SendShelves(home);
-        else if (!_loadingFeed) _ = LoadFeedAsync();
+        SendShelves(home);
     }
 
-    public async Task LoadFeedAsync()
+    void FeedBusy(bool value)
     {
-        if (_loadingFeed || (_home is not { IsShown: true } && _panel is not { IsShown: true })) return;
-        _loadingFeed = true;
-        try { await FetchFeedAsync(); }
-        finally { _loadingFeed = false; }
+        _refreshingFeed = value;
+        var message = new { type = "feedBusy", value };
+        if (_home is { IsShown: true }) _home.Post(message);
+        if (_panel is { IsShown: true }) _panel.Post(message);
+    }
+
+    public async Task LoadFeedAsync(WebSurface? requester = null)
+    {
+        var refresh = requester != null;
+        if (_quitting || (_home is not { IsShown: true } && _panel is not { IsShown: true })) return;
+        if (!refresh && (_feedLoad != null || _homePage != null)) return;
+
+        // Home and the panel share a feed. Supersede even an automatic retry,
+        // and invalidate its delayed callbacks before cancelling the HTTP call.
+        var version = ++_feedVersion;
+        _feedLoad?.Cancel();
+        using var load = _feedLoad = new CancellationTokenSource();
+        if (refresh) FeedBusy(true);
+        if (_feed == null) _ = LoadCardsAsync(null, loading: true);
+        MusicPage? page = null;
+        try
+        {
+            if (refresh)
+            {
+                await Task.Delay(150, load.Token);
+                load.CancelAfter(TimeSpan.FromSeconds(16));
+            }
+            page = await Pear.BrowseAsync("FEmusic_home", refresh: refresh, ct: load.Token);
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Write($"feed failed: {ex.GetType().Name}"); }
+        if (_quitting || version != _feedVersion) return;
+        _feedLoad = null;
+        if (refresh) FeedBusy(false);
+
+        if (refresh && page?.Shelves.Any(Displayable) != true)
+        {
+            if (_homePage == null)
+            {
+                PostShelves(null);
+                _ = LoadCardsAsync(null);
+            }
+            if (requester is { IsShown: true }) requester.Post(new { type = "toast", text = "추천을 새로 받지 못했어요. 잠시 후 다시 시도해 주세요." });
+            return;
+        }
+
+        var first = _homePage == null;
+        if (page != null || _feedTries >= 20) PostShelves(page);
+        if (page == null && _feedTries++ < 20)
+            UiThread.After(TimeSpan.FromSeconds(4), () =>
+            {
+                if (version == _feedVersion) _ = LoadFeedAsync();
+            });
+        else
+        {
+            _feedTries = 0;
+            if (first) _ = LoadCardsAsync(page);
+        }
     }
 
     int _playRequest;
@@ -42,7 +96,9 @@ internal sealed partial class FlowApp
             sender.Post(new { type = "toast", text = ok ? "재생을 요청했어요" : "Pear에 재생을 요청하지 못했어요" });
     }
 
-    async Task FetchFeedAsync()
+    // Mood search shares Pear's serial search channel. It must never delay
+    // the recommendation rows or run on every refresh of those rows.
+    async Task LoadCardsAsync(MusicPage? home, bool loading = false)
     {
         var cards = new List<object>();
         var cont = _continueFrom ?? S.LastSong;
@@ -58,34 +114,32 @@ internal sealed partial class FlowApp
             < 21 => ("저녁", "저녁 감성 플레이리스트"),
             _ => ("밤", "밤 감성 플레이리스트"),
         };
-        cards.Add(new { id = "mix", title = "오늘의 믹스", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix" });
-        cards.Add(new { id = "mood", title = $"{moodWord} 감성", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord });
-        _feed = new { type = "feed", cards };
-        if (_home is { IsShown: true }) _home.Post(_feed);
+        if (loading)
+        {
+            cards.Add(new { id = "mix", title = "오늘의 믹스", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix" });
+            cards.Add(new { id = "mood", title = $"{moodWord} 감성", sub = "불러오는 중…", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord });
+            _feed = new { type = "feed", cards };
+            if (_home is { IsShown: true }) _home.Post(_feed);
+            return;
+        }
 
         MusicItem? mix = null, mood = null;
-        MusicPage? homePage = null;
         try
         {
-            var home = homePage = await Pear.BrowseAsync("FEmusic_home");
             var playlists = home?.Shelves.SelectMany(s => s.Items).Where(i => i.PlaylistId != null && i.Kind is MusicItemKind.Playlist or MusicItemKind.Album).ToList() ?? [];
             mix = playlists.FirstOrDefault(i => i.Title.Contains("믹스") || i.Title.Contains("Mix", StringComparison.OrdinalIgnoreCase)) ?? playlists.FirstOrDefault();
-            var found = await Pear.SearchAsync(moodQuery);
+            var found = home == null ? null : await Pear.SearchAsync(moodQuery);
             mood = found?.Shelves.SelectMany(s => s.Items).FirstOrDefault(i => i.Kind == MusicItemKind.Playlist && i.PlaylistId != null);
         }
         catch (Exception ex) { Log.Write($"feed failed: {ex.Message}"); }
 
-        if (homePage != null || _feedTries >= 20) PostShelves(homePage); // otherwise keep the loading placeholders
-        // Pear may still be starting (Flow starts it): ask again until its home page answers.
-        if (homePage == null && _feedTries++ < 20) UiThread.After(TimeSpan.FromSeconds(4), () => _ = LoadFeedAsync());
-        else if (homePage != null) _feedTries = 0;
-
-        cards[2] = mix != null
+        if (_quitting) return;
+        cards.Add(mix != null
             ? new { id = "mix", title = mix.Title, sub = string.IsNullOrEmpty(mix.Byline) ? "Pear 추천" : mix.Byline, image = (string?)null, videoId = (string?)null, playlistId = mix.PlaylistId, art = "mix", browseId = (string?)(mix.BrowseId ?? "VL" + mix.PlaylistId) }
-            : new { id = "mix", title = "오늘의 믹스", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix", browseId = (string?)null };
-        cards[3] = mood != null
+            : new { id = "mix", title = "오늘의 믹스", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mix", browseId = (string?)null });
+        cards.Add(mood != null
             ? new { id = "mood", title = $"{moodWord} 감성", sub = mood.Title, image = (string?)null, videoId = (string?)null, playlistId = mood.PlaylistId, art = "mood-" + moodWord, browseId = (string?)(mood.BrowseId ?? "VL" + mood.PlaylistId) }
-            : new { id = "mood", title = $"{moodWord} 감성", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord, browseId = (string?)null };
+            : new { id = "mood", title = $"{moodWord} 감성", sub = "Pear에 연결되면 추천이 와요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "mood-" + moodWord, browseId = (string?)null });
         _feed = new { type = "feed", cards };
         if (_home is { IsShown: true }) _home.Post(_feed);
     }
@@ -98,12 +152,20 @@ internal sealed partial class FlowApp
         if (_panel is { IsShown: true }) SendShelves(_panel, page);
     }
 
-    public void SendShelves(WebSurface to) => SendShelves(to, _homePage);
+    public void SendShelves(WebSurface to)
+    {
+        if (_homePage != null) SendShelves(to, _homePage);
+        else if (_feedLoad == null) _ = LoadFeedAsync();
+        to.Post(new { type = "feedBusy", value = _refreshingFeed });
+    }
+
+    static bool Displayable(MusicShelf sh) =>
+        !string.IsNullOrWhiteSpace(sh.Title) && sh.Items.Any(i => i.CanPlay || i.BrowseId != null);
 
     void SendShelves(WebSurface to, MusicPage? page)
     {
         var shelves = (page?.Shelves ?? [])
-            .Where(sh => !string.IsNullOrWhiteSpace(sh.Title) && sh.Items.Any(i => i.CanPlay || i.BrowseId != null))
+            .Where(Displayable)
             .Take(6)
             .Select(sh => new
             {
@@ -179,8 +241,7 @@ internal sealed partial class FlowApp
     {
         _ = SendQueueAsync(p);
         _ = SendRelatedAsync(p);
-        if (_homePage != null) SendShelves(p);
-        else _ = LoadFeedAsync();
+        SendShelves(p);
     }
 
     bool _editingQueue;

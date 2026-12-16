@@ -249,6 +249,7 @@ internal sealed partial class FlowApp
     {
         if (_quitting) return;
         _quitting = true;
+        _feedLoad?.Cancel();
         FlowSettings.Resumed -= SettingsRecovered;
         Pear.Connection.Settled -= PearSettled;
         _pearWatch?.Dispose();
