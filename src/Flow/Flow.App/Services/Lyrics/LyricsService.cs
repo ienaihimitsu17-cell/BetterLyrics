@@ -386,20 +386,50 @@ internal sealed partial class LyricsService
 
     // ---------------------------------------------------------------- clean-up of lines
 
-    [GeneratedRegex(@"^\s*(作词|作詞|作曲|编曲|編曲|词|詞|曲|编|編|混|制作|製作|制作人|製作人|监制|監製|混音|母带|母帶|和声|和聲|吉他|贝斯|鼓|录音|錄音|出品|发行|發行|统筹|策划|企划|OP|SP|Lyricist|Lyrics by|Written by|Composer|Composed by|Music by|Arranger|Arranged by|Producer|Produced by|작사|작곡|편곡|프로듀서)\s*[:：]\s*\S", RegexOptions.IgnoreCase)]
+    const string Role = @"(?:作词|作詞|作曲|编曲|編曲|词|詞|曲|编|編|混|制作|製作|制作人|製作人|监制|監製|混音|母带|母帶|和声|和聲|吉他|贝斯|鼓|录音|錄音|出品|发行|發行|统筹|策划|企划|OP|SP|" +
+        @"作詩|プロデュース|ミックス|マスタリング|작사|작곡|편곡|프로듀서|프로듀싱|믹싱|마스터링|녹음|" +
+        @"Lyricist|Lyrics|Composer|Arranger|Producer|Producing|Production|Mixing|Mastering|Mixed|Mastered|Produced|Written|Composed|Arranged|Music)";
+    // A slash can separate roles ("작사/작곡: …") or introduce the names.
+    [GeneratedRegex(@"^\s*" + Role + @"(?:\s*[/／&·・、,]\s*" + Role + @")*(?:(?:\s+by)?\s*(?<sep>[:：/／–—-])\s*|\s+by\s+)\S", RegexOptions.IgnoreCase)]
     private static partial Regex Credit();
+
+    static bool IsCredit(LyricsResult r, NowPlaying? song, int i, bool edge)
+    {
+        var lines = r.Lines;
+        var m = Credit().Match(lines[i].Text);
+        if (!m.Success) return false;
+        // A hyphen inside an English word ("mixed-up") is not a separator.
+        var sep = m.Groups["sep"];
+        if (sep.Value == "-" && char.IsAsciiLetter(lines[i].Text[sep.Index - 1]) &&
+            char.IsAsciiLetter(lines[i].Text[sep.Index + 1])) return false;
+        // In a verse require an explicit label. Keep isolated sung words even if
+        // their text resembles one ("작곡: …").
+        if (lines[i].Words is { Count: > 0 } words)
+        {
+            // KRC/QRC also time metadata. Require the entire label and name
+            // to be timed as well as another metadata row next to it.
+            if (!edge || string.Concat(words.Select(w => w.Text)).Trim() != lines[i].Text.Trim()) return false;
+            bool Metadata(string text) => Credit().IsMatch(text) || IsTitleLine(text, r, song);
+            return (i > 0 && Metadata(lines[i - 1].Text)) ||
+                (i + 1 < lines.Count && Metadata(lines[i + 1].Text));
+        }
+        return sep.Value is ":" or "：" || edge;
+    }
 
     // This path also handles cached results and manual picks. Keep the original
     // timing and romanization separate from the translation policy.
-    internal static LyricsResult Clean(LyricsResult r)
+    internal static LyricsResult Clean(LyricsResult r, NowPlaying? song = null)
     {
         var lines = r.Lines;
         if (FlowSettings.Current.LyricsHideCredits)
         {
-            // A sung title is common, especially at the start of a chorus.
-            var kept = lines.Where((l, i) => l.Words is { Count: > 0 } ||
-                !(Credit().IsMatch(l.Text) || (i < 5 && IsTitleLine(l.Text, r.Title, r.Artist)))).ToList();
-            if (kept.Count > 0) lines = kept;
+            // Remove metadata without retiming the vocals or inferring new ends.
+            lines = lines.Where((line, i) =>
+            {
+                var edge = i < 5 || i >= r.Lines.Count - 5;
+                if (edge && IsTitleLine(line.Text, r, song)) return false;
+                return !IsCredit(r, song, i, edge);
+            }).ToList();
         }
         if (r.HasTranslation)
         {
@@ -419,13 +449,48 @@ internal sealed partial class LyricsService
         return ReferenceEquals(lines, r.Lines) ? r : r with { Lines = lines };
     }
 
-    static bool IsTitleLine(string text, string title, string artist)
+    [GeneratedRegex(@"\b(?:feat\.?|ft\.?|featuring)\s+.*$", RegexOptions.IgnoreCase)]
+    private static partial Regex Featuring();
+
+    static bool IsTitleLine(string text, LyricsResult r, NowPlaying? song)
     {
-        static string N(string x) => new string(x.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-        var t = N(LyricsConvert.CleanTitle(title));
-        if (t.Length == 0) return false;
-        var parts = text.Split([" - ", " – ", " — ", "-"], 2, StringSplitOptions.TrimEntries);
-        return parts.Length == 2 && N(LyricsConvert.CleanTitle(parts[0])) == t && N(artist).Length > 0 && N(parts[1]) == N(artist);
+        // Try each separator: the title or artist can itself contain a hyphen.
+        if (text.Length > 512 || text.Trim().Equals(r.Title, StringComparison.OrdinalIgnoreCase) ||
+            text.Trim().Equals(song?.Title, StringComparison.OrdinalIgnoreCase)) return false;
+        for (int i = 1; i < text.Length - 1; i++)
+        {
+            if (text[i] is not ('-' or '–' or '—' or '－' or '|' or '｜')) continue;
+            var left = text[..i];
+            var right = text[(i + 1)..];
+            bool Matches(string t, string a) => (SameName(left, t) && SameName(right, a)) ||
+                (SameName(right, t) && SameName(left, a));
+            if (Matches(r.Title, r.Artist) || (song != null && (song.Title != r.Title || song.Artist != r.Artist) &&
+                Matches(song.Title, song.Artist))) return true;
+        }
+        return false;
+    }
+
+    static bool SameName(string a, string b)
+    {
+        static IEnumerable<string> Names(string s)
+        {
+            s = Featuring().Replace(s.Normalize(NormalizationForm.FormKC).ToLowerInvariant(), "").Replace("&", " and ");
+            foreach (var part in s.Split(['(', ')', '[', ']', '【', '】', ',', '、'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                var name = Regex.Replace(part, @"[^\p{L}\p{N}]+", " ").Trim();
+                if (name.Length > 0) yield return name;
+            }
+        }
+        foreach (var x in Names(a))
+        foreach (var y in Names(b))
+        {
+            if (x.Replace(" ", "") == y.Replace(" ", "")) return true;
+            // Only match whole words and require most of the longer name.
+            var (shorter, longer) = x.Length < y.Length ? (x, y) : (y, x);
+            if (shorter.Length >= 4 && shorter.Length * 3 >= longer.Length * 2 &&
+                (" " + longer + " ").Contains(" " + shorter + " ", StringComparison.Ordinal)) return true;
+        }
+        return false;
     }
 
     // One romanized Korean word: syllables of (consonant) + vowel + (final), as sites write them

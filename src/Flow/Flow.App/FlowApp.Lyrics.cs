@@ -82,7 +82,7 @@ internal sealed partial class FlowApp
     object LyricsMessage(LyricsState state)
     {
         // Keep the original lines so changing credit visibility never needs a new search.
-        var r = state.Result is { } raw ? LyricsService.Clean(raw) : null;
+        var r = state.Result is { } raw ? LyricsService.Clean(raw, Media.Current) : null;
         return new
         {
             type = "lyrics",
@@ -127,7 +127,7 @@ internal sealed partial class FlowApp
     void PushSync(FixSurface fix, int? selected = null)
     {
         fix.UndoOffset = null;
-        var r = _lyrics?.Result is { Synced: true } raw ? LyricsService.Clean(raw) : null;
+        var r = _lyrics?.Result is { Synced: true } raw ? LyricsService.Clean(raw, Media.Current) : null;
         var lines = r?.Lines.Select((l, i) => new { index = i, t = l.T, text = l.Text })
             .Where(l => l.t >= 0 && !string.IsNullOrWhiteSpace(l.text) && l.text != "♪").ToArray() ?? [];
         var pos = Media.PositionNow() + LyricsOffset(_lyricsKey);
@@ -164,7 +164,7 @@ internal sealed partial class FlowApp
                 NudgeOffset(original - before);
                 return;
             case "tapSync" when _lyrics?.Result is { Synced: true } raw:
-                var lines = LyricsService.Clean(raw).Lines;
+                var lines = LyricsService.Clean(raw, Media.Current).Lines;
                 var index = msg.GetProperty("line").GetInt32();
                 if ((uint)index >= (uint)lines.Count || lines[index].T < 0) return;
                 // Anchor to the press, before the WebView message crossed to the UI thread.
@@ -201,7 +201,7 @@ internal sealed partial class FlowApp
         fix.Post(new
         {
             type = "candidates",
-            items = list.OrderByDescending(c => LyricsService.Rank(c, q, 0)).Take(8).Select(c => new
+            items = list.OrderByDescending(c => LyricsService.Rank(c, q, 0)).Take(8).Select(c => LyricsService.Clean(c, song)).Select(c => new
             {
                 source = c.Source.ToString(),
                 sourceName = LyricsSourceInfo.Name(c.Source),
@@ -210,7 +210,7 @@ internal sealed partial class FlowApp
                 artist = c.Artist,
                 first = c.Lines.FirstOrDefault(l => l.Text.Length > 0 && !l.Text.StartsWith('♪'))?.Text ?? "",
                 sync = c.SyncLabel,
-                translation = LyricsService.Clean(c).HasTranslation,
+                translation = c.HasTranslation,
                 match = (int)Math.Round(c.Score * 100),
                 fit = LyricsService.Fit(c, q),
             }).ToArray(),
