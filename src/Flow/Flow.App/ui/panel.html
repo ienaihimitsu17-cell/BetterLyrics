@@ -355,7 +355,7 @@
   const P = flow.player;
   const pan = $('pan');
   const esc = flow.esc;
-  const bgUrl = u => u ? `url('${String(u).replace(/'/g, '%27')}')` : '';
+  const bgUrl = u => u ? esc(`url('${String(u).replace(/'/g, '%27')}')`) : '';
   const big = url => url ? url.replace(/=w\d+-h\d+/, '=w300-h300').replace(/=s\d+/, '=s300') : '';
   flow.mood($('bg'));
   P.bind(document);
@@ -514,7 +514,7 @@
     return `<div class="mixLabel">${label}</div>` + mix.slice(0, limit).map((it, i) => `
       <div class="row mixRow" data-mix="${i}">
         <button class="mixPlay" aria-label="${esc(it.title)} 재생">
-          <span class="th" style="background-image:${esc(bgUrl(it.image))}"></span>
+          <span class="th" style="background-image:${bgUrl(it.image)}"></span>
           <span class="tx"><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></span>
           <span class="d">${esc(it.duration || '')}</span>
         </button>

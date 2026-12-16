@@ -247,12 +247,14 @@ internal abstract partial class WebSurface
 #else
         s.AreDevToolsEnabled = false;
 #endif
-        core.NewWindowRequested += (_, e) => { e.Handled = true; Shell.Open(e.Uri); }; // links open in the browser
+        // The bridge can control the OS. Trust only this surface's bundled document.
+        var url = $"https://flow.ui/{_page}";
+        core.NewWindowRequested += (_, e) => e.Handled = true;
         core.WebMessageReceived += (_, e) =>
         {
             try
             {
-                if (IsClosed) return;
+                if (IsClosed || e.Source != url) return;
                 _firstHang = 0; // the renderer is responding again
                 using var doc = JsonDocument.Parse(e.WebMessageAsJson);
                 var root = doc.RootElement;
@@ -261,7 +263,10 @@ internal abstract partial class WebSurface
                 {
                     case "ready": _pageReady.TrySetResult(); break;
                     case "regions": if (IsShown) ReadRegions(root); break;
-                    case "openUrl": if (root.TryGetProperty("url", out var u) && u.GetString() is { } url && url.StartsWith("https://")) Shell.Open(url); break;
+                    case "openUrl":
+                        if (_page == "settings.html" && root.TryGetProperty("url", out var u) &&
+                            u.GetString() is { } link && CreditLink(link)) Shell.Open(link);
+                        break;
                     default: OnMessage(type, root); break;
                 }
             }
@@ -303,10 +308,10 @@ internal abstract partial class WebSurface
                 _ = LoadAsync(reload: true);
             }
         };
-        var url = $"https://flow.ui/{_page}";
         core.NavigationStarting += (_, e) =>
         {
-            if (e.Uri == url) _navigation = e.NavigationId;
+            if (e.Uri != url) { e.Cancel = true; return; }
+            _navigation = e.NavigationId;
         };
         core.NavigationCompleted += (_, e) =>
         {
@@ -317,6 +322,12 @@ internal abstract partial class WebSurface
         core.Navigate(url);
         await _pageReady.Task;
     }
+
+    internal static bool CreditLink(string url) => url is
+        "https://github.com/jayfunc/BetterLyrics" or
+        "https://github.com/pear-devs/pear-desktop" or
+        "https://github.com/jayfunc/Lyricify-Lyrics-Helper" or
+        "https://fonts.google.com/noto/specimen/Noto+Sans+KR";
 
     protected abstract void OnMessage(string type, JsonElement msg);
     protected virtual void OnPageReady() { }

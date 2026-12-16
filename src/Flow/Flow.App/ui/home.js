@@ -69,7 +69,7 @@
     const [p0, p1, p2] = s?.palette?.length === 3 ? s.palette : ['#E2553F', '#A83273', '#4A2384'];
     const art = s?.art ? `url('${s.art.replace(/'/g, '%27')}') center / cover` : ART;
     const bg = { cover: `linear-gradient(rgba(16,8,20,.25), rgba(16,8,20,.45)), ${art}`, album: `linear-gradient(150deg, ${p0}, ${p1} 55%, ${p2})`, minimal: '#F4F2EE', glass: 'linear-gradient(135deg, rgba(255,255,255,.32), rgba(255,255,255,.08))' };
-    $('#swatches').innerHTML = STYLES.map(([k, n]) => `<button class="sw${state.look.style === k ? ' on' : ''}" data-style="${k}"><span class="chip" style="background:${bg[k]}"></span>${n}</button>`).join('');
+    $('#swatches').innerHTML = STYLES.map(([k, n]) => `<button class="sw${state.look.style === k ? ' on' : ''}" data-style="${k}"><span class="chip" style="background:${flow.esc(bg[k])}"></span>${n}</button>`).join('');
   };
   const renderSizes = () => {
     const btns = $$('#sizes button');
@@ -143,7 +143,7 @@
       let artHtml;
       if (c.art === 'continue') {
         const img = c.image ? `url('${c.image.replace(/'/g, '%27')}')` : ART;
-        artHtml = `<div class="qart cont"><div class="blur" style="background:${img} center / cover"></div><div class="sq" style="background:${img} center / cover"></div><span class="lab">이어서 듣기</span>${playable ? `<span class="pbtn">${playIcon()}</span>` : ''}</div>`;
+        artHtml = `<div class="qart cont"><div class="blur" style="background:${flow.esc(img)} center / cover"></div><div class="sq" style="background:${flow.esc(img)} center / cover"></div><span class="lab">이어서 듣기</span>${playable ? `<span class="pbtn">${playIcon()}</span>` : ''}</div>`;
       } else {
         const kind = String(c.art || 'mix').startsWith('mood-') ? c.art.slice(5) : (c.art || 'mix');
         const key = kind + '|' + (c.playlistId || '');
