@@ -832,11 +832,37 @@ internal abstract partial class WebSurface
         return false;
     }
 
+    int _placementGeneration;
     public void KeepReachable(bool displayChanged = false)
     {
         if (IsClosed || !Screens.Available || IsIconic(Hwnd)) return;
         var r = WindowRect();
-        if (Screens.All().Any(s => CanGrab(r, s.Work))) { ResizeBrowser(); return; }
+        displayChanged |= _placementGeneration != 0 && _placementGeneration != Screens.Generation;
+        _placementGeneration = Screens.Generation;
+        var all = Screens.All();
+        if (displayChanged)
+        {
+            // A deliberate span is valid. A removed display is different from a
+            // free drop: bring the controls back and convert to the new DPI.
+            var visible = all.Count(s => s.Bounds.Left < r.Right && s.Bounds.Right > r.Left &&
+                s.Bounds.Top < r.Bottom && s.Bounds.Bottom > r.Top);
+            if (visible < 2)
+            {
+                var screen = Screens.At(r.Left + r.Width / 2, r.Top + r.Height / 2);
+                var w = screen.Work;
+                var ratio = _browserScale > 0 ? screen.Scale * Zoom / _browserScale : 1;
+                var width = (int)Math.Round(r.Width * ratio);
+                var height = (int)Math.Round(r.Height * ratio);
+                var fitScreen = UserPlaced && _opt.Resizable
+                    ? Placement.At(Math.Clamp(r.Left, w.Left, Math.Max(w.Left, w.Right - width)),
+                        Math.Clamp(r.Top, w.Top, Math.Max(w.Top, w.Bottom - height)), width, height)
+                    : Placement.Fit(w, r.Left, r.Top, width, height);
+                if (!fitScreen.Equals(r)) SetBounds(fitScreen);
+                ResizeBrowser();
+                return;
+            }
+        }
+        if (all.Any(s => CanGrab(r, s.Work))) { ResizeBrowser(); return; }
         // Recover only the position. A user-sized window may span several monitors.
         var fit = Screens.All().Select(s => s.Work).Select(w => Placement.At(
             Math.Clamp(r.Left, w.Left, Math.Max(w.Left, w.Right - r.Width)),

@@ -153,7 +153,10 @@
   const renderMons = () => {
     const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
     if (mons.length < 2) { $('mons').innerHTML = `<div class="single">모니터가 하나예요${mons[0] ? ' (' + flow.esc(mons[0].name) + ')' : ''}. 위젯과 가사가 모두 여기에 떠요.</div>`; return; }
-    const work = S.workMonitor || data.work, game = S.gameMonitor || data.game;
+    const primary = mons.find(m => m.primary)?.device ?? data.work;
+    const other = id => (data.monitors || []).find(m => m.device !== id)?.device;
+    const work = S.workMonitor || (S.gameMonitor === primary ? other(primary) : primary);
+    const game = S.gameMonitor || other(work);
     $('mons').innerHTML = mons.map(m => `<div class="mon${m.device === work ? ' work' : ''}${m.device === game ? ' game' : ''}">
       <div class="box">${m.device === work ? '작업 모니터' : m.device === game ? '게임 모니터' : '　'}<small>${m.w}×${m.h}</small></div><span>${flow.esc(m.name)}${m.primary ? ' · 주' : ''}</span>
       <div class="sw"><button class="${m.device === work ? 'on' : ''}" data-work="${flow.esc(m.device)}">작업</button><button class="g ${m.device === game ? 'on' : ''}" data-game="${flow.esc(m.device)}">게임</button></div></div>`).join('');

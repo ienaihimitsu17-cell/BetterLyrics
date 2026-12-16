@@ -161,8 +161,9 @@ internal static partial class Screens
     {
         var all = All();
         var s = FlowSettings.Current;
-        var work = ByDevice(s.WorkMonitor) ?? Primary();
         var game = ByDevice(s.GameMonitor);
+        var work = ByDevice(s.WorkMonitor) ?? all.FirstOrDefault(x => x.Primary && x != game)
+            ?? all.FirstOrDefault(x => x != game) ?? Primary();
         if (game == null || game.Device == work.Device) game = all.FirstOrDefault(x => x.Device != work.Device) ?? work;
         return (work, game);
     }
