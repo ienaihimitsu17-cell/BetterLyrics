@@ -15,7 +15,6 @@ internal sealed partial class FlowApp
         {
             case "cancelSearch": CancelSearch(Str("page") == "panel"); return true;
             case "search": _ = SearchAsync(Str("q") ?? "", Str("requestId"), Str("page") == "panel"); return true;
-            case "play": _ = Pear.PlayAsync(Str("videoId"), Str("playlistId")); return true;
             case "openList" when Str("browseId") is { Length: > 0 } bid && _home != null:
                 _ = OpenListAsync(_home, bid, Str("title"), Str("playlistId"), Str("continuation"), Str("requestId"));
                 return true;

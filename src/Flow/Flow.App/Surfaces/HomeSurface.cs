@@ -55,6 +55,7 @@ internal sealed class HomeSurface : WebSurface
 
     protected override void OnMessage(string type, JsonElement msg)
     {
+        if (type == "play") { _ = _app.PlayItemAsync(this, msg); return; }
         if (type == "openPanel") { _app.TogglePanel("now", from: this); return; }
         if (_app.HandlePlayback(type, msg) || _app.HandleCommon(type, msg)) return;
         switch (type)

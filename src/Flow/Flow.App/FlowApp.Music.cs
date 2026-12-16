@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Flow.Music;
 using Flow.Services;
 using Flow.Services.Lyrics;
@@ -30,12 +31,23 @@ internal sealed partial class FlowApp
         finally { _loadingFeed = false; }
     }
 
+    int _playRequest;
+
+    public async Task PlayItemAsync(WebSurface sender, JsonElement msg)
+    {
+        string? Id(string key) => msg.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        var request = ++_playRequest;
+        var ok = await Pear.PlayAsync(Id("videoId"), Id("playlistId"));
+        if (request == _playRequest && sender.IsShown && !sender.IsClosed)
+            sender.Post(new { type = "toast", text = ok ? "재생을 요청했어요" : "Pear에 재생을 요청하지 못했어요" });
+    }
+
     async Task FetchFeedAsync()
     {
         var cards = new List<object>();
         var cont = _continueFrom ?? S.LastSong;
         cards.Add(cont != null
-            ? new { id = "continue", title = cont.Title, sub = cont.Artist, image = cont.Image, videoId = cont.VideoId, playlistId = (string?)null, art = "continue" }
+            ? new { id = "continue", title = cont.Title, sub = cont.Artist, image = cont.Image, videoId = (string?)cont.VideoId, playlistId = (string?)null, art = "continue" }
             : new { id = "continue", title = "이어서 듣기", sub = "Pear에서 한 곡 들으면 여기 생겨요", image = (string?)null, videoId = (string?)null, playlistId = (string?)null, art = "continue" });
         cards.Add(new { id = "liked", title = "좋아요 표시한 곡", sub = "누르면 곡 목록 · ▶ 전체 재생", image = (string?)null, videoId = (string?)null, playlistId = (string?)"LM", art = "liked", browseId = "VLLM" });
         var (moodWord, moodQuery) = DateTime.Now.Hour switch

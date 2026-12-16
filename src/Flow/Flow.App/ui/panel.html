@@ -575,19 +575,19 @@
       const b = e.target.closest('[data-c]'); if (!b) return;
       const c = chips[+b.dataset.c];
       if (c.browseId) openList(c.browseId, c.title, c.playlistId);
-      else { flow.send('play', { videoId: c.videoId, playlistId: c.playlistId }); toast(`${c.title} 재생`); }
+      else { flow.send('play', { videoId: c.videoId, playlistId: c.playlistId }); }
     };
   });
 
   // ---------- 둘러보기 ----------
-  let shelvesLoaded = false, items = [];
+  let shelvesLoaded = false, shelfItems = [], libraryItems = [];
   const itemHtml = (it, i) => `<div class="it ${it.kind}" data-i="${i}" aria-label="${esc(it.title)}"><div class="im" style="background-image:${bgUrl(big(it.image))}"></div><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div>`;
-  const keep = it => items.push(it) - 1;
   flow.on('shelves', m => {
+    shelfItems = [];
     $('refresh').classList.remove('spin');
     if (!(m.shelves || []).length) { $('shelves').innerHTML = `<div class="msg">${m.error ? 'Pear에 연결되면 YouTube Music 추천이 여기 떠요.' : '추천이 아직 없어요.'}</div>`; return; }
     shelvesLoaded = true;
-    $('shelves').innerHTML = m.shelves.map(sh => `<div class="shelf"><h3 style="margin-top:14px">${esc(sh.title)}</h3><div class="hrow">${sh.items.map(it => itemHtml(it, keep(it))).join('')}</div></div>`).join('');
+    $('shelves').innerHTML = m.shelves.map(sh => `<div class="shelf"><h3 style="margin-top:14px">${esc(sh.title)}</h3><div class="hrow">${sh.items.map(it => itemHtml(it, shelfItems.push(it) - 1)).join('')}</div></div>`).join('');
     flow.bindShelves($('shelves'));
   });
   $('refresh').addEventListener('click', () => { $('refresh').classList.add('spin'); flow.send('refreshFeed'); });
@@ -596,16 +596,16 @@
     if (it.kind === 'song' || !it.browseId) {
       if (!it.videoId && !it.playlistId) return;
       flow.send('play', { videoId: it.videoId || null, playlistId: it.kind === 'song' ? null : it.playlistId || null });
-      toast(`${it.title} 재생`);
     } else openList(it.browseId, it.title, it.playlistId);
   };
-  document.addEventListener('click', e => { const it = e.target.closest('.it[data-i]'); if (it) clickItem(items[+it.dataset.i]); });
+  document.addEventListener('click', e => { const it = e.target.closest('.it[data-i]'); if (it) clickItem((it.closest('#shelves') ? shelfItems : libraryItems)[+it.dataset.i]); });
 
   // ---------- 내 음악 ----------
   let libraryLoaded = false;
   flow.on('library', m => {
+    libraryItems = [];
     libraryLoaded = !m.error;
-    const grid = list => list.length ? list.map(it => itemHtml(it, keep(it))).join('') : '<div class="msg" style="grid-column:1/-1">없어요.</div>';
+    const grid = list => list.length ? list.map(it => itemHtml(it, libraryItems.push(it) - 1)).join('') : '<div class="msg" style="grid-column:1/-1">없어요.</div>';
     $('playlists').innerHTML = m.error ? '<div class="msg" style="grid-column:1/-1">Pear에 연결되고 로그인돼 있어야 보여요.</div>' : grid(m.playlists || []);
     $('albums').innerHTML = m.error ? '' : grid(m.albums || []);
   });
@@ -620,7 +620,7 @@
     $('allRecent').hidden = recent.length <= 5;
     if (view === 'recent') renderRecent();
   });
-  const playRecent = i => { const it = recent[i]; if (!it) return; flow.send('play', { videoId: it.videoId, playlistId: null }); toast(`${it.title} 재생`); };
+  const playRecent = i => { const it = recent[i]; if (!it) return; flow.send('play', { videoId: it.videoId, playlistId: null }); };
   $('recent').addEventListener('click', e => { const r = e.target.closest('[data-r]'); if (r) playRecent(+r.dataset.r); });
   function renderRecent() { $('vsub').textContent = `${recent.length}곡`; $('vbody').innerHTML = `<div class="rlist">${recent.map(recentRow).join('')}</div>`; }
   $('allRecent').addEventListener('click', () => { view = 'recent'; showView('최근 들은 곡', ''); $('vall').hidden = true; renderRecent(); });
@@ -660,7 +660,7 @@
     $('vsub').textContent = [list.sub, list.items.length ? `${list.items.length}곡${list.next && !list.seen.has(list.next) ? " 이상" : ""}` : ''].filter(Boolean).join(' · ');
   });
   $('vall').addEventListener('click', () => {
-    if (view === 'list' && list?.playlistId) { const it = list.items[0]; flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null }); toast('전체 재생'); }
+    if (view === 'list' && list?.playlistId) { const it = list.items[0]; flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null }); }
   });
   $('allQueue').addEventListener('click', () => { view = 'queue'; showView('이어서 재생', '끌어서 순서 바꾸기 · ×로 빼기'); $('vall').hidden = true; renderQueue(); flow.send('queue'); });
   function renderQueue() { $('vbody').innerHTML = queue.length
@@ -689,7 +689,7 @@
       : `<div class="msg">${m.error ? 'Pear에 연결하지 못했어요.' : '찾는 결과가 없어요.'}</div>`;
   });
   q.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && results[0] && view === 'search') { flow.send('play', { videoId: results[0].videoId || null, playlistId: results[0].playlistId || null }); toast(`${results[0].title} 재생`); }
+    if (e.key === 'Enter' && results[0] && view === 'search') { flow.send('play', { videoId: results[0].videoId || null, playlistId: results[0].playlistId || null }); }
     if (e.key === 'Escape') { e.stopPropagation(); q.value = ''; q.blur(); cancelSearch(); if (view === 'search') closeView(); }
   });
 
@@ -703,9 +703,9 @@
     const rr = e.target.closest('[data-r]');
     if (rr) { playRecent(+rr.dataset.r); return; }
     const lr = e.target.closest('[data-l]');
-    if (lr && list) { const it = list.items[+lr.dataset.l]; flow.send('play', { videoId: it.videoId, playlistId: list.playlistId || null }); toast(`${it.title} 재생`); return; }
+    if (lr && list) { const it = list.items[+lr.dataset.l]; flow.send('play', { videoId: it.videoId, playlistId: list.playlistId || null }); return; }
     const sr = e.target.closest('[data-s]');
-    if (sr) { const it = results[+sr.dataset.s]; flow.send('play', { videoId: it.videoId || null, playlistId: it.playlistId || null }); toast(`${it.title} 재생`); }
+    if (sr) { const it = results[+sr.dataset.s]; flow.send('play', { videoId: it.videoId || null, playlistId: it.playlistId || null }); }
   });
   // drag to reorder the queue
   $('vbody').addEventListener('mousedown', e => {

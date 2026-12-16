@@ -667,6 +667,7 @@ internal sealed class PanelSurface : WebSurface
         int Int(string k) => msg.TryGetProperty(k, out var v) && v.TryGetInt32(out var i) ? i : -1;
         switch (type)
         {
+            case "play": _ = _app.PlayItemAsync(this, msg); return;
             case "dismissFound": _app.DismissFound(); return;
             case "panelTab": Tab = Str("value"); return;
             case "close": Hide(); return;

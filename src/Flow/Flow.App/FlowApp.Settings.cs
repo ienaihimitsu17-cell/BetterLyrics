@@ -131,7 +131,6 @@ internal sealed partial class FlowApp
             case "pearDiscord": _ = SetPearPluginAsync("discord", B(), from); break;
             case "pearCrossfade": _ = SetPearPluginAsync("crossfade", B(), from); break;
             case "toastPosition": S.ToastPosition = E<ToastCorner>(); Toast?.Pop(Screens.Roles().Work, S.ToastPosition); break;
-            case "checkUpdates": S.CheckUpdates = B(); break;
             // 모드 · 배치
             case "autoMode": S.AutoMode = B(); _stableTicks = 0; break;
             case "autoGame": S.AutoGame = B(); break;

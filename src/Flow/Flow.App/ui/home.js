@@ -180,7 +180,6 @@
     if (!it) return;
     flow.send('play', { videoId: it.videoId || null, playlistId: it.playlistId || null });
     q.value = ''; q.blur(); closeResults();
-    toast(`${it.title} 재생`);
   };
   results.addEventListener('click', e => { const r = e.target.closest('.row'); if (r) playItem(items[+r.dataset.i]); });
   q.addEventListener('keydown', e => {
@@ -233,7 +232,6 @@
     if (it.kind === 'song' || (playButton && (it.videoId || it.playlistId)) || !it.browseId) {
       if (!it.videoId && !it.playlistId) return;
       flow.send('play', { videoId: it.videoId || null, playlistId: it.kind === 'song' ? null : it.playlistId || null });
-      toast(`${it.title} 재생`);
     } else openList(it.browseId, it.title, it.playlistId);
   };
 
@@ -277,7 +275,6 @@
     const it = i >= 0 ? list.items[i] : list.items[0];
     if (!it && !list.playlistId) return;
     flow.send('play', { videoId: it?.videoId || null, playlistId: list.playlistId || null });
-    toast(i >= 0 ? `${it.title} 재생` : '전체 재생');
   };
   document.addEventListener('mousedown', e => { if (!e.target.closest('.searchwrap')) closeResults(); });
 
@@ -316,10 +313,9 @@
     const card = e.target.closest('.qcard');
     if (card) {
       // ▶ plays it all; the card itself opens the song list (if it has one)
-      if (card.dataset.browse && !e.target.closest('.pbtn')) { openList(card.dataset.browse, card.title, card.dataset.list); return; }
+      if (card.dataset.browse && !e.target.closest('.pbtn')) { openList(card.dataset.browse, card.ariaLabel, card.dataset.list); return; }
       if (card.dataset.video || card.dataset.list) {
         flow.send('play', { videoId: card.dataset.video || null, playlistId: card.dataset.list || null });
-        toast(`${card.title} 재생`);
       }
       return;
     }
