@@ -47,14 +47,8 @@
       }
       resize.observe(row);
       row.addEventListener('scroll', () => edges(row));
-      rail.addEventListener('wheel', e => {
-        if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-        stop();
-        const dy = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? row.clientWidth : 1);
-        if (dy < 0 ? row.scrollLeft < 1 : row.scrollLeft + row.clientWidth >= row.scrollWidth - 1) return;
-        e.preventDefault();
-        row.scrollLeft += dy;
-      }, { passive: false });
+      // The vertical wheel always scrolls the page; shelves move with the scrollbar and arrows.
+      row.addEventListener('wheel', () => stop(), { passive: true });
 
       let drag, suppress;
       row.addEventListener('pointerdown', e => {
