@@ -5,6 +5,37 @@
   const stop = () => cancelAnimationFrame(frame);
   flow.stopShelves = stop;
   flow.on('visible', m => { if (!m.value) stop(); });
+  // Keep the button (including focus and its visibility observer) alive
+  // when the rows are replaced. A second click supersedes a pending one.
+  flow.bindRefresh = (button, size) => {
+    button.innerHTML = flow.icon('refresh', size, 2.4) + '새로고침';
+    flow.player.watchInView(button);
+    const busy = value => {
+      button.classList.toggle('spin', value);
+      button.setAttribute('aria-busy', String(value));
+    };
+    flow.on('feedBusy', m => busy(m.value));
+    flow.on('visible', m => { if (!m.value) busy(false); });
+    button.addEventListener('click', () => {
+      busy(true);
+      flow.send('refreshFeed');
+    });
+  };
+
+  if (flow.demo) {
+    let rows = [], timer;
+    flow.on('shelves', m => { rows = m.shelves || []; });
+    flow.demoRefresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        flow.emit({ type: 'feedBusy', value: false });
+        flow.emit({ type: 'shelves', shelves: rows.map(r => ({
+          ...r, items: r.items.slice(1).concat(r.items.slice(0, 1)),
+        })) });
+      }, 400);
+    };
+  }
+
   function coast(row, velocity) {
     if (reduced.matches) return;
     const start = performance.now(), left = row.scrollLeft;

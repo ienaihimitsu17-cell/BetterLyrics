@@ -67,7 +67,11 @@
         </div>
       </article>
 
-      <section class="shelves rise" style="--i:2" id="shelves"></section>
+      <section class="shelves rise" style="--i:2">
+        <div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span>
+          <button class="link refresh" id="refreshFeed" aria-label="YouTube Music 추천을 새로 받기"></button></div>
+        <div class="shelves" id="shelves"></div>
+      </section>
 
       <section class="quick rise" style="--i:3">
         <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="lyricsWindow">가사 창 크게 열기 ›</button></div>
@@ -108,7 +112,7 @@
     <div class="slist" id="slist"></div>
   </section>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
 </div>
 <script src="flow.js"></script>
 <script src="player.js"></script>

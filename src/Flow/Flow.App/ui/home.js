@@ -223,14 +223,11 @@
   });
 
   // ---- YouTube Music rows (빠른 선곡, 다시 듣기 …) ----
-  let shelfItems = [], refreshWatch;
+  let shelfItems = [];
+  flow.bindRefresh($('#refreshFeed'), 12);
   const big = url => url ? url.replace(/=w\d+-h\d+/, '=w320-h320').replace(/=s\d+/, '=s320') : '';
-  const renderShelvesLoading = () => {
-    $('#shelves').innerHTML = `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:#5EC8FF"></i>YouTube Music</h2></div><div class="row">${'<div class="skel"></div>'.repeat(5)}</div></div>`;
-  };
-  renderShelvesLoading();
+  $('#shelves').innerHTML = `<div class="shelf"><div class="row">${'<div class="skel"></div>'.repeat(5)}</div></div>`;
   flow.on('shelves', m => {
-    refreshWatch?.disconnect();
     shelfItems = [];
     const colors = ['#5EC8FF', '#FFB36B', '#7EE0A1', '#FF8DC7', '#B48CFF', '#FFD27A'];
     const html = (m.shelves || []).map((sh, k) => `<div class="shelf"><div class="shead"><h2><i class="dot" style="--c:${colors[k % colors.length]}"></i>${flow.esc(sh.title)}</h2></div><div class="row">${
@@ -239,16 +236,8 @@
         const canPlay = it.videoId || it.playlistId;
         return `<div class="it ${it.kind}" data-i="${i}" aria-label="${flow.esc(it.title)}"><div class="im" style="background-image:url('${flow.esc(big(it.image)).replace(/'/g, '%27')}')">${canPlay ? `<span class="pb">${flow.iconFilled('play', 13)}</span>` : ''}</div><b>${flow.esc(it.title)}</b><span>${flow.esc(it.sub)}</span></div>`;
       }).join('')}</div></div>`).join('');
-    const head = `<div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span><button class="link refresh" id="refreshFeed" aria-label="YouTube Music 추천을 새로 받기">${flow.icon('refresh', 12, 2.4)} 새로고침</button></div>`;
-    $('#shelves').innerHTML = html ? head + html : head + `<div class="shelf"><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
+    $('#shelves').innerHTML = html || `<div class="shelf"><p class="empty">${m.error ? 'Pear에 연결되면 YouTube Music 홈의 추천이 여기 떠요.' : '보여 줄 추천이 아직 없어요.'}</p></div>`;
     flow.bindShelves($('#shelves'));
-    refreshWatch = P.watchInView($('#refreshFeed'));
-  });
-  document.addEventListener('click', e => {
-    const r = e.target.closest('#refreshFeed');
-    if (!r) return;
-    r.classList.add('spin');
-    flow.send('refreshFeed');
   });
   const clickItem = (it, playButton) => {
     if (!it) return;
@@ -408,7 +397,7 @@
       if (type === 'like') flow.emit({ type: 'liked', value: !P.liked });
       if (type === 'widgetStyle') flow.emit({ type: 'theme', ...P.theme, style: data.value });
       if (type === 'widgetSize') flow.emit({ type: 'theme', ...P.theme, size: data.value });
-      if (type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['새로 받은 곡'].map((t, i) => shelfItem(t, 'Artist', 'song', i)) }] }), 400);
+      if (type === 'refreshFeed') flow.demoRefresh();
       if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', requestId: data.requestId, browseId: data.browseId, title: data.title, sub: '내 보관함', playlistId: data.playlistId || 'LM',
         items: Array.from({ length: 14 }, (_, i) => ({ title: ['Neon Tide', 'Golden Hour Static', 'Supernova', '밤양갱', 'Revolution'][i % 5] + (i > 4 ? ` ${i}` : ''), sub: ['Lumen', 'Paper Moons', 'aespa', 'BIBI', 'The Score'][i % 5], image: i % 2 ? art : cover2, videoId: 'v' + i, duration: `3:${String(10 + i).padStart(2, '0')}` })) }), 300);
     };

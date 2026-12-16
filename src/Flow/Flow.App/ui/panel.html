@@ -330,7 +330,7 @@
     <button data-tab="browse"><span id="i2"></span>둘러보기</button>
     <button data-tab="mine"><span id="i3"></span>내 음악</button>
   </nav>
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
   <div class="sleepmenu" id="sleepMenu" hidden>
     <b>잠자기 타이머</b>
     <span class="sm-sub">시간이 되면 소리가 천천히 줄고 멈춰요</span>
@@ -459,8 +459,7 @@
   $('shuffle').innerHTML = flow.icon('shuffle', 18, 2, '섞기');
   $('likedIc').innerHTML = flow.iconFilled('heart', 26);
   $('i1').innerHTML = flow.icon('music', 15, 2); $('i2').innerHTML = flow.icon('compass', 15, 2); $('i3').innerHTML = flow.icon('layers', 15, 2);
-  $('refresh').innerHTML = flow.icon('refresh', 13, 2.4) + '새로고침';
-  P.watchInView($('refresh'));
+  flow.bindRefresh($('refresh'), 13);
 
   let toastT = 0;
   const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2200); };
@@ -603,13 +602,11 @@
   const itemHtml = (it, i) => `<div class="it ${it.kind}" data-i="${i}" aria-label="${esc(it.title)}"><div class="im" style="background-image:${bgUrl(big(it.image))}"></div><b>${esc(it.title)}</b><span>${esc(it.sub)}</span></div>`;
   flow.on('shelves', m => {
     shelfItems = [];
-    $('refresh').classList.remove('spin');
     if (!(m.shelves || []).length) { $('shelves').innerHTML = `<div class="msg">${m.error ? 'Pear에 연결되면 YouTube Music 추천이 여기 떠요.' : '추천이 아직 없어요.'}</div>`; return; }
     shelvesLoaded = true;
     $('shelves').innerHTML = m.shelves.map(sh => `<div class="shelf"><h3 style="margin-top:14px">${esc(sh.title)}</h3><div class="hrow">${sh.items.map(it => itemHtml(it, shelfItems.push(it) - 1)).join('')}</div></div>`).join('');
     flow.bindShelves($('shelves'));
   });
-  $('refresh').addEventListener('click', () => { $('refresh').classList.add('spin'); flow.send('refreshFeed'); });
   const clickItem = it => {
     if (!it) return;
     if (it.kind === 'song' || !it.browseId) {
@@ -831,7 +828,8 @@
       if (type === 'queueMove') { const [m] = Q.splice(d.from, 1); Q.splice(Math.min(d.to, Q.length), 0, m); Q = Q.map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
       if (type === 'queueClear') { Q = []; flow.emit({ type: 'queue', items: Q }); }
       if (type === 'queueRemove') { Q = Q.filter(x => x.index !== d.index).map((x, i) => ({ ...x, index: i })); flow.emit({ type: 'queue', items: Q }); }
-      if (type === 'home' || type === 'refreshFeed') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Ditto'].map((t, i) => ({ title: t, sub: 'Artist', kind: 'song', image: [A, B, C][i % 3], videoId: 's' + i })) }, { title: '다시 듣기', items: ['드라이브', '집중 모드', 'Afterglow'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [C, A, B][i], playlistId: 'PL' + i, browseId: 'VLPL' + i })) }] }), 300);
+      if (type === 'refreshFeed') flow.demoRefresh();
+      if (type === 'home') setTimeout(() => flow.emit({ type: 'shelves', shelves: [{ title: '빠른 선곡', items: ['Neon Tide', 'Supernova', '밤양갱', 'Ditto'].map((t, i) => ({ title: t, sub: 'Artist', kind: 'song', image: [A, B, C][i % 3], videoId: 's' + i })) }, { title: '다시 듣기', items: ['드라이브', '집중 모드', 'Afterglow'].map((t, i) => ({ title: t, sub: '재생목록', kind: 'playlist', image: [C, A, B][i], playlistId: 'PL' + i, browseId: 'VLPL' + i })) }] }), 300);
       if (type === 'recognize') { flow.emit({ type: 'recognizing', value: true }); setTimeout(() => { flow.emit({ type: 'recognizing', value: false }); flow.emit({ type: 'found', title: '떠나', artist: 'THAMA', image: A }); }, 300); }
       if (type === 'sleep') flow.emit({ type: 'sleep', on: d.minutes !== 0, endsAt: d.minutes > 0 ? Date.now() + d.minutes * 60000 : null, endOfSong: d.minutes < 0 });
       if (type === 'library') setTimeout(() => flow.emit({ type: 'recent', items: ['밤양갱', 'Ditto', 'Supernova', 'Hype Boy', 'OMG', '떠나', '입장정리'].map((t, i) => ({ title: t, sub: 'Artist', image: [A, B, C][i % 3], videoId: 'h' + i })) }), 150);
