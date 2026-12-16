@@ -344,6 +344,7 @@ internal sealed class PearClient : IPearVolume
             if (FlowSettings.Current.PearToken is { Length: > 0 } again) return again;
             if (DateTime.UtcNow < _unreachableUntil) return null;
             Connection.Authorizing();
+            revision = Connection.Revision;
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) }; // the user answers Pear's dialog
             using var res = await client.PostAsync($"{BaseUrl}/auth/{ClientId}", null);
             if (connection != _connection) return null;

@@ -17,6 +17,9 @@ internal sealed class PearConnection(Func<long>? clock = null,
     long _startingUntil;
     bool _noResponse;
     int _revision;
+    int _inspecting = -1;
+    long _checkedUntil;
+    (bool Running, bool Installed, bool? ApiEnabled) _lastCheck;
     public int Revision => _revision;
     public PearState Current { get; private set; }
     public event Action<PearState>? Changed;
@@ -48,7 +51,8 @@ internal sealed class PearConnection(Func<long>? clock = null,
         ++_revision;
         _startingUntil = launched ? Now + 15000 : 0;
         _noResponse = false;
-        Check();
+        _checkedUntil = 0;
+        Check(inspect?.Invoke() ?? Inspect());
     }
 
     static (bool Running, bool Installed, bool? ApiEnabled) Inspect()
@@ -57,16 +61,20 @@ internal sealed class PearConnection(Func<long>? clock = null,
         return (running, PearProcess.Installed, running ? PearPlugins.ApiEnabled() : null);
     }
 
-    void Check()
+    void Check((bool Running, bool Installed, bool? ApiEnabled) snapshot)
     {
-        var (running, installed, apiEnabled) = inspect?.Invoke() ?? Inspect();
+        var (running, installed, apiEnabled) = snapshot;
         if (!running) Set(installed ? PearState.Stopped : PearState.NotInstalled);
         else if (apiEnabled == false) Set(PearState.ApiDisabled);
         else if (Now < _startingUntil) Set(PearState.Starting);
         else Set(_noResponse ? PearState.Unresponsive : PearState.Checking);
     }
 
-    public void Authorizing() => Set(PearState.Authorizing);
+    public void Authorizing()
+    {
+        ++_revision;
+        Set(PearState.Authorizing);
+    }
 
     public void Response(HttpStatusCode status, bool healthCheck = false, int? ms = null)
     {
@@ -78,11 +86,15 @@ internal sealed class PearConnection(Func<long>? clock = null,
         else if ((int)status is >= 200 and < 300)
         {
             ++_revision;
-            _startingUntil = 0;
+            _startingUntil = _checkedUntil = 0;
             if (ms != null) ResponseMs = ms;
             Set(PearState.Connected);
         }
-        else if (healthCheck) Set(PearState.ApiError);
+        else if (healthCheck)
+        {
+            ++_revision;
+            Set(PearState.ApiError);
+        }
     }
 
     // An older request cannot turn a newer success into a failure. In particular
@@ -91,12 +103,33 @@ internal sealed class PearConnection(Func<long>? clock = null,
     {
         if (revision != _revision) return;
         _noResponse = true;
-        Check();
+        _ = CheckFailureAsync(revision);
+    }
+
+    // A burst of refused API calls needs only one process/config snapshot.
+    async Task CheckFailureAsync(int revision)
+    {
+        if (_inspecting == revision) return;
+        if (Now < _checkedUntil) { Check(_lastCheck); return; }
+        _inspecting = revision;
+        try
+        {
+            var snapshot = inspect != null ? inspect() : await Task.Run(Inspect);
+            if (revision != _revision) return;
+            _lastCheck = snapshot;
+            _checkedUntil = Now + 2000;
+            Check(snapshot);
+        }
+        catch (Exception)
+        {
+            if (revision == _revision) Set(PearState.Unresponsive);
+        }
+        finally { if (_inspecting == revision) _inspecting = -1; }
     }
 
     public void Tick()
     {
-        if (Current == PearState.Starting && Now >= _startingUntil) Check();
+        if (Current == PearState.Starting && Now >= _startingUntil) _ = CheckFailureAsync(_revision);
         if (Stable == Current) return;
         var delay = Current is PearState.Starting or PearState.Checking or PearState.Authorizing ? 3000 : 750;
         if (Now - _since < delay || (Current != PearState.Connected && Now - _first < 3000)) return;
