@@ -24,6 +24,11 @@
     $$('.page').forEach(p => p.classList.toggle('on', p.dataset.page === id));
     requestAnimationFrame(regions);
   };
+  $('#brand').addEventListener('click', () => {
+    go('general');
+    flow.send('settingsPage', { value: page });
+    P.scrollStart([$('.page.on'), $('#nav')]);
+  });
   flow.on('page', m => {
     go(m.value);
     if (m.value === 'connect') $('.page[data-page="connect"]').scrollTop = 0;

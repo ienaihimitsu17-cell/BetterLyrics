@@ -164,6 +164,7 @@
     if (!results.hidden) { results.hidden = true; regions(); }
   };
   const cancelSearch = P.searchBox(q, closeResults, () => {
+    results.classList.remove('returning');
     results.hidden = false;
     results.innerHTML = '<div class="empty">찾는 중…</div>';
     regions();
@@ -284,6 +285,14 @@
   let toastTimer = 0;
   const toast = text => { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2400); };
   flow.on('toast', m => toast(m.text));
+
+  $('#brand').addEventListener('click', () => {
+    results.classList.add('returning');
+    q.value = ''; q.blur(); closeResults();
+    closeList();
+    flow.stopShelves();
+    P.scrollStart($$('.left, .shelf .row'));
+  });
 
   // ---- clicks ----
   const TILE_ACTION = {

@@ -3,6 +3,7 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let frame;
   const stop = () => cancelAnimationFrame(frame);
+  flow.stopShelves = stop;
   flow.on('visible', m => { if (!m.value) stop(); });
   function coast(row, velocity) {
     if (reduced.matches) return;

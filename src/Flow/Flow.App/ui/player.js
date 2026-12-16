@@ -57,6 +57,11 @@
     };
   };
 
+  P.scrollStart = elements => {
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    for (const el of elements) el.scrollTo({ top: 0, left: 0, behavior });
+  };
+
   // Both pages receive search replies, even for queries the user has already dismissed.
   P.searchBox = (input, reset, loading, receive) => {
     let timer, requestId, composing = false;

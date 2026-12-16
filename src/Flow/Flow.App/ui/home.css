@@ -44,9 +44,9 @@
 
 /* ---------- header ---------- */
 .top { height: 86px; flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 24px 0 28px; border-bottom: 1px solid rgba(255,255,255,.07); }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 170px; }
+.brand { justify-content: flex-start; border-radius: 9px; gap: 10px; min-width: 170px; }
 .brand b { display: block; font-size: 18px; font-weight: 900; line-height: 1.1; }
-.brand span { font-size: 11px; color: var(--dim); }
+.brand #greet { font-size: 11px; color: var(--dim); }
 .searchwrap { flex: 1; display: flex; justify-content: center; position: relative; }
 .search {
   width: 100%; max-width: 440px; height: 40px; border-radius: 999px;
@@ -63,6 +63,11 @@ kbd { font: 700 11px 'Noto Sans KR', sans-serif; padding: 3px 8px; border-radius
   padding: 8px; border-radius: 16px;
   background: rgba(30,22,38,.97); box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.12);
   animation: drop .28s var(--spring);
+}
+/* Dismiss immediately for input and playback, but ease out on the way home. */
+.results.returning[hidden] {
+  pointer-events: none; opacity: 0; transform: translateY(-6px) scale(.98);
+  transition: opacity .16s ease, transform .16s ease, display .16s allow-discrete;
 }
 @keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
 .results .row { display: flex; align-items: center; gap: 12px; padding: 7px 9px; border-radius: 10px; cursor: pointer; }

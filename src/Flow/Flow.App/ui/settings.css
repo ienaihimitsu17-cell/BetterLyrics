@@ -18,7 +18,7 @@
 
 /* ---------- side ---------- */
 .side { width: 200px; flex: none; padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; background: rgba(0,0,0,.16); border-right: 1px solid rgba(255,255,255,.06); }
-.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; }
+.brand { flex: none; align-self: flex-start; border-radius: 9px; gap: 10px; padding: 4px 8px; margin-bottom: 12px; }
 .brand img { border-radius: 8px; }
 .brand b { font-size: 17px; font-weight: 900; }
 .nav { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; font-size: 13px; font-weight: 500; color: rgba(255,255,255,.78); justify-content: flex-start; width: 100%; box-sizing: border-box; }
@@ -216,7 +216,7 @@ body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
   :root { --pad: 16px; }
   .side { padding: 12px 8px; }
   #nav { overflow-y: auto; scrollbar-width: thin; }
-  .brand { flex: none; padding-bottom: 10px; }
+  .brand { margin-bottom: 6px; }
   .page { padding: 20px; word-break: keep-all; overflow-wrap: anywhere; }
   .page > * { flex: none; }
   .row, .krow, .tourcard, .btns, .h1row { flex-wrap: wrap; row-gap: 8px; }
@@ -240,6 +240,7 @@ body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
 }
 @media (max-width: 680px) {
   .side { width: 64px; }
+  .brand { align-self: center; }
   .brand, .nav { justify-content: center; padding-inline: 0; }
   .brand b, .nav-label, .first { display: none; }
   .page { padding: 16px; gap: 12px; }
