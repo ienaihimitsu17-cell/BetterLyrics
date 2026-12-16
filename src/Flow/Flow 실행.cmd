@@ -3,12 +3,19 @@ chcp 65001 >nul
 title Flow
 cd /d "%~dp0"
 
-rem 남아 있는 Flow(이전 버전 포함)를 먼저 끕니다. 켜진 채로는 새로 빌드할 수 없어요.
-tasklist /fi "imagename eq Flow.exe" | find /i "Flow.exe" >nul
-if not errorlevel 1 (
-  echo 이전에 켜 둔 Flow를 끄는 중이에요...
-  taskkill /im Flow.exe /f >nul 2>&1
-  timeout /t 1 >nul
+rem 이 폴더에서 빌드한 Flow에만 종료를 요청하고 저장이 끝날 때까지 기다립니다.
+set "FLOW_TARGET=%~dp0Flow.App\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\Flow.exe"
+powershell.exe -NoProfile -NonInteractive -Command ^
+  "$ErrorActionPreference='Stop'; $target=[IO.Path]::GetFullPath($env:FLOW_TARGET);" ^
+  "foreach ($p in @(Get-Process -Name Flow -ErrorAction SilentlyContinue)) {" ^
+  " if ($p.Path -ne $target -or $p.HasExited) {continue};" ^
+  " try { $null=$p.Handle; Start-Process -FilePath $target -ArgumentList '--quit';" ^
+  " if (!$p.WaitForExit(10000) -and $p.Path -eq $target) { $p.Kill(); if (!$p.WaitForExit(3000)) {exit 1} }" ^
+  " } catch {if (!$p.HasExited) {throw}} }"
+if errorlevel 1 (
+  echo 이 폴더의 Flow를 닫은 뒤 다시 실행해 주세요.
+  pause
+  exit /b 1
 )
 
 tasklist /fi "imagename eq BetterLyrics.WinUI3.exe" | find /i "BetterLyrics" >nul

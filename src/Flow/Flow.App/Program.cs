@@ -8,16 +8,31 @@ internal static partial class Program
     /// <summary>Sent to an already running Flow when Flow.exe is started again: "show the main menu".</summary>
     public const uint WM_SHOW_HOME = Native.WM_APP + 7;
 
+    public const uint WM_EXIT_FLOW = Native.WM_APP + 8;
+
     [STAThread]
     static void Main(string[] args)
     {
         using var single = new Mutex(true, @"Local\Flow.SingleInstance", out var first);
+        var quit = args.Contains("--quit");
+        if (first && quit) return;
         if (!first)
         {
             var other = FindWindow("FlowHost", "Flow");
             if (other != 0)
             {
                 GetWindowThreadProcessId(other, out var pid);
+                if (quit)
+                {
+                    try
+                    {
+                        using var target = System.Diagnostics.Process.GetProcessById((int)pid);
+                        if (string.Equals(target.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+                            Native.PostMessage(other, WM_EXIT_FLOW, 0, 0);
+                    }
+                    catch (Exception) { } // already exited or inaccessible
+                    return;
+                }
                 if (pid != 0) AllowSetForegroundWindow(pid);
                 Native.PostMessage(other, WM_SHOW_HOME, 0, 0);
             }
