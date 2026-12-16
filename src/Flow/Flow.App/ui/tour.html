@@ -117,6 +117,7 @@
   $('skip').addEventListener('click', () => flow.send('skip'));
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') flow.send('skip');
+    if (e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.key === 'Enter' || e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
     if (e.key === 'ArrowLeft' && i > 0) show(i - 1);
   });

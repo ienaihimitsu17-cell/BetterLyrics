@@ -139,9 +139,10 @@ internal sealed partial class FlowApp
             case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;
             case "gameMonitor": S.GameMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.WorkMonitor = ""; Arrange(); break;
             case "resetLayout": S.WidgetAnchor = null; S.WidgetRight = S.WidgetBottom = null; S.WidgetWidth = S.WidgetHeight = null; S.SetStripOffset(null); S.StripWidth = 420; S.StripLevel = 0; Arrange(); break;
-            case "saveLayoutB": // the widget and strip positions are saved whenever they are moved; confirm it
-                from.Post(new { type = "toast", text = "지금 위젯과 작업표시줄 가사 위치를 B 배치로 저장했어요" });
-                break;
+            case "saveLayoutB":
+                from.Post(new { type = "toast", text = FlowSettings.SaveNow()
+                    ? "위젯과 작업표시줄 가사 위치를 저장했어요" : "배치를 저장하지 못했어요" });
+                return;
             case "mode": RequestMode(Str()); break;
             case "askMonitor": S.AskMonitor = B(); break;
             // 화면

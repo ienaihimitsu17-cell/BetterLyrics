@@ -32,10 +32,25 @@
   const send = (key, value, extra = {}) => flow.send('set', { key, value, ...extra });
 
   // ---------- toggles and pills ----------
+  const toggleState = (t, on) => {
+    t.classList.toggle('on', on);
+    t.setAttribute('aria-checked', String(on));
+  };
+  const nameControl = (el, role, label) => {
+    el.setAttribute('role', role);
+    el.setAttribute('aria-label', label.trim());
+    el.tabIndex = el.classList.contains('disabled') ? -1 : 0;
+  };
+  $$('.tog[data-key]').forEach(t => nameControl(t, 'switch', t.parentElement.textContent));
+  document.addEventListener('keydown', e => {
+    if (!e.target.matches('.tog') || ![' ', 'Enter'].includes(e.key)) return;
+    e.preventDefault();
+    if (!e.repeat) e.target.click();
+  });
   const fieldOf = el => el.dataset.field || el.dataset.key;
   $$('.tog[data-key]').forEach(t => t.addEventListener('click', () => {
     const on = !t.classList.contains('on');
-    t.classList.toggle('on', on);
+    toggleState(t, on);
     S[fieldOf(t)] = on;
     send(t.dataset.key, on);
   }));
@@ -57,10 +72,29 @@
   let draggingSlider = null;
   const setSlider = (el, v) => {
     const max = +el.dataset.max, f = Math.max(0, Math.min(1, v / max));
+    el.setAttribute('aria-valuenow', v);
+    el.setAttribute('aria-valuetext', Math.round(v) + unit(el.dataset.key));
     el.querySelector('.val').style.width = (f * 100) + '%';
     el.querySelector('.knob').style.left = (f * 100) + '%';
     $(`[data-out="${el.dataset.key}"]`).textContent = Math.round(v) + unit(el.dataset.key);
   };
+  $$('.slider').forEach(el => {
+    const max = +el.dataset.max, key = el.dataset.key;
+    nameControl(el, 'slider', el.previousElementSibling.textContent);
+    el.setAttribute('aria-valuemin', 0);
+    el.setAttribute('aria-valuemax', max);
+    el.addEventListener('keydown', e => {
+      const cur = +el.getAttribute('aria-valuenow');
+      const v = { ArrowLeft: cur - 1, ArrowDown: cur - 1, ArrowRight: cur + 1, ArrowUp: cur + 1,
+        Home: 0, End: max, PageUp: cur + 10, PageDown: cur - 10 }[e.key];
+      if (typeof v !== 'number') return;
+      e.preventDefault();
+      const value = Math.max(0, Math.min(max, v));
+      setSlider(el, value);
+      S[SLIDER_FIELD[key]] = value;
+      send(key, value);
+    });
+  });
   $$('.slider').forEach(el => el.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -100,7 +134,7 @@
     ['A', '감상형', () => `자리 비움 ${S.idleMinutes || 5}분이면 자동`, ['배경화면 가사']],
     ['B', '작업형', () => '평소 · 기본', ['위젯', '작업표시줄 가사']],
     ['C', '게임형', () => '게임 전체화면이면 자동', ['게임 화면 아래 자막', '클릭은 게임으로']],
-    ['D', '숨김', () => ['modeD', 'hideAll'].map(id => hotkeys.find(h => h.id === id && !h.failed)?.keys).filter(Boolean).join(' · ') || '단축키 없음', ['창 없음']],
+    ['D', '숨김', () => ['modeD', 'hideAll'].map(id => hotkeys.find(h => h.id === id && !h.failed)?.keys).filter(Boolean).join(' · ') || '단축키 없음', ['섬은 설정에 따라 표시']],
   ];
   let modesKey, screensKey;
   const renderModes = () => {
@@ -177,13 +211,18 @@
       <span class="hd" aria-label="끌어서 순서 바꾸기">${flow.icon('drag', 14, 2.6)}</span>
       <span class="tx"><b>${flow.esc(s.name)}</b><span>${flow.esc(s.desc)}</span></span>
       <i class="tog${s.on && s.available ? ' on' : ''}${s.available ? '' : ' disabled'}" data-src="${s.id}"></i></div>`).join('');
+    $$('.tog[data-src]').forEach((t, i) => {
+      nameControl(t, 'switch', sources[i].name || sources[i].id);
+      t.setAttribute('aria-disabled', String(!sources[i].available));
+      toggleState(t, t.classList.contains('on'));
+    });
   };
   $('#sources').addEventListener('click', e => {
     const t = e.target.closest('.tog[data-src]');
-    if (!t) return;
+    if (!t || t.classList.contains('disabled')) return;
     const s = sources.find(x => x.id === t.dataset.src);
     s.on = !s.on;
-    t.classList.toggle('on', s.on);
+    toggleState(t, s.on);
     send('lyricsSource', s.on, { source: s.id });
   });
   $('#sources').addEventListener('mousedown', e => {
@@ -391,7 +430,7 @@
     data = m;
     S = m.s || {};
     mode = S.mode || mode;
-    $$('.tog[data-key]').forEach(t => t.classList.toggle('on', !!S[fieldOf(t)]));
+    $$('.tog[data-key]').forEach(t => toggleState(t, !!S[fieldOf(t)]));
     $$('.pills[data-key]').forEach(box => {
       const v = String(S[PILL_FIELD[box.dataset.key]] ?? '');
       box.querySelectorAll('.pill').forEach(p => p.classList.toggle('on', p.dataset.v.toLowerCase() === v.toLowerCase()));

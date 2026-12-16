@@ -318,20 +318,20 @@ internal sealed class FlowSettings
         }
     }
 
-    public static void SaveNow()
+    public static bool SaveNow()
     {
         lock (SaveGate)
         {
             ++_revision;
             _saveTimer?.Dispose();
             _saveTimer = null;
-            Write(Current);
+            return Write(Current);
         }
     }
 
-    static void Write(FlowSettings value)
+    static bool Write(FlowSettings value)
     {
-        if (SaveBlocked) return;
+        if (SaveBlocked) return false;
         try
         {
             var node = JsonSerializer.SerializeToNode(value, Json)!.AsObject();
@@ -340,14 +340,23 @@ internal sealed class FlowSettings
             {
                 if (_plain != value.PearToken)
                 {
-                    _protected = PearSecret.Protect(value.PearToken);
-                    _plain = value.PearToken;
+                    try
+                    {
+                        _protected = PearSecret.Protect(value.PearToken);
+                        _plain = value.PearToken;
+                    }
+                    catch (Exception)
+                    {
+                        _plain = _protected = null;
+                        Log.Write("Pear credential protection failed, saving preferences only");
+                    }
                 }
-                node["PearCredential"] = _protected;
+                if (_protected != null) node["PearCredential"] = _protected;
             }
             FlowPaths.WriteAtomic(FlowPaths.Settings, node.ToJsonString(Json));
+            return true;
         }
-        catch (Exception ex) { Log.Write($"settings save failed: {ex.Message}"); }
+        catch (Exception ex) { Log.Write($"settings save failed: {ex.GetType().Name}"); return false; }
     }
 }
 

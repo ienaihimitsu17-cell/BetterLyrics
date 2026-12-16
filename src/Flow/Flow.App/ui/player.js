@@ -454,9 +454,16 @@
    */
   P.enableKeys = (when = () => true) => {
     P.keysEnabled = true;
+    // Mouse playback controls leave Space on the player. A tabbed-to button
+    // still owns Space and receives its normal keyboard click.
+    document.addEventListener('click', e => {
+      const button = e.target.closest?.('button');
+      if (e.detail && button === document.activeElement && !button.closest('.pc-buttons, [data-pear]')) button.blur();
+    }, true);
     document.addEventListener('keydown', e => {
       if (!when() || e.target.closest?.('.pc-buttons, [data-pear], input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
       const k = e.key;
+      if ((k === ' ' || k === 'Spacebar') && e.target.closest?.('button, select, [role="button"]')) return;
       let done = true;
       if (k === ' ' || k === 'Spacebar') { if (!e.repeat) flow.send('toggle'); }
       else if (k === 'ArrowLeft') { if (e.ctrlKey || e.shiftKey) { if (!e.repeat) flow.send('prev'); } else P.seekTo(P.position() - 5000); }
@@ -466,7 +473,7 @@
       else if (e.code === 'KeyL' && P.song?.isPear && !e.ctrlKey && !e.repeat) flow.send('like');
       else if (e.code === 'KeyM' && !e.ctrlKey && !e.repeat) toggleMute(true);
       else done = false;
-      if (done) e.preventDefault(); // also stops Space from pressing a focused button again
+      if (done) e.preventDefault();
     }, true);
   };
 

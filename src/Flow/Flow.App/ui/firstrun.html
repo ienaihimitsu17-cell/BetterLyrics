@@ -125,7 +125,7 @@
     $('boot').classList.toggle('on', on);
     flow.send('set', { key: 'startWithWindows', value: on });
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && !e.target.closest('button, input, select')) $('go').click(); });
 
   // ---- 1: checks ----
   const mark = (id, v) => {
