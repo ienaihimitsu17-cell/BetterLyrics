@@ -82,15 +82,17 @@
     const mu = ev => {
       window.removeEventListener('mousemove', mm, true);
       window.removeEventListener('mouseup', mu, true);
+      window.removeEventListener('blur', mu);
       el.classList.remove('dragging');
       clearTimeout(timer);
-      const v = at(ev.clientX);
+      const v = ev.type === 'blur' ? last : at(ev.clientX);
       S[SLIDER_FIELD[key]] = v;
       send(key, v);
       draggingSlider = null;
     };
     window.addEventListener('mousemove', mm, true);
     window.addEventListener('mouseup', mu, true);
+    window.addEventListener('blur', mu);
   }));
 
   // ---------- mode cards ----------
@@ -98,18 +100,25 @@
     ['A', '감상형', () => `자리 비움 ${S.idleMinutes || 5}분이면 자동`, ['배경화면 가사']],
     ['B', '작업형', () => '평소 · 기본', ['위젯', '작업표시줄 가사']],
     ['C', '게임형', () => '게임 전체화면이면 자동', ['게임 화면 아래 자막', '클릭은 게임으로']],
-    ['D', '숨김', () => 'Ctrl+Alt+4 · Ctrl+Alt+H', ['창 없음']],
+    ['D', '숨김', () => ['modeD', 'hideAll'].map(id => hotkeys.find(h => h.id === id && !h.failed)?.keys).filter(Boolean).join(' · ') || '단축키 없음', ['창 없음']],
   ];
+  let modesKey, screensKey;
   const renderModes = () => {
+    const key = JSON.stringify([mode, S.idleMinutes, MODES[3][2]()]);
+    if (key === modesKey) return;
+    modesKey = key;
     $('#mcards').innerHTML = MODES.map(([k, n, d, tags]) => `<button class="mc${k === mode ? ' on' : ''}" data-mode="${k}">
       <span class="t"><span class="lt">${k}</span><b>${n}</b><span class="ck">${flow.icon('check', 16, 2.4)}</span></span>
-      <span class="d">${d()}</span><span class="tags">${tags.map(t => `<span>${t}</span>`).join('')}</span></button>`).join('');
+      <span class="d">${flow.esc(d())}</span><span class="tags">${tags.map(t => `<span>${t}</span>`).join('')}</span></button>`).join('');
   };
   $('#mcards').addEventListener('click', e => { const b = e.target.closest('.mc'); if (b) { mode = b.dataset.mode; renderModes(); send('mode', mode); } });
   P.on('modes', m => { mode = m.mode; renderModes(); });
 
   // monitors
   const renderScreens = () => {
+    const key = JSON.stringify([data.monitors, data.work, data.game, S.modeMonitors, S.widgetMonitor, S.stripMonitor, S.workMonitor, S.gameMonitor]);
+    if (key === screensKey) return;
+    screensKey = key;
     const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
     const stacked = mons.some((m, i) => i && m.x < mons[i - 1].x + mons[i - 1].w);
     const pos = i => mons.length === 1 ? '' : stacked || mons.length > 3 ? (i + 1) + '번 · '
@@ -199,10 +208,11 @@
         r.style.transform = shift ? `translateY(${shift}px)` : '';
       });
     };
-    const mu = () => {
+    const mu = ev => {
+      window.removeEventListener('blur', mu);
       window.removeEventListener('mousemove', mm, true);
       window.removeEventListener('mouseup', mu, true);
-      if (to !== from) {
+      if (ev.type === 'mouseup' && to !== from) {
         const [moved] = sources.splice(from, 1);
         sources.splice(to, 0, moved);
         send('lyricsOrder', sources.map(s => s.id));
@@ -211,6 +221,7 @@
     };
     window.addEventListener('mousemove', mm, true);
     window.addEventListener('mouseup', mu, true);
+    window.addEventListener('blur', mu);
   });
 
   // ---------- shortcuts ----------
@@ -375,6 +386,7 @@
   $('#close').addEventListener('click', () => { stopRecording(); flow.send('close'); });
 
   // ---------- data from Flow ----------
+  let dataReady = false;
   flow.on('settings', m => {
     data = m;
     S = m.s || {};
@@ -389,12 +401,18 @@
     showGoff(S.lyricsGlobalOffset);
     $('#idleVal').textContent = S.idleMinutes ?? 5;
     $('#idleLabel').textContent = (S.idleMinutes ?? 5) + '분';
+    // Slider echoes must not replace the focused key button or the row being dragged.
+    if (!dataReady || JSON.stringify(m.hotkeys || []) !== JSON.stringify(hotkeys)) {
+      hotkeys = (m.hotkeys || []).map(h => ({ ...h }));
+      renderKeys();
+    }
     renderModes();
     renderScreens();
-    sources = (m.sources || []).map(s => ({ ...s }));
-    if (!document.querySelector('.src.dragging')) renderSources();
-    hotkeys = (m.hotkeys || []).map(h => ({ ...h }));
-    renderKeys();
+    if (!document.querySelector('.src.dragging') && (!dataReady || JSON.stringify(m.sources || []) !== JSON.stringify(sources))) {
+      sources = (m.sources || []).map(s => ({ ...s }));
+      renderSources();
+    }
+    dataReady = true;
     $('#cached').textContent = (m.cached ?? 0).toLocaleString('ko-KR');
     if (document.activeElement !== port) port.value = S.pearPort ?? 26538;
     $('#ver').textContent = `버전 ${m.version || '0.1.0'} · 개인용 빌드`;

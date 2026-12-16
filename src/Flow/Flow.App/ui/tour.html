@@ -107,8 +107,9 @@
     } else {
       hole.style.display = 'none';
       b.className = 'bubble on center';
-      b.style.left = (W - (b.offsetWidth || 366)) / 2 + 'px';
-      b.style.top = (H - (b.offsetHeight || 170)) / 2 + 'px';
+      const bw = b.offsetWidth || 366, bh = b.offsetHeight || 170;
+      b.style.left = (W - bw) / 2 + 'px';
+      b.style.top = (H - bh) / 2 + 'px';
     }
   };
   const next = () => { if (i < STEPS.length - 1) show(i + 1); else flow.send('done'); };
@@ -121,9 +122,14 @@
   });
   flow.player.on('modes', () => { if (STEPS[i].target === 'modes' && $('bubble').classList.contains('on')) show(i); });
   flow.on('targets', m => { T = m.value || {}; scale = m.scale || 1; });
-  flow.on('start', () => { $('dim').classList.add('on'); requestAnimationFrame(() => show(0)); });
-  flow.player.on('visible', m => { if (!m.value) { $('dim').classList.remove('on'); $('bubble').classList.remove('on'); } });
-  window.addEventListener('resize', () => show(i));
+  let startFrame;
+  flow.on('start', () => {
+    cancelAnimationFrame(startFrame);
+    $('dim').classList.add('on');
+    startFrame = requestAnimationFrame(() => show(0));
+  });
+  flow.player.on('visible', m => { if (!m.value) { cancelAnimationFrame(startFrame); $('dim').classList.remove('on'); $('bubble').classList.remove('on'); } });
+  window.addEventListener('resize', () => { if ($('dim').classList.contains('on')) show(i); });
 
   if (flow.demo) {
     document.body.style.background = 'linear-gradient(135deg, #1d2433, #3a2a55)';

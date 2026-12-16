@@ -195,9 +195,13 @@
     flow.player.regions([[r.left, r.top, r.width, 70]], [...card.querySelectorAll('button, .tog, label')]);
   };
   window.addEventListener('resize', regions);
+  flow.player.on('visible', m => { if (m.value) regions(); });
   card.addEventListener('animationend', e => { if (e.target === card) regions(); });
-  setTimeout(regions, 100);
-  new MutationObserver(() => setTimeout(regions, 350)).observe(card, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+  let regionTimer;
+  new MutationObserver(() => {
+    clearTimeout(regionTimer);
+    regionTimer = setTimeout(regions, 350);
+  }).observe(card, { subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
 
   if (flow.demo) {
     document.body.style.background = '#1b1420';
