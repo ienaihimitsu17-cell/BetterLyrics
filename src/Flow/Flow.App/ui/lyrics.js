@@ -113,7 +113,10 @@
         if (!this.browse) { this.browse = { y: this.docTop(cur) }; stack.classList.add('browsing'); }
         const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * stack.clientHeight : e.deltaY;
         this.browse.y += dy;
-        this.place(this.index, 'scroll');
+        if (!this.scrollFrame) this.scrollFrame = requestAnimationFrame(() => {
+          this.scrollFrame = 0;
+          if (this.browse) this.place(this.index, 'scroll');
+        });
         this.armReturn(2600);
       }, { passive: false });
       stack.addEventListener('mousemove', () => { if (this.browse) this.armReturn(2600); });
@@ -135,6 +138,8 @@
     /** Back to following the song: the view glides to the current line. */
     endBrowse() {
       clearTimeout(this.returnTimer);
+      cancelAnimationFrame(this.scrollFrame);
+      this.scrollFrame = 0;
       if (!this.browse) return;
       this.browse = null;
       this.stack.classList.remove('browsing');

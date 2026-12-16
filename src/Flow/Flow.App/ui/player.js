@@ -186,7 +186,7 @@
   function sync() {
     clearTimeout(lineTimer);
     const pos = songTime();
-    const playing = !!P.song?.playing && P.visible && !atEnd(pos);
+    const playing = !!P.song?.playing && P.visible && !P.covered && !atEnd(pos);
     const rate = P.song?.rate || 1;
     let wait = null;
     for (const e of P.engines) { const w = e.sync(pos, playing, rate); if (w != null) wait = wait == null ? w : Math.min(wait, w); }
@@ -199,7 +199,7 @@
   P.kick = (exact = false) => {
     sync();
     const pos = P.position();
-    const running = P.song?.playing && P.visible && !atEnd(pos);
+    const running = P.song?.playing && P.visible && !P.covered && !atEnd(pos);
     updateClock(pos, exact || !running);
     scheduleClock(running);
   };
@@ -493,7 +493,18 @@
       document.body.classList.toggle('dark', !light);
     };
     P.on('theme', apply);
-    setInterval(apply, 60 * 1000);
+    let timer;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (!P.visible || (P.theme?.appearance || 'auto').toLowerCase() !== 'auto') return;
+      const now = new Date(), boundary = new Date(now);
+      const h = now.getHours();
+      boundary.setHours(h < 7 ? 7 : h < 19 ? 19 : 31, 0, 0, 0);
+      timer = setTimeout(() => { apply(); schedule(); }, boundary - now);
+    };
+    P.on('visible', () => { apply(); schedule(); });
+    P.on('theme', schedule);
+    schedule();
     apply();
   };
 

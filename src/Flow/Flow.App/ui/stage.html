@@ -95,6 +95,11 @@
   flow.on('stageActivity', m => {
     document.body.classList.toggle('covered', m.covered);
     reactive = m.reactive;
+    if (P.covered !== m.covered) {
+      P.covered = m.covered;
+      tick();
+      P.kick(true);
+    }
     if (!reactive && raf) rest();
   });
   function rest() {
@@ -157,7 +162,10 @@
   };
   const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
   P.on('theme', (t, prev) => {
-    if (t.cover !== prev.cover) document.body.dataset.cover = (t.cover || 'cover').toLowerCase();
+    if (t.cover !== prev.cover) {
+      document.body.dataset.cover = (t.cover || 'cover').toLowerCase();
+      tick();
+    }
     if (t.textSize !== prev.textSize || t.align !== prev.align || t.cover !== prev.cover) lyr.configure(cfg());
   });
   P.on('song', m => {
@@ -165,20 +173,25 @@
     $('title').textContent = m.title || '재생 중인 곡 없음';
     $('artist').textContent = m.title ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Pear에서 노래를 틀어 보세요';
   });
+  let minute;
   const tick = () => {
+    clearTimeout(minute);
+    if (!P.visible || P.covered || document.body.dataset.cover !== 'clock') return;
     const d = new Date();
+    minute = setTimeout(tick, 60000 - d.getTime() % 60000);
     $('clk').textContent = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
     $('date').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 ${'일월화수목금토'[d.getDay()]}요일 · ${flow.timeOfDay().name}`;
   };
-  tick();
-  setInterval(tick, 10000);
+
   window.addEventListener('resize', () => { lyr.configure(cfg()); });
   const stage = $('stage');
   P.on('visible', m => {
+    tick();
     document.body.classList.toggle('leaving', !m.value);
     if (m.value) stage.classList.add('ready');
     else if (raf) rest();
   });
+  stage.addEventListener('animationend', e => { if (e.target === stage) stage.classList.remove('intro'); });
   flow.on('intro', () => { stage.classList.add('ready', 'intro'); });
 
   if (flow.demo) {
