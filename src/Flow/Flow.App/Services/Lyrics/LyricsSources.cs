@@ -26,6 +26,20 @@ internal interface ILyricsSource
 /// <summary>Turns the lyric library's parsed data into Flow's lines.</summary>
 internal static partial class LyricsConvert
 {
+    // English phrases often survive verbatim on both sides. Compare Hangul
+    // with competing scripts (especially Han and kana), ignoring ASCII lyrics.
+    internal static bool IsKorean(string text)
+    {
+        int hangul = 0, other = 0;
+        foreach (var ch in text)
+        {
+            if (ch is >= '\uAC00' and <= '\uD7A3' or >= '\u1100' and <= '\u11FF' or >= '\u3131' and <= '\u318E')
+                hangul++;
+            else if (ch > 127 && char.IsLetter(ch)) other++;
+        }
+        return hangul > 0 && hangul >= 2 * other;
+    }
+
     public static List<LyricLine> FromData(LyricsData? data, double? songMs = null, bool timedEnds = false)
     {
         var src = data?.Lines?.Where(l => l != null && !string.IsNullOrWhiteSpace(l.Text)).ToList() ?? [];
@@ -39,7 +53,12 @@ internal static partial class LyricsConvert
                 words = s.Syllables.Where(x => x.Text.Length > 0).Select(x => new LyricWord(x.StartTime, Math.Max(0, x.EndTime - x.StartTime), x.Text)).ToList();
             string? tr = null;
             if (l is IFullLineInfo full && full.Translations is { Count: > 0 } tdict)
-                tr = tdict.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+            {
+                // TTML can have several translations. KRC's sole entry can be
+                // labelled "zh" even when its actual text is Korean.
+                tr = tdict.Count == 1 ? tdict.Values.First() :
+                    tdict.Values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v) && IsKorean(ExternalText.Decode(v)));
+            }
             var nextStart = i + 1 < src.Count ? src[i + 1].StartTime : null;
             var end = l.EndTime ?? nextStart ?? (songMs ?? t + 5000);
             var (side, bg) = DuetInfo(l);
@@ -310,14 +329,8 @@ internal sealed class KugouSource : ILyricsSource
             ct.ThrowIfCancellationRequested();
             Log.Write($"lyrics Kugou: lookup={lookup - searched}ms krc={Environment.TickCount64 - lookup}ms");
             if (string.IsNullOrWhiteSpace(krc)) return null;
+            // KrcParser already attaches type 1 by original line index, before empty rows are removed.
             var lines = LyricsConvert.FromData(KrcParser.Parse(krc), q.DurationMs, timedEnds: true);
-            try
-            {
-                var tr = KrcTranslationParser.GetTranslationFromKrc(krc);
-                if (tr != null && tr.Count == lines.Count)
-                    lines = lines.Select((l, i) => string.IsNullOrWhiteSpace(tr[i]) ? l : l with { Tr = tr[i] }).ToList();
-            }
-            catch (Exception) { }
             return lines.Count == 0 ? null : LyricsConvert.Make(q, Id, r.Hash, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines);
         }, ct);
     }

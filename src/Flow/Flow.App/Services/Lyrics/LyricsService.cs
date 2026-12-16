@@ -389,10 +389,8 @@ internal sealed partial class LyricsService
     [GeneratedRegex(@"^\s*(作词|作詞|作曲|编曲|編曲|词|詞|曲|编|編|混|制作|製作|制作人|製作人|监制|監製|混音|母带|母帶|和声|和聲|吉他|贝斯|鼓|录音|錄音|出品|发行|發行|统筹|策划|企划|OP|SP|Lyricist|Lyrics by|Written by|Composer|Composed by|Music by|Arranger|Arranged by|Producer|Produced by|작사|작곡|편곡|프로듀서)\s*[:：]\s*\S", RegexOptions.IgnoreCase)]
     private static partial Regex Credit();
 
-    /// <summary>
-    /// Drops credit lines ("작사 : …") when the setting says so, and Chinese translations of songs that aren't
-    /// Chinese (Chinese lyric sites add them to Korean, Japanese and English songs; they only get in the way).
-    /// </summary>
+    // This path also handles cached results and manual picks. Keep the original
+    // timing and romanization separate from the translation policy.
     internal static LyricsResult Clean(LyricsResult r)
     {
         var lines = r.Lines;
@@ -403,12 +401,21 @@ internal sealed partial class LyricsService
                 !(Credit().IsMatch(l.Text) || (i < 5 && IsTitleLine(l.Text, r.Title, r.Artist)))).ToList();
             if (kept.Count > 0) lines = kept;
         }
-        if (!IsChinese(lines.Select(l => l.Text)))
-            lines = lines.Select(l => l.Tr != null && IsChinese([l.Tr]) ? l with { Tr = null } : l).ToList();
-        // a "translation" that is only the lyrics in Latin letters (romanized Korean/Japanese) is not wanted either
-        var korean = lines.Any(l => HasHangul(l.Text));
-        if ((korean || lines.Any(l => HasKana(l.Text))) && lines.Any(l => l.Tr != null) && LooksRomanized(lines.Select(l => l.Tr ?? ""), korean))
-            lines = lines.Select(l => l with { Tr = null }).ToList();
+        if (r.HasTranslation)
+        {
+            // Count vocal lines, not letters: a long English hook should not
+            // turn a Korean song into one that needs translation.
+            int vocal = 0, korean = 0;
+            foreach (var line in lines)
+            {
+                if (!line.Text.Any(char.IsLetter) || Credit().IsMatch(line.Text)) continue;
+                vocal++;
+                if (LyricsConvert.IsKorean(line.Text)) korean++;
+            }
+            var koreanSong = vocal > 0 && korean * 2 >= vocal;
+            lines = lines.Select(l => l.Tr != null && (koreanSong || LyricsConvert.IsKorean(l.Text) ||
+                !LyricsConvert.IsKorean(l.Tr)) ? l with { Tr = null } : l).ToList();
+        }
         return ReferenceEquals(lines, r.Lines) ? r : r with { Lines = lines };
     }
 
@@ -482,20 +489,6 @@ internal sealed partial class LyricsService
         if (HasHangul(who)) return r.Lines.Any(l => HasHangul(l.Text)) ? 25 : -40;
         if (HasKana(who)) return r.Lines.Any(l => HasKana(l.Text) || l.Text.Any(ch => ch is >= '\u4E00' and <= '\u9FFF')) ? 25 : -40;
         return 0;
-    }
-
-    /// <summary>Mostly Chinese characters, with no Korean or Japanese kana.</summary>
-    internal static bool IsChinese(IEnumerable<string> texts)
-    {
-        int han = 0, other = 0;
-        foreach (var t in texts)
-            foreach (var ch in t)
-            {
-                if (ch is >= '\u4E00' and <= '\u9FFF' or >= '\u3400' and <= '\u4DBF') han++;
-                else if (ch is >= '\uAC00' and <= '\uD7A3' or >= '\u1100' and <= '\u11FF' or >= '\u3040' and <= '\u30FF') other += 3; // Hangul, kana
-                else if (char.IsLetter(ch)) other++;
-            }
-        return han > 0 && han >= other;
     }
 
     // ---------------------------------------------------------------- disk cache

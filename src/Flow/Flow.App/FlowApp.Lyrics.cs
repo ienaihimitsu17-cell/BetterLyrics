@@ -210,7 +210,7 @@ internal sealed partial class FlowApp
                 artist = c.Artist,
                 first = c.Lines.FirstOrDefault(l => l.Text.Length > 0 && !l.Text.StartsWith('♪'))?.Text ?? "",
                 sync = c.SyncLabel,
-                translation = c.Lines.Any(l => l.Tr != null) && (LyricsService.IsChinese(c.Lines.Select(l => l.Text)) || c.Lines.Any(l => l.Tr != null && !LyricsService.IsChinese([l.Tr]))),
+                translation = LyricsService.Clean(c).HasTranslation,
                 match = (int)Math.Round(c.Score * 100),
                 fit = LyricsService.Fit(c, q),
             }).ToArray(),
