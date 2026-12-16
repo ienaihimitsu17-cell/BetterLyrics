@@ -15,7 +15,7 @@ internal sealed class PearClient : IPearVolume
     public PearConnection Connection { get; } = new();
 
     const string ClientId = "Flow";
-    readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    readonly HttpClient _http = PearTransport.Create(20);
     readonly SemaphoreSlim _authLock = new(1, 1);
     // Pear resolves every outstanding search listener with the first IPC reply.
     // Let an issued search finish even if its page has moved on.
@@ -391,7 +391,7 @@ internal sealed class PearClient : IPearVolume
             if (DateTime.UtcNow < _unreachableUntil) return null;
             Connection.Authorizing();
             revision = Connection.Revision;
-            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(2) }; // the user answers Pear's dialog
+            using var client = PearTransport.Create(120); // the user answers Pear's dialog
             using var res = await client.PostAsync($"{BaseUrl}/auth/{ClientId}", null);
             if (connection != _connection) return null;
             if (!res.IsSuccessStatusCode)
