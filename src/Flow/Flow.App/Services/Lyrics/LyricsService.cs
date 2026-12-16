@@ -48,7 +48,7 @@ internal sealed partial class LyricsService
     {
         _offsetSave?.Dispose();
         _offsetSave = null;
-        try { File.WriteAllText(PrefsPath, JsonSerializer.Serialize(_prefs, Json)); }
+        try { FlowPaths.WriteAtomic(PrefsPath, JsonSerializer.Serialize(_prefs, Json)); }
         catch (Exception ex) { Log.Write($"lyrics prefs save failed: {ex.Message}"); }
     }
 
@@ -194,7 +194,7 @@ internal sealed partial class LyricsService
             var jobs = search ?? new Search();
             using var registration = search == null ? ct.Register(jobs.Cancel) : default;
             var q = Query(song);
-            if (pick != null && await FromPickAsync(q, ct) is { } picked) return new LyricsState(q.Key, picked, "ok");
+            if (pick != null && await FromPickAsync(q, pick, ct) is { } picked) return new LyricsState(q.Key, picked, "ok");
             if (!jobs.Fresh && FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached && !IsRomanized(cached, q))
                 return new LyricsState(q.Key, cached, "ok");
             if (predicted) await Task.Delay(200, ct);
@@ -337,9 +337,14 @@ internal sealed partial class LyricsService
         }
         var chosen = _candidates.TryGetValue(song.RecordingKey, out var list) ? list.FirstOrDefault(r => r.Source.ToString() == source && r.CandidateId == candidateId) : null;
         if (chosen == null) return LyricsState.None(key);
+        try { FlowPaths.WriteAtomic(PickFile(key), JsonSerializer.Serialize(chosen, Json)); }
+        catch (Exception ex)
+        {
+            Log.Write($"lyrics pick save failed: {ex.Message}");
+            return LyricsState.None(key);
+        }
         _prefs.Picks[key] = $"{source}|{candidateId}";
         SavePrefs();
-        WritePick(chosen);
         return new LyricsState(key, chosen, "ok");
     }
 
@@ -356,12 +361,16 @@ internal sealed partial class LyricsService
         }
     }
 
-    static async Task<LyricsResult?> FromPickAsync(SongQuery q, CancellationToken ct)
+    static async Task<LyricsResult?> FromPickAsync(SongQuery q, string pick, CancellationToken ct)
     {
         var path = PickFile(q.Key);
         if (File.Exists(path))
         {
-            try { return JsonSerializer.Deserialize<LyricsResult>(await File.ReadAllTextAsync(path, ct)); }
+            try
+            {
+                var r = JsonSerializer.Deserialize<LyricsResult>(await File.ReadAllTextAsync(path, ct));
+                if (r?.Key == q.Key && $"{r.Source}|{r.CandidateId}" == pick) return r;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
         return null;
@@ -511,11 +520,6 @@ internal sealed partial class LyricsService
         }
         catch (Exception ex) { Log.Write($"lyrics cache write failed: {ex.Message}"); }
         finally { if (tmp != null) try { File.Delete(tmp); } catch (Exception) { } }
-    }
-
-    static void WritePick(LyricsResult r)
-    {
-        try { File.WriteAllText(PickFile(r.Key), JsonSerializer.Serialize(r, Json)); } catch (Exception) { }
     }
 
     public static int CachedCount()

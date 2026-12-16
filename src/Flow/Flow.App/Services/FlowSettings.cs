@@ -10,6 +10,17 @@ internal static class FlowPaths
     public static string Root { get; } = Directory.CreateDirectory(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Flow")).FullName;
 
+    public static void WriteAtomic(string path, string text)
+    {
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, text);
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally { try { File.Delete(tmp); } catch (IOException) { } }
+    }
+
     public static string Settings => Path.Combine(Root, "settings.json");
     public static string WebData => Path.Combine(Root, "WebView2");
     public static string Logs => Directory.CreateDirectory(Path.Combine(Root, "logs")).FullName;
@@ -238,13 +249,32 @@ internal sealed class FlowSettings
     static Timer? _saveTimer;
     static readonly object SaveGate = new();
 
-    /// <summary>Saves shortly after the last change, so dragging or scrolling doesn't write every frame.</summary>
+    static int _revision;
+
+    // The timer must never enumerate a collection the UI can still change.
+    FlowSettings Snapshot()
+    {
+        var copy = (FlowSettings)MemberwiseClone();
+        copy.ModeMonitors = new(ModeMonitors);
+        copy.Hotkeys = new(Hotkeys);
+        copy.LyricsEnabled = new(LyricsEnabled);
+        copy.LyricsOrder = [.. LyricsOrder];
+        copy.RecentSongs = [.. RecentSongs];
+        return copy;
+    }
+
     public static void Save()
     {
+        var copy = Current.Snapshot();
         lock (SaveGate)
         {
+            var revision = ++_revision;
             _saveTimer?.Dispose();
-            _saveTimer = new Timer(_ => SaveNow(), null, 400, Timeout.Infinite);
+            _saveTimer = new Timer(_ =>
+            {
+                lock (SaveGate)
+                    if (revision == _revision) Write(copy);
+            }, null, 400, Timeout.Infinite);
         }
     }
 
@@ -252,14 +282,17 @@ internal sealed class FlowSettings
     {
         lock (SaveGate)
         {
-            try
-            {
-                var tmp = FlowPaths.Settings + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
-                File.Move(tmp, FlowPaths.Settings, overwrite: true);
-            }
-            catch (Exception ex) { Log.Write($"settings save failed: {ex.Message}"); }
+            ++_revision;
+            _saveTimer?.Dispose();
+            _saveTimer = null;
+            Write(Current);
         }
+    }
+
+    static void Write(FlowSettings value)
+    {
+        try { FlowPaths.WriteAtomic(FlowPaths.Settings, JsonSerializer.Serialize(value, Json)); }
+        catch (Exception ex) { Log.Write($"settings save failed: {ex.Message}"); }
     }
 }
 
