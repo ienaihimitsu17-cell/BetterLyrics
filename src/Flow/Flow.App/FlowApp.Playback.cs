@@ -19,6 +19,8 @@ internal sealed partial class FlowApp
         public bool UpNextBusy, UpNextShown;
         public NextBanner? Banner;
         public PearClient.SongRef? Info;
+        public Task<PearClient.WatchInfo?>? Watch;
+        public Task<List<Music.MusicItem>>? Radio;
         public Artwork? Sharp;
     }
 

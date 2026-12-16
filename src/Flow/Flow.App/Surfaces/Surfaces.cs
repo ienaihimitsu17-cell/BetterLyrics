@@ -672,6 +672,9 @@ internal sealed class PanelSurface : WebSurface
             case "close": Hide(); return;
             case "openList" when Str("browseId") is { Length: > 0 } bid: _ = _app.OpenListAsync(this, bid, Str("title"), Str("playlistId"), Str("continuation"), Str("requestId")); return;
             case "queue": _ = _app.SendQueueAsync(this); return;
+            case "queueAdd" when Str("videoId") is { Length: > 0 } id:
+                _ = _app.QueueActionAsync(this, () => _app.Pear.AddToQueueAsync(id), "대기열에 추가 요청을 보냈어요");
+                return;
             case "queuePlay": _ = _app.QueueActionAsync(this, () => _app.Pear.PlayQueueIndexAsync(Int("index"))); return;
             case "queueMove": _ = _app.QueueActionAsync(this, () => _app.Pear.MoveInQueueAsync(Int("from"), Int("to"))); return;
             case "queueRemove": _ = _app.QueueActionAsync(this, () => _app.Pear.RemoveFromQueueAsync(Int("index"))); return;

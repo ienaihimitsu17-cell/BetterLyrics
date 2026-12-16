@@ -172,24 +172,67 @@ internal sealed partial class FlowApp
 
     bool _editingQueue;
 
+    Task<PearClient.WatchInfo?> WatchAsync(TrackContext track, string id) =>
+        track.Watch ??= Pear.WatchNextAsync(id);
+
+    // Pear's signed-in next page can supply a better seed than the generic
+    // song radio. Neither is a promise about the live player queue.
+    async Task<List<MusicItem>> LoadRadioAsync(TrackContext track, string id, string? preview)
+    {
+        try
+        {
+            var watch = await WatchAsync(track, id);
+            if (watch == null || !Current(track)) return [];
+            var playlist = preview ?? watch.Preview ?? "RDAMVM" + id;
+            var rows = await Pear.RadioAsync(id, playlist, watch.Direct, track.Lifetime.Token);
+            if (!Current(track)) return [];
+            Log.Write($"queue: radio via {(watch.Direct ? "web" : "Pear")} preview={preview != null || watch.Preview != null} rows={rows.Count}");
+            return rows;
+        }
+        catch (OperationCanceledException) { return []; }
+        catch (Exception) { Log.Write("queue: radio unavailable"); return []; }
+    }
+
     public async Task SendQueueAsync(WebSurface to)
     {
         if (_editingQueue) return;
         var track = _track;
         var request = ++track.QueueRequest;
-        var q = await Pear.QueueAsync(Media.Current.VideoId);
-        if (!to.IsShown || !Current(track) || request != track.QueueRequest) return;
+        var now = Media.Current;
+        bool Live() => to.IsShown && Current(track) && request == track.QueueRequest;
+        var info = await Pear.QueueInfoAsync(now.VideoId);
+        if (!Live()) return;
+        var q = info?.Items ?? [];
         PrefetchLyrics(QueuedNext(q));
+
+        // Queue edits and tab changes re-filter the same result. Keep suggestions
+        // out of the physical index space used to move, play and remove rows.
+        Task<List<MusicItem>>? radio = null;
+        if (info is { AutoPlaying: true } && now.IsPear && now.VideoId is { Length: > 0 } id &&
+            q.FirstOrDefault(i => i.IsCurrent)?.VideoId == id)
+        {
+            radio = info.Automix != null ? Task.FromResult(info.Automix)
+                : track.Radio ??= LoadRadioAsync(track, id, info.Preview);
+        }
         to.Post(new
         {
-            type = "queue",
-            error = q == null,
-            items = (q ?? []).Select(i => new
+            type = "queue", playback = track.Playback, request,
+            error = info == null, loading = radio is { IsCompleted: false },
+            items = q.Select(i => new
             {
                 title = i.Title, sub = i.Artist, image = i.ThumbnailUrl, videoId = i.VideoId, duration = i.Duration,
                 index = i.QueueIndex, current = i.IsCurrent,
             }).ToArray(),
         });
+        if (radio == null) return;
+        var rows = await radio;
+        if (!Live()) return;
+        var seen = q.Select(i => i.VideoId).ToHashSet();
+        var items = rows.Where(i => !i.IsCurrent && !string.IsNullOrWhiteSpace(i.VideoId) &&
+                !string.IsNullOrWhiteSpace(i.Title) && seen.Add(i.VideoId))
+            .Take(12).Select(i => new { title = i.Title, sub = i.Artist, image = i.ThumbnailUrl,
+                videoId = i.VideoId, duration = i.Duration }).ToArray();
+        to.Post(new { type = "automix", playback = track.Playback, request, suggested = info!.Automix == null, items });
     }
 
     public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action, string? success = null)
@@ -230,7 +273,7 @@ internal sealed partial class FlowApp
         };
         try
         {
-            if (await Pear.WatchNextAsync(song.VideoId) is { } wn)
+            if (await WatchAsync(track, song.VideoId) is { } wn)
             {
                 if (wn.Artist != null) chips.Add(new { kind = "artist", title = $"{LyricsConvert.MainArtist(now.Artist)} 노래", image = song.Image, videoId = (string?)null, playlistId = (string?)null, browseId = (string?)wn.Artist });
                 if (wn.Related != null) chips.Add(new { kind = "related", title = "관련 음악", image = song.Image, videoId = (string?)null, playlistId = (string?)null, browseId = (string?)wn.Related });

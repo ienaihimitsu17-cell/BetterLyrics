@@ -170,7 +170,8 @@ internal sealed partial class FlowApp
         var ui = TaskScheduler.FromCurrentSynchronizationContext();
         Task<T> OnUi<T>(Func<Task<T>> work) =>
             Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.None, ui).Unwrap();
-        Services.Lyrics.YouTubeMusicSource.LyricsPageId = id => OnUi(() => Pear.LyricsPageIdAsync(id));
+        Services.Lyrics.YouTubeMusicSource.LyricsPageId = id => OnUi(async () =>
+            id == Media.Current.VideoId ? (await WatchAsync(_track, id))?.Lyrics : await Pear.LyricsPageIdAsync(id));
         Services.Lyrics.YouTubeMusicSource.BrowseThroughPear = id => OnUi(() => Pear.BrowseRawAsync(id));
 
         Log.Write(PearPlugins.VolumeReport());
