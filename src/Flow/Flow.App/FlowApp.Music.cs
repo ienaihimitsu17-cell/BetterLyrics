@@ -279,9 +279,25 @@ internal sealed partial class FlowApp
         });
     }
 
-    public async Task SearchAsync(string query, string? requestId = null)
+    // Each search box has one pending query. Neither box supersedes the other
+    // or the independent home recommendation request.
+    readonly Dictionary<bool, CancellationTokenSource> _searches = new();
+
+    void CancelSearch(bool panel)
     {
-        var page = string.IsNullOrWhiteSpace(query) ? null : await Pear.SearchAsync(query);
+        if (_searches.Remove(panel, out var previous)) previous.Cancel();
+    }
+
+    public async Task SearchAsync(string query, string? requestId = null, bool panel = false)
+    {
+        CancelSearch(panel);
+        if (string.IsNullOrWhiteSpace(query)) return;
+        using var search = _searches[panel] = new CancellationTokenSource();
+        MusicPage? page;
+        try { page = await Pear.SearchAsync(query, ct: search.Token); }
+        catch (OperationCanceledException) when (search.IsCancellationRequested) { return; }
+        finally { if (!search.IsCancellationRequested) _searches.Remove(panel); }
+        if (search.IsCancellationRequested) return;
         var items = page?.Shelves.SelectMany(s => s.Items)
             .Where(i => i.CanPlay)
             .Take(12)
@@ -297,7 +313,7 @@ internal sealed partial class FlowApp
             })
             .ToArray() ?? [];
         // Home and panel can search for the same text concurrently. Only the requesting page accepts the reply.
-        var reply = new { type = "results", requestId, query, items, error = page == null && !string.IsNullOrWhiteSpace(query) };
+        var reply = new { type = "results", requestId, query, items, error = page == null };
         _home?.Post(reply);
         _panel?.Post(reply);
     }

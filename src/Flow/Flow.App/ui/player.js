@@ -60,7 +60,11 @@
   // Both pages receive search replies, even for queries the user has already dismissed.
   P.searchBox = (input, reset, loading, receive) => {
     let timer, requestId, composing = false;
-    const cancel = () => { clearTimeout(timer); requestId = null; };
+    const cancel = () => {
+      clearTimeout(timer);
+      if (requestId) flow.send('cancelSearch', { page });
+      requestId = null;
+    };
     input.addEventListener('compositionstart', () => { composing = true; });
     input.addEventListener('compositionend', () => { composing = false; });
     input.addEventListener('keydown', e => {
@@ -75,7 +79,7 @@
       timer = setTimeout(() => {
         loading(q);
         requestId = crypto.randomUUID();
-        flow.send('search', { q, requestId });
+        flow.send('search', { page, q, requestId });
       }, 280);
     });
     flow.on('results', m => {

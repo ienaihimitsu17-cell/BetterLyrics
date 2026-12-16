@@ -122,12 +122,18 @@ internal sealed class PearClient : IPearVolume
     public async Task<SongRef?> CurrentSongAsync() => await GetJsonAsync("/api/v1/song-info") is { } r ? ReadSong(r) : null;
     public async Task<SongRef?> NextSongAsync() => await GetJsonAsync("/api/v1/queue/next") is { } r ? ReadSong(r) : null;
 
-    public async Task<MusicPage?> SearchAsync(string query, string? filterParams = null)
+    public async Task<MusicPage?> SearchAsync(string query, string? filterParams = null, CancellationToken ct = default)
     {
         var body = new Dictionary<string, string> { ["query"] = query.Trim() };
         if (!string.IsNullOrEmpty(filterParams)) body["params"] = filterParams;
-        await _searchLock.WaitAsync();
-        try { return await PostJsonAsync("/api/v1/search", body) is { } r ? YtMusicParser.ParsePage(r) : null; }
+        await _searchLock.WaitAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var reply = await PostJsonAsync("/api/v1/search", body);
+            ct.ThrowIfCancellationRequested();
+            return reply is { } r ? YtMusicParser.ParsePage(r) : null;
+        }
         finally { _searchLock.Release(); }
     }
 
