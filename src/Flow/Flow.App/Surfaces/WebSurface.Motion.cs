@@ -69,7 +69,13 @@ internal abstract partial class WebSurface
                     last = r;
                     previous = p;
                 }
-                if (t >= 1) motion.Stopped = true;
+                if (t >= 1)
+                {
+                    motion.Stopped = true;
+                    // Followers track the moving edge until the leader has settled.
+                    // Recheck available space even if rounding skipped the last frame.
+                    if (partner == null) OnBoundsChanged();
+                }
             }
             finally { Volatile.Write(ref pending, 0); }
         }

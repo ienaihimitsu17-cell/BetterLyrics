@@ -97,6 +97,7 @@ internal abstract partial class WebSurface
     bool _settingBounds;
     bool Movable => _opt.AppWindow || _opt.Resizable;
     internal bool MovingWindow => _movingWindow;
+    internal bool UserPlaced { get; private set; }
     bool _movingWindow;
     public bool IntroPending => _firstMessage != null;
     nint _parent;
@@ -791,16 +792,50 @@ internal abstract partial class WebSurface
         return Placement.Fit(work, r.Left, r.Top, r.Width, r.Height);
     }
 
-    public void KeepReachable()
+    // In CSS coordinates, find a usable patch of HTCAPTION. A corner of
+    // a button or the resize border alone cannot bring a window back.
+    bool CanGrab(Native.RECT r, Native.RECT work)
+    {
+        var sc = (float)CssScale;
+        var edge = _opt.Resizable ? (float)(6 * Scale) / sc : 0;
+        var client = new RectangleF(edge, edge, r.Width / sc - edge * 2, r.Height / sc - edge * 2);
+        var visible = RectangleF.Intersect(client, new RectangleF((work.Left - r.Left) / sc,
+            (work.Top - r.Top) / sc, work.Width / sc, work.Height / sc));
+        if (visible.Width < 32 || visible.Height < 12) return false;
+        // Regions are not available until the page has been shown.
+        if (_drag.Length == 0) return visible.Top + 12 <= 48;
+        foreach (var drag in _drag)
+        {
+            var area = RectangleF.Intersect(visible, drag);
+            if (area.Width < 32 || area.Height < 12) continue;
+            var holes = _noDrag.Where(area.IntersectsWith).ToArray();
+            // A free rectangle can slide up and left until it hits an edge.
+            foreach (var x in holes.Select(h => h.Right).Prepend(area.Left))
+            foreach (var y in holes.Select(h => h.Bottom).Prepend(area.Top))
+            {
+                if (x + 32 > area.Right || y + 12 > area.Bottom) continue;
+                var grab = new RectangleF(x, y, 32, 12);
+                if (!holes.Any(grab.IntersectsWith)) return true;
+            }
+        }
+        return false;
+    }
+
+    public void KeepReachable(bool displayChanged = false)
     {
         if (IsClosed || !Screens.Available || IsIconic(Hwnd)) return;
         var r = WindowRect();
-        var fit = FitWindow(r);
+        if (Screens.All().Any(s => CanGrab(r, s.Work))) { ResizeBrowser(); return; }
+        // Recover only the position. A user-sized window may span several monitors.
+        var fit = Screens.All().Select(s => s.Work).Select(w => Placement.At(
+            Math.Clamp(r.Left, w.Left, Math.Max(w.Left, w.Right - r.Width)),
+            Math.Clamp(r.Top, w.Top, Math.Max(w.Top, w.Bottom - r.Height)), r.Width, r.Height))
+            .MinBy(p => Math.Abs(p.Left - r.Left) + Math.Abs(p.Top - r.Top));
         if (fit.Equals(r)) ResizeBrowser();
-        // There is no visible path back from a disconnected monitor.
-        else if (Screens.All().Any(s => s.Bounds.Left < r.Right && s.Bounds.Right > r.Left &&
-            s.Bounds.Top < r.Bottom && s.Bounds.Bottom > r.Top)) GlideTo(fit);
-        else SetBounds(fit);
+        // A disconnected monitor has no visible path back.
+        else if (displayChanged && !Screens.All().Any(s => s.Bounds.Left < r.Right && s.Bounds.Right > r.Left &&
+            s.Bounds.Top < r.Bottom && s.Bounds.Bottom > r.Top)) SetBounds(fit);
+        else GlideTo(fit);
     }
 
     public void CancelDisplayDrag()
@@ -851,7 +886,12 @@ internal abstract partial class WebSurface
             case 0x02E0: // WM_DPICHANGED
                 if (_settingBounds) return true;
                 if (Movable && lParam != 0 && Screens.Available && !IsIconic(Hwnd))
-                    SetBounds(FitWindow(Marshal.PtrToStructure<Native.RECT>(lParam)));
+                {
+                    var suggested = Marshal.PtrToStructure<Native.RECT>(lParam);
+                    // WM_EXITSIZEMOVE will check the final drop, even across mixed DPI.
+                    SetBounds(MovingWindow || UserPlaced ? suggested : FitWindow(suggested));
+                    if (!MovingWindow && UserPlaced) KeepReachable();
+                }
                 else
                 {
                     // The shell may deliver this before WM_SETTINGCHANGE. Recheck the
@@ -905,6 +945,7 @@ internal abstract partial class WebSurface
                 if (_movingWindow)
                 {
                     _movingWindow = false;
+                    if (Movable) UserPlaced = true;
                     OnMoved();
                 }
                 return false;

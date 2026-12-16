@@ -440,7 +440,8 @@ internal sealed class PanelSurface : WebSurface
         {
             var on = Screens.At(f.Left + f.Width / 2, f.Top + f.Height / 2);
             var ratio = on.Scale / _freeScale;
-            SetBounds(Placement.Fit(on.Work, f.Left, f.Top, (int)Math.Round(f.Width * ratio), (int)Math.Round(f.Height * ratio)));
+            // Present checks the title bar after restoring the user's size.
+            SetBounds(Placement.At(f.Left, f.Top, (int)Math.Round(f.Width * ratio), (int)Math.Round(f.Height * ratio)));
             return;
         }
         var screen = Screens.ByDevice(S.ModeMonitors.GetValueOrDefault("B") ?? "") ?? Screens.Roles().Work;
@@ -454,6 +455,32 @@ internal sealed class PanelSurface : WebSurface
 
     static Screen MonitorOf(Native.RECT r) => Screens.At(r.Left + r.Width / 2, r.Top + r.Height / 2);
 
+    // A deliberate drop or resize fixes the leader. Fit the follower at
+    // either edge (possibly on the next display), or float until it fits.
+    static (Native.RECT Lyrics, Native.RECT Panel)? DockPlacement(LyricsWindowSurface lyrics,
+        Native.RECT r, Screen screen, double width, bool? right)
+    {
+        if (!lyrics.UserPlaced)
+            return Placement.Dock(screen.Work, r, screen.Scale, width, right);
+
+        foreach (var onRight in new[] { right ?? true, right == false })
+        foreach (var display in Screens.All())
+        {
+            var work = display.Work;
+            if (r.Right <= work.Left || r.Left >= work.Right || r.Bottom <= work.Top || r.Top >= work.Bottom) continue;
+            var sc = display.Scale;
+            int gap = (int)Math.Round(Gap * sc);
+            int edge = onRight ? r.Right + gap : r.Left - gap;
+            if (edge < work.Left || edge > work.Right) continue;
+            int room = onRight ? work.Right - edge : edge - work.Left;
+            if (room < Math.Round(340 * sc) || work.Height < Math.Round(420 * sc)) continue;
+            int w = Math.Min(room, (int)Math.Round(Math.Max(340, width) * sc));
+            var panel = Placement.Fit(work, onRight ? edge : edge - w, r.Top, w, Math.Max(r.Height, (int)Math.Round(420 * sc)));
+            return (r, panel);
+        }
+        return null;
+    }
+
     public void DockTo(LyricsWindowSurface lyrics)
     {
         if (_placing || IsClosed || lyrics.IsClosed) return;
@@ -463,7 +490,7 @@ internal sealed class PanelSurface : WebSurface
         _placing = true;
         try
         {
-            if (Placement.Dock(screen.Work, lr, screen.Scale, _width, _rightSide) is not { } pair)
+            if (DockPlacement(lyrics, lr, screen, _width, _rightSide) is not { } pair)
             {
                 // A narrow display should not turn off the user's magnet preference.
                 Undock();
@@ -543,7 +570,7 @@ internal sealed class PanelSurface : WebSurface
         right = rect.Left + rect.Width / 2 >= lr.Left + lr.Width / 2;
         target = default;
         if (Math.Min(rect.Bottom, lr.Bottom) - Math.Max(rect.Top, lr.Top) < snap) return false;
-        if (Placement.Dock(screen.Work, lr, screen.Scale, rect.Width / Scale, right) is not { } pair) return false;
+        if (DockPlacement(lyrics, lr, screen, rect.Width / Scale, right) is not { } pair) return false;
         target = pair.Panel;
         if (right != (target.Left >= pair.Lyrics.Right)) return false;
         var distance = right ? rect.Left - lr.Right : lr.Left - rect.Right;
@@ -1214,8 +1241,8 @@ internal sealed class LyricsWindowSurface : WebSurface
 
     protected override void OnMoved()
     {
+        KeepReachable();
         _app.LyricsWindowMoved(this);
-        if (!Gliding) KeepReachable();
     }
 
     protected override void OnPageReady()

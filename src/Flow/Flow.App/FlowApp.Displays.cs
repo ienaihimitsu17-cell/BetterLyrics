@@ -58,7 +58,7 @@ internal sealed partial class FlowApp
                 s.HideNow();
             else if (s is WidgetSurface or StripSurface or IslandSurface) s.CancelDisplayDrag();
             else if (s is HomeSurface or FirstRunSurface or SettingsSurface or LyricsWindowSurface or PanelSurface)
-                s.KeepReachable();
+                s.KeepReachable(displayChanged: true);
         }
         if (LyricsWindowShown is { } lyrics) _panel?.Follow(lyrics);
         if (_settings is { IsShown: true }) PushSettings(_settings, false);
