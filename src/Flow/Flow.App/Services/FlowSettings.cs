@@ -436,6 +436,13 @@ internal static class Log
     // Single writer, no disk I/O on the UI thread. Wake immediately on Write,
     // including volume commands. Bound the backlog even on a stalled disk.
     static readonly Queue<string> Pending = new();
+    // A lone trace must not sit in memory until the next usage report.
+    // Arm once per burst. Write (including volume and queue) still wakes immediately.
+    static readonly Timer Deadline = new(_ =>
+    {
+        lock (Pending)
+            if (Pending.Count != 0) _writer ??= Task.Run(Drain);
+    });
     static Task? _writer;
     static int _dropped;
 
@@ -453,7 +460,12 @@ internal static class Log
             if (!write && Pending.Count >= 128) return;
             if (Pending.Count >= 2048) { Pending.Dequeue(); _dropped++; }
             Pending.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
-            if (write) _writer ??= Task.Run(Drain);
+            if (write)
+            {
+                if (_writer == null && Pending.Count > 1) Deadline.Change(Timeout.Infinite, Timeout.Infinite);
+                _writer ??= Task.Run(Drain);
+            }
+            else if (_writer == null && Pending.Count == 1) Deadline.Change(180, Timeout.Infinite);
         }
     }
 
