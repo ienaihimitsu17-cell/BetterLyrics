@@ -99,7 +99,11 @@ internal sealed class Hotkeys
         if (mods == 0) return false;
         if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0])) { vk = char.ToUpperInvariant(key[0]); return true; }
         if (key.Length == 7 && key.StartsWith("Numpad", StringComparison.OrdinalIgnoreCase) && char.IsAsciiDigit(key[6]))
-        { vk = (uint)(0x60 + key[6] - '0'); return true; }
+        {
+            if ((mods & 0x4) != 0) return false; // Shift can map keypad digits to navigation keys.
+            vk = (uint)(0x60 + key[6] - '0');
+            return true;
+        }
         vk = key.ToLowerInvariant() switch
         {
             "space" => 0x20, "left" => 0x25, "up" => 0x26, "right" => 0x27, "down" => 0x28,

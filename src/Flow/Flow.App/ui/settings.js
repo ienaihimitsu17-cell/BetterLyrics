@@ -221,7 +221,7 @@
   const renderKeys = () => {
     const inApp = [['음악 검색', 'Ctrl+K', '메인 메뉴'], ['재생 · 일시정지', 'Space'], ['5초 뒤로 · 앞으로', 'Left+Right'], ['이전 곡 · 다음 곡', 'Ctrl+Left+Right'], ['볼륨', 'Up+Down'], ['음소거', 'M'], ['좋아요', 'L'], ['가사 0.1초 늦게 · 빠르게', '[+]', '플레이어']];
     const fixed = inApp.map(([n, k, where]) => `<div class="krow"><span>${n} <em>· ${where || '메인 메뉴 · 가사 창'} 안에서</em></span><span class="keybtn fixed">${caps(k)}</span></div>`).join('');
-    $('#keys').innerHTML = hotkeys.map(h => `<div class="krow"><span>${flow.esc(h.label)}${h.failed ? '<span class="fail">다른 앱이 쓰는 중</span>' : ''}</span>
+    $('#keys').innerHTML = hotkeys.map(h => `<div class="krow"><span>${flow.esc(h.label)}${/Shift\+.*Numpad/i.test(h.keys) ? '<span class="fail">Shift 없이 다시 지정해 주세요</span>' : h.failed ? '<span class="fail">다른 앱이 쓰는 중</span>' : ''}</span>
       <button class="keybtn${recording === h.id ? ' rec' : ''}" data-hk="${h.id}">${recording === h.id ? '<span class="wait">새 키를 누르세요…</span>' : caps(h.keys)}</button></div>`).join('') + fixed;
     setTimeout(regions, 0);
   };
@@ -246,12 +246,20 @@
     e.stopImmediatePropagation(); // the last captured key must not also control playback
     if (e.repeat || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') { stopRecording(); return; }
+    // Windows may release Shift synthetically and send a navigation key.
+    // Check the physical keypad first, including Decimal remapped to Delete.
+    const numpad = /^Numpad[0-9]$/.test(e.code);
+    if ((numpad && (e.shiftKey || !e.getModifierState('NumLock') || !/^[0-9]$/.test(e.key))) ||
+        (e.code === 'NumpadDecimal' && e.key === 'Delete')) {
+      toast('숫자 키패드는 Num Lock을 켜고 Shift 없이 눌러 주세요.');
+      return;
+    }
     if (e.key === 'Backspace' || e.key === 'Delete') { const id = recording; stopRecording(); setKey(id, ''); return; }
     if (['Control', 'Alt', 'Shift', 'Meta', 'OS', 'AltGraph'].includes(e.key)) return;
     let key = KEYNAME[e.key] || null;
     if (!key && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
     if (!key && /^Digit[0-9]$/.test(e.code)) key = e.code.slice(5);
-    if (/^Numpad[0-9]$/.test(e.code)) key = e.code;
+    if (numpad) key = e.code;
     if (!key && /^F([1-9]|1[0-9]|2[0-4])$/.test(e.key)) key = e.key;
     if (!key) { toast('이 키는 쓸 수 없어요 · 글자, 숫자, F1~F24, 방향키, Space 중에서 골라 주세요'); return; }
     const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
