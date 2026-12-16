@@ -35,7 +35,8 @@ internal sealed partial class FlowApp
         {
             if (finished || !Current(track) || cts.IsCancellationRequested) return;
             if (_lyrics?.Status == state.Status && _lyrics?.Result?.Source == state.Result?.Source &&
-                _lyrics?.Result?.CandidateId == state.Result?.CandidateId) return;
+                _lyrics?.Result?.CandidateId == state.Result?.CandidateId &&
+                _lyrics?.Result?.Timing?.Changes == state.Result?.Timing?.Changes) return;
             if (state.Result is { } r)
                 Log.Write($"lyrics displayed: {r.Source} after {(DateTime.UtcNow - _songStarted).TotalMilliseconds:0}ms for {song.Title}");
             SendLyrics(state);
@@ -43,7 +44,9 @@ internal sealed partial class FlowApp
         try
         {
             var found = await Lyrics.GetAsync(song, cts.Token, _search, state => UiThread.Run(() => Show(state)));
+            if (!Current(track) || cts.IsCancellationRequested) return;
             Show(found);
+            LogTiming(song, found);
             if (Current(track) && !cts.IsCancellationRequested && song.VideoId != null)
             {
                 // A disk hit can win while the provisional name-based search is still running.
@@ -59,6 +62,26 @@ internal sealed partial class FlowApp
         }
         finally { finished = true; }
     }
+
+    void LogTiming(NowPlaying song, LyricsState state)
+    {
+        var r = state.Result;
+        var timing = r?.Timing;
+        var manual = Lyrics.OffsetFor(state.Key);
+        var diff = r?.Source != LyricsSource.YouTubeMusic && r?.DurationMs > 0 && song.DurationMs > 0
+            ? $"{r.DurationMs - song.DurationMs:+0;-0;0}" : "?";
+        var media = _track.Info?.MediaType;
+        if (media is not { Length: > 0 and <= 48 } || media.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_')) media = "?";
+        var changes = manual == 0 ? timing?.Changes : null;
+        var applied = changes?.Count > 0 ? $"{changes.Count}({changes.Values.Min()}..{changes.Values.Max()}ms)" : "0";
+        Log.Write($"lyrics timing: playback={_track.Playback} source={r?.Source.ToString() ?? state.Status} " +
+            $"media={media} lengthDeltaMs={diff} agreement={timing?.Lines ?? 0} " +
+            $"offsetCandidateMs={timing?.OffsetMs?.ToString() ?? "?"} introCandidateMs={timing?.VideoIntroMs?.ToString() ?? "?"} " +
+            $"shiftedLines={applied} manualMs={manual} appliedOffsetMs={LyricsOffset(state.Key)}");
+    }
+
+    LyricsResult DisplayLyrics(LyricsResult raw) =>
+        LyricsService.Clean(Lyrics.OffsetFor(raw.Key) == 0 ? LyricsConsensus.Apply(raw) : raw, Media.Current);
 
     // Selection indices belong to one cleaned set of lines. Offset deltas don't invalidate them.
     int _lyricsRevision;
@@ -91,7 +114,7 @@ internal sealed partial class FlowApp
     object LyricsMessage(LyricsState state)
     {
         // Keep the original lines so changing credit visibility never needs a new search.
-        var r = state.Result is { } raw ? LyricsService.Clean(raw, Media.Current) : null;
+        var r = state.Result is { } raw ? DisplayLyrics(raw) : null;
         return new
         {
             type = "lyrics",
@@ -127,8 +150,16 @@ internal sealed partial class FlowApp
     public void NudgeOffset(double deltaMs, bool flash = false)
     {
         if (string.IsNullOrEmpty(Media.Current.Title) || Media.Current.Key != _lyricsKey) return;
+        var wasAutomatic = Lyrics.OffsetFor(_lyricsKey) == 0;
         var v = Lyrics.ChangeOffset(_lyricsKey, deltaMs);
-        SendLyricsOffset();
+        // Switching between consensus and a hand adjustment needs the original
+        // word times. Further nudges are the usual small offset-only messages.
+        if (wasAutomatic != (v == 0) && _lyrics?.Result?.Timing?.Changes?.Count > 0)
+        {
+            _lastLyricsMessage = null;
+            BroadcastLyrics();
+        }
+        else SendLyricsOffset();
         if (_fix is { IsShown: true }) _fix.Post(new { type = "offset", value = v, undo = _fix.UndoOffset != null });
         if (flash) Flash(new { type = "flash", kind = "offset", value = v, ms = 1600 });
     }
@@ -136,7 +167,7 @@ internal sealed partial class FlowApp
     void PushSync(FixSurface fix, int? selected = null)
     {
         fix.UndoOffset = null;
-        var r = _lyrics?.Result is { Synced: true } raw ? LyricsService.Clean(raw, Media.Current) : null;
+        var r = _lyrics?.Result is { Synced: true } raw ? DisplayLyrics(raw) : null;
         var lines = r?.Lines.Select((l, i) => new { index = i, t = l.T, text = l.Text })
             .Where(l => l.t >= 0 && !string.IsNullOrWhiteSpace(l.text) && l.text != "♪").ToArray() ?? [];
         var pos = Media.PositionNow() + LyricsOffset(_lyricsKey);
@@ -236,6 +267,7 @@ internal sealed partial class FlowApp
         _search?.Cancel();
         _search = null;
         SendLyrics(picked);
+        LogTiming(LyricsRecording(song, _track), picked);
         return true;
     }
 

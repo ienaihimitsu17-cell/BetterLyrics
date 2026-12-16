@@ -48,6 +48,9 @@ internal static class LyricsSourceInfo
         [LyricsSource.YouTubeMusic, LyricsSource.LrcLib, LyricsSource.QQ, LyricsSource.Netease, LyricsSource.Kugou, LyricsSource.Amll, LyricsSource.Local];
 }
 
+// Stored alongside the raw timing so a manual adjustment always wins.
+internal sealed record LyricTiming(int Lines, int? OffsetMs, int Penalty, Dictionary<int, int>? Changes, int? VideoIntroMs);
+
 /// <summary>A found set of lyrics for one song.</summary>
 internal sealed record LyricsResult(
     string Key,
@@ -62,6 +65,7 @@ internal sealed record LyricsResult(
     double Score)
 {
     public bool TextDecoded { get; init; }
+    public LyricTiming? Timing { get; init; }
     public int CacheVersion { get; init; }
     public string? CacheOrder { get; init; }
     [JsonIgnore] public bool HasTranslation => Lines.Any(l => !string.IsNullOrEmpty(l.Tr));

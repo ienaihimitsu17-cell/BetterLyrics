@@ -213,6 +213,9 @@ internal sealed partial class LyricsService
         var pending = order.Where(src => src != LyricsSource.YouTubeMusic || !string.IsNullOrEmpty(q.VideoId))
             .Select(src => jobs.Start(_sources[src], q)).ToList();
         if (order.Contains(LyricsSource.Kugou) && jobs.EarlyKugou is { } early) pending.Add(early);
+        Dictionary<LyricsSource, (LyricsResult Song, double Rank)> choices = [];
+        // An alternate cut can establish a video intro, but must never win.
+        Dictionary<LyricsSource, LyricsResult>? alternate = jobs.MusicVideo ? [] : null;
         LyricsResult? best = null, shown = null;
         double rank = double.NegativeInfinity, shownRank = rank;
         while (pending.Count > 0)
@@ -230,18 +233,43 @@ internal sealed partial class LyricsService
                     // Jobs may have started before Pear reported the exact duration.
                     var r = jobs.Speculative || (q.VideoId != null && candidate.Source is not (LyricsSource.Local or LyricsSource.Amll))
                         ? ForRecording(candidate, q) : candidate;
-                    if (r.Score < .62 || IsRomanized(r, q) || !AutoFit(r, q)) continue;
+                    if (r.Score < .62 || IsRomanized(r, q)) continue;
+                    if (!AutoFit(r, q))
+                    {
+                        if (alternate != null && r.Synced && r.Score >= .8 &&
+                            (!alternate.TryGetValue(r.Source, out var alt) || r.Score > alt.Score))
+                            alternate[r.Source] = r;
+                        continue;
+                    }
                     var score = Rank(r, q, Array.IndexOf(order, r.Source));
+                    if (!choices.TryGetValue(r.Source, out var old) || score > old.Rank)
+                        choices[r.Source] = (r, score);
                     if (score > rank) (best, rank) = (r, score);
                     if (score > fastRank && r.Synced && r.Score >= .88 &&
                         (Fit(r, q) == "맞음" || (Fit(r, q) == "모름" && r.Score >= .9)))
                         (fast, fastRank) = (r, score);
                 }
             }
+            if (pending.Count == 0 && (choices.Count > 1 ||
+                (alternate?.Count > 0 && choices.ContainsKey(LyricsSource.YouTubeMusic))))
+            {
+                var references = choices.Values.Select(v => v.Song);
+                if (alternate != null) references = references.Concat(alternate.Values);
+                var timing = LyricsConsensus.Compare(references, jobs.MusicVideo, ct);
+                var winner = choices.Values.MaxBy(v => v.Rank - (timing.GetValueOrDefault(v.Song.Source)?.Penalty ?? 0));
+                best = winner.Song with { Timing = timing.GetValueOrDefault(winner.Song.Source) };
+                rank = winner.Rank - (best.Timing?.Penalty ?? 0);
+                if (shown != null && timing.TryGetValue(shown.Source, out var t) &&
+                    choices[shown.Source].Song.CandidateId == shown.CandidateId)
+                {
+                    shown = shown with { Timing = t };
+                    shownRank -= t.Penalty;
+                }
+            }
             var (choice, value) = pending.Count > 0 ? (fast, fastRank) : (best, rank);
             if (choice == null || value <= shownRank) continue;
             // Don't move lines under the reader just because equivalent providers traded places.
-            if (shown != null && (choice.Score < .88 || (value < shownRank + 8 && !(choice.WordSynced && !shown.WordSynced)))) continue;
+            if (shown != null && !(shown.Timing?.Penalty > 0) && (choice.Score < .88 || (value < shownRank + 8 && !(choice.WordSynced && !shown.WordSynced)))) continue;
             shown = choice;
             shownRank = value;
             // Publish before disk I/O, including on a fully warmed switch.
@@ -249,7 +277,6 @@ internal sealed partial class LyricsService
         }
         ct.ThrowIfCancellationRequested();
         if (shown == null) return LyricsState.None(q.Key);
-        Log.Write($"lyrics: {shown.Source} ({shown.SyncLabel}, match {shown.Score:0.00}, length {Fit(shown, q)}) for {q.Title}");
         if (FlowSettings.Current.LyricsCache) WriteCache(shown with { CacheOrder = string.Join(",", order), CacheVersion = 1 }, recording, epoch, ct);
         return new LyricsState(q.Key, shown, "ok");
     }
