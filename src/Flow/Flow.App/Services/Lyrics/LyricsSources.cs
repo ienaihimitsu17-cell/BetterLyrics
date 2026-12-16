@@ -10,7 +10,10 @@ using Lyricify.Lyrics.Searchers;
 namespace Flow.Services.Lyrics;
 
 /// <summary>What we know about the song we look lyrics up for.</summary>
-internal sealed record SongQuery(string Key, string Title, string CleanTitle, string Artist, string MainArtist, string Album, double DurationMs, string? VideoId = null, bool Automatic = false);
+internal sealed record SongQuery(string Key, string Title, string CleanTitle, string Artist, string MainArtist, string Album, double DurationMs, string? VideoId = null, bool Automatic = false)
+{
+    public Action<LyricsResult>? EarlyWordMatch { get; init; }
+}
 
 internal interface ILyricsSource
 {
@@ -203,14 +206,21 @@ internal sealed class KugouSource : ILyricsSource
 
     public async Task<List<LyricsResult>> SearchAsync(SongQuery q, int max, CancellationToken ct)
     {
+        var start = Environment.TickCount64;
         var found = await SearcherHelper.KugouSearcher.SearchForResults(LibQuery.Track(q));
+        ct.ThrowIfCancellationRequested();
+        var searched = Environment.TickCount64;
+        Log.Write($"lyrics Kugou: search={searched - start}ms");
         return await LibQuery.Download(q, found.OfType<KugouSearchResult>().Take(max), async r =>
         {
             var search = await ProviderHelper.KugouApi.GetSearchLyrics(hash: r.Hash);
+            var lookup = Environment.TickCount64;
             var c = search?.Candidates?.FirstOrDefault();
             if (c == null) return null;
             ct.ThrowIfCancellationRequested();
             var krc = await Lyricify.Lyrics.Decrypter.Krc.Helper.GetLyricsAsync(c.Id, c.AccessKey);
+            ct.ThrowIfCancellationRequested();
+            Log.Write($"lyrics Kugou: lookup={lookup - searched}ms krc={Environment.TickCount64 - lookup}ms");
             if (string.IsNullOrWhiteSpace(krc)) return null;
             var lines = LyricsConvert.FromData(KrcParser.Parse(krc), q.DurationMs, timedEnds: true);
             try
@@ -329,8 +339,10 @@ internal static class LibQuery
             {
                 var completed = await Task.WhenAny(waiting);
                 waiting.Remove(completed);
-                if (await completed is { WordSynced: true, Score: >= .999 } hit && LyricsService.Fit(hit, q) == "맞음"
-                    && !LyricsService.IsRomanized(hit, q) && LyricsService.ScriptBonus(hit, q) >= 0) return [hit];
+                if (await completed is not { WordSynced: true, Score: >= .94 } hit || LyricsService.Fit(hit, q) != "맞음"
+                    || LyricsService.IsRomanized(hit, q) || LyricsService.ScriptBonus(hit, q) < 0) continue;
+                if (hit.Score >= .999) return [hit];
+                q.EarlyWordMatch?.Invoke(hit);
             }
         }
         return (await Task.WhenAll(requests)).OfType<LyricsResult>().ToList();

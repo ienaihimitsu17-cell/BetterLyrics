@@ -187,6 +187,14 @@
         const row = Math.min(this.lines.length - 1, this.rowAt(this.browse.y, cur));
         anchor = { time: this.lines[row].t, top: this.topAt(row, cur) - this.browse.y };
       }
+      const upgrade = data?.key && data.key === this.key && this.synced && !this.status &&
+        data.synced && data.status === 'ok' && data.lines?.length;
+      const same = upgrade && data.lines.length === this.lines.length && data.lines.every((l, i) => {
+        const old = this.lines[i];
+        return l.text === old.text && l.side === old.side && l.bg === old.bg;
+      });
+      const outgoing = upgrade && !same ? this.snapshot() : null;
+      const previous = this.lines;
       this.key = data?.key;
       this.lines = (data && data.lines) || [];
       this.synced = !!(data && data.synced);
@@ -195,13 +203,75 @@
       this.gap = null;
       this.gaps = this.synced && !this.status ? interludes(this.lines) : [];
       this.stack.classList.remove('in-gap', 'gap-static');
-      this.build();
+      if (same) {
+        // Preserve the actual rows, selection and scroll position. Re-segment
+        // only the words whose provider supplied different syllables.
+        this.anims.forEach(a => a.cancel());
+        this.anims = [];
+        this.index = -2;
+        this.lines.forEach((line, i) => {
+          const old = previous[i].words;
+          const words = line.words;
+          if (!old?.length && !words?.length) return;
+          const main = this.els[i].querySelector('.main');
+          if (old?.length && old.length === words?.length && old.every((w, k) => w[2] === words[k][2])) {
+            let k = 0;
+            for (const [t, d, text] of words) {
+              if (!text.trim()) continue;
+              const word = main.children[k++];
+              word.dataset.t = t; word.dataset.d = d;
+            }
+          } else {
+            main.replaceChildren();
+            this.fillWords(main, { ...line, text: line.text || '♪' });
+          }
+        });
+      }
+      this.build(!!same);
+      if (outgoing) this.fadeRows(outgoing);
       if (anchor && !this.plain) {
         const row = Math.max(0, this.find(anchor.time, 0));
         this.browse = { y: this.tops[row] - anchor.top };
         this.stack.classList.add('browsing');
         this.armReturn(2600);
       }
+    }
+
+    // Keep just the visible rows for a short dissolve. Both layers use the
+    // current playhead; the replacement runs its own word clock immediately.
+    snapshot() {
+      if (reduced.matches || this.browse || !flow.player?.visible || !flow.player.song?.playing || !this.stack.clientHeight) return null;
+      const layer = document.createElement('div');
+      layer.inert = true;
+      layer.style.cssText = 'position:absolute;inset:0;pointer-events:none';
+      for (let i = this.first; i < this.end; i++) {
+        const el = this.els[i];
+        const style = getComputedStyle(el);
+        if (+style.opacity < .01) continue;
+        const copy = el.cloneNode(true);
+        copy.style.transition = 'none';
+        copy.style.transform = style.transform;
+        copy.style.opacity = style.opacity;
+        if (el.classList.contains('on')) {
+          const lights = el.querySelectorAll('.l');
+          copy.querySelectorAll('.l').forEach((w, k) => w.style.opacity = getComputedStyle(lights[k]).opacity);
+        }
+        layer.append(copy);
+      }
+      return layer.childElementCount ? layer : null;
+    }
+
+    fadeRows(layer) {
+      this.stack.append(layer);
+      const timing = { duration: 200, easing: 'ease-out' };
+      const out = layer.animate([{ opacity: 1 }, { opacity: 0 }], timing);
+      out.onfinish = out.oncancel = () => layer.remove();
+      const rows = this.els;
+      queueMicrotask(() => {
+        if (rows !== this.els || !layer.isConnected) return;
+        for (let i = this.first; i < this.end; i++)
+          if (+rows[i].style.opacity) rows[i].animate([{ opacity: 0 }, {}], timing);
+      });
     }
 
     setOffset(ms) { this.offset = ms || 0; this.index = -2; }
@@ -225,13 +295,17 @@
         s.replaceChildren();
         this.buildRows();
         this.indicator = null;
-        if (this.gaps.length) {
+      }
+      if (!this.gaps.length && this.indicator) {
+        this.indicator.remove();
+        this.indicator = null;
+      }
+      if (this.gaps.length && !this.indicator) {
           const dots = this.indicator = document.createElement('div');
           dots.className = 'interlude';
           dots.setAttribute('aria-label', '간주');
           dots.innerHTML = '<i></i><i></i><i></i><span></span>';
           s.append(dots);
-        }
       }
       if (!reuseRows || !this.cfg.scroll) {
         this.browse = null;
@@ -272,6 +346,21 @@
       if (!reuseRows && this.plain && !this.status) this.els.forEach(e => e.classList.add('done'));
     }
 
+    fillWords(main, item) {
+      const words = item.words && item.words.length ? item.words.map(w => ({ t: w[0], d: w[1], text: w[2] })) : null;
+      const parts = words || splitWords(item.text).map(text => ({ text }));
+      for (const p of parts) {
+        if (/^\s+$/.test(p.text)) { main.append(document.createTextNode(p.text)); continue; }
+        const span = document.createElement('span');
+        span.className = 'w';
+        const b = document.createElement('span'); b.className = 'b'; b.textContent = p.text;
+        const l = document.createElement('span'); l.className = 'l'; l.textContent = p.text; l.setAttribute('aria-hidden', 'true');
+        span.append(b, l);
+        if (p.t != null) { span.dataset.t = p.t; span.dataset.d = p.d; }
+        main.append(span);
+      }
+    }
+
     buildRows() {
       let items;
       if (this.status === 'empty' || this.status === 'hidden') items = [];
@@ -285,18 +374,7 @@
         el.className = 'ln' + (item.note ? ' note' : '') + (duet && item.side === 2 ? ' duet-r' : '');
         const main = document.createElement('div');
         main.className = 'main';
-        const words = item.words && item.words.length ? item.words.map(w => ({ t: w[0], d: w[1], text: w[2] })) : null;
-        const parts = words || splitWords(item.text).map(text => ({ text }));
-        for (const p of parts) {
-          if (/^\s+$/.test(p.text)) { main.append(document.createTextNode(p.text)); continue; }
-          const span = document.createElement('span');
-          span.className = 'w';
-          const b = document.createElement('span'); b.className = 'b'; b.textContent = p.text;
-          const l = document.createElement('span'); l.className = 'l'; l.textContent = p.text; l.setAttribute('aria-hidden', 'true');
-          span.append(b, l);
-          if (p.t != null) { span.dataset.t = p.t; span.dataset.d = p.d; }
-          main.append(span);
-        }
+        this.fillWords(main, item);
         el.append(main);
         if (item.bg) { // background vocals, sung along with the line
           const bg = document.createElement('div');

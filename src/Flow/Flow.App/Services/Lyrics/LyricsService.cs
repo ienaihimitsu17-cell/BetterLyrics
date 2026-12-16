@@ -86,6 +86,8 @@ internal sealed partial class LyricsService
         readonly CancellationTokenSource _stop = new();
         readonly Dictionary<LyricsSource, Task<List<LyricsResult>>> _jobs = [];
 
+        public Task<List<LyricsResult>>? EarlyKugou { get; private set; }
+
         public void RetryMisses()
         {
             lock (_jobs)
@@ -104,9 +106,21 @@ internal sealed partial class LyricsService
         {
             lock (_jobs)
             {
-                if (!_jobs.TryGetValue(source.Id, out var job))
-                    _jobs[source.Id] = job = Task.Run(() => FetchAsync(source, q, _stop.Token));
-                return job;
+                if (_jobs.TryGetValue(source.Id, out var job)) return job;
+                // A good KRC can arrive seconds before the other cuts. Publish it
+                // through normal ranking, keeping the full search for final selection.
+                TaskCompletionSource<List<LyricsResult>>? early = null;
+                if (source.Id == LyricsSource.Kugou)
+                {
+                    early = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    EarlyKugou = early.Task;
+                    q = q with { EarlyWordMatch = hit => early.TrySetResult([hit]) };
+                }
+                return _jobs[source.Id] = Task.Run(async () =>
+                {
+                    try { return await FetchAsync(source, q, _stop.Token); }
+                    finally { early?.TrySetResult([]); }
+                });
             }
         }
 
@@ -193,6 +207,7 @@ internal sealed partial class LyricsService
     {
         var pending = order.Where(src => src != LyricsSource.YouTubeMusic || !string.IsNullOrEmpty(q.VideoId))
             .Select(src => jobs.Start(_sources[src], q)).ToList();
+        if (order.Contains(LyricsSource.Kugou) && jobs.EarlyKugou is { } early) pending.Add(early);
         LyricsResult? best = null, shown = null;
         double rank = double.NegativeInfinity, shownRank = rank;
         while (pending.Count > 0)
