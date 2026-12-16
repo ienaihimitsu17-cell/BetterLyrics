@@ -157,7 +157,12 @@ internal sealed class PearClient : IPearVolume
     public async Task<List<MusicItem>?> QueueAsync(string? videoId = null)
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/queue", null, 6);
-        if (r is not { IsSuccessStatusCode: true } || r.StatusCode == HttpStatusCode.NoContent)
+        if (r?.StatusCode == HttpStatusCode.NoContent)
+        {
+            Log.Write("queue: empty HTTP 204");
+            return [];
+        }
+        if (r is not { IsSuccessStatusCode: true })
         {
             Log.Write($"queue: no data HTTP {(int?)r?.StatusCode}");
             return null;
