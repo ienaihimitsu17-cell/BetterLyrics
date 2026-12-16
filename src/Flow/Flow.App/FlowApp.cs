@@ -15,6 +15,26 @@ internal sealed partial class FlowApp
     Hotkeys? _hotkeys;
     IDisposable? _meterTimer, _modeTimer, _idleTimer, _volumeTimer;
     IDisposable? _syncTimer;
+    bool _mediaStarting, _mediaStarted;
+
+    async Task StartMediaAsync()
+    {
+        if (_mediaStarting || _quitting) return;
+        if (_mediaStarted) { Media.Refresh(); return; }
+        _mediaStarting = true;
+        try
+        {
+            for (int attempt = 0; attempt < 3 && !_quitting; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(attempt * 2000);
+                if (_quitting) break;
+                try { await Media.StartAsync(); _mediaStarted = true; break; }
+                catch (Exception ex) { Log.Write($"media startup: {ex.GetType().Name}"); }
+            }
+        }
+        finally { _mediaStarting = false; }
+    }
+
     bool _quitting;
 
     CancellationTokenSource? _lyricsCts;
@@ -86,7 +106,7 @@ internal sealed partial class FlowApp
         _introPending = autostart;
     }
 
-    public async void Start()
+    public void Start()
     {
         var started = System.Diagnostics.Stopwatch.StartNew();
         Log.Write($"--- Flow {typeof(FlowApp).Assembly.GetName().Version} starting{(_autostart ? " (with Windows)" : "")}");
@@ -176,7 +196,7 @@ internal sealed partial class FlowApp
 
         Log.Write(PearPlugins.VolumeReport());
         if (_volume.IsPear && output.SessionLevel != null) output.Probe(0, "startup");
-        await Media.StartAsync();
+        _ = StartMediaAsync();
         if (_quitting) return;
         StartVolumePolling();
         _idleTimer = UiThread.Every(TimeSpan.FromSeconds(30), ReleaseIdleScreens);

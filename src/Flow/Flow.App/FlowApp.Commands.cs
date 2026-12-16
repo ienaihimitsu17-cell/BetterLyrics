@@ -56,7 +56,7 @@ internal sealed partial class FlowApp
             msg == 0x0218 /* WM_POWERBROADCAST */ && wParam is 7 or 18 /* resume */)
         {
             QueueDisplayRefresh(force: true);
-            if (msg == 0x0218) { Media.Refresh(); ScheduleDrift(); }
+            if (msg == 0x0218) { _ = StartMediaAsync(); ScheduleDrift(); }
         }
         return false;
     }

@@ -152,6 +152,7 @@ internal sealed class MediaService
     public async Task StartAsync()
     {
         _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        if (_stopped) return;
         _manager.SessionsChanged += (_, _) => QueueRefresh(pickSession: true);
         _manager.CurrentSessionChanged += (_, _) => QueueRefresh(pickSession: true);
         QueueRefresh(pickSession: true);
