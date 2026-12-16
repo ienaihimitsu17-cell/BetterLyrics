@@ -137,10 +137,37 @@ internal static partial class YtMusicParser
 
     public static List<MusicItem> ParseQueue(JsonElement root, string? videoId = null)
     {
-        var result = new List<MusicItem>();
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("items", out var items) ||
             items.ValueKind != JsonValueKind.Array) throw new JsonException("Missing queue items");
 
+        return QueueRows(items, videoId);
+    }
+
+    // Only an automix preview identifies the radio. Other playlist ids in
+    // watch-next may be the user's playlist, an album or a menu action.
+    public static string? AutomixId(JsonElement root)
+    {
+        foreach (var preview in FindAll(root, "automixPreviewVideoRenderer"))
+        {
+            var endpoint = Get(preview, "content", "automixPlaylistVideoRenderer", "navigationEndpoint");
+            var id = Str(Get(endpoint, "watchPlaylistEndpoint", "playlistId"))
+                ?? Str(Get(endpoint, "watchEndpoint", "playlistId"));
+            if (id != null) return id;
+        }
+        return null;
+    }
+
+    public static List<MusicItem> RadioRows(JsonElement root)
+    {
+        // Never collect unrelated playlist renderers from menus or other tabs.
+        if (Get(FindFirst(root, "playlistPanelRenderer"), "contents") is not { ValueKind: JsonValueKind.Array } rows)
+            return [];
+        return QueueRows(rows, null, strict: false);
+    }
+
+    public static List<MusicItem> QueueRows(JsonElement items, string? videoId, bool strict = true)
+    {
+        var result = new List<MusicItem>();
         var index = 0;
         foreach (var item in items.EnumerateArray())
         {
@@ -172,7 +199,7 @@ internal static partial class YtMusicParser
             var matches = result.Where(i => i.VideoId == videoId).Take(2).ToArray();
             if (matches.Length == 1) matches[0].IsCurrent = true;
         }
-        if (index > 0 && result.Count == 0) throw new JsonException("Unknown queue renderer");
+        if (strict && index > 0 && result.Count == 0) throw new JsonException("Unknown queue renderer");
         return result;
     }
 

@@ -159,14 +159,17 @@ internal sealed class PearClient : IPearVolume
 
     // ---- queue (이어서 재생) ----
 
-    /// <summary>Pear's play queue; IsCurrent marks the song playing now.</summary>
-    public async Task<List<MusicItem>?> QueueAsync(string? videoId = null)
+    public sealed record QueueInfo(List<MusicItem> Items, bool AutoPlaying, List<MusicItem>? Automix, string? Preview);
+
+    public async Task<List<MusicItem>?> QueueAsync(string? videoId = null) => (await QueueInfoAsync(videoId))?.Items;
+
+    public async Task<QueueInfo?> QueueInfoAsync(string? videoId = null)
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/queue", null, 6);
         if (r?.StatusCode == HttpStatusCode.NoContent)
         {
             Log.Write("queue: empty HTTP 204");
-            return [];
+            return new([], false, null, null);
         }
         if (r is not { IsSuccessStatusCode: true })
         {
@@ -179,10 +182,13 @@ internal sealed class PearClient : IPearVolume
             var root = doc.RootElement;
             var items = YtMusicParser.ParseQueue(root, videoId);
             var cur = items.FindIndex(i => i.IsCurrent);
+            var enabled = root.TryGetProperty("autoPlaying", out var auto) && auto.ValueKind == JsonValueKind.True;
+            var mix = enabled && root.TryGetProperty("automixItems", out var rows) && rows.ValueKind == JsonValueKind.Array
+                ? YtMusicParser.QueueRows(rows, null, strict: false) : null;
             Log.Write($"queue: raw={root.GetProperty("items").GetArrayLength()} parsed={items.Count} current={cur} " +
-                $"autoPlaying={root.TryGetProperty("autoPlaying", out var auto) && auto.ValueKind == JsonValueKind.True} " +
+                $"autoPlaying={enabled} " +
                 $"continuation={root.TryGetProperty("continuation", out var more) && more.ValueKind == JsonValueKind.String}");
-            return items;
+            return new(items, enabled, mix, enabled && mix == null ? YtMusicParser.AutomixId(root) : null);
         }
         catch (JsonException) { Log.Write("queue: unexpected response"); return null; }
     }
@@ -211,9 +217,46 @@ internal sealed class PearClient : IPearVolume
         return r is { IsSuccessStatusCode: true };
     }
 
-    /// <summary>"Related" and artist pages for a song (YouTube Music's up-next panel).</summary>
-    public async Task<(string? Related, string? Artist)?> WatchNextAsync(string videoId) =>
-        await PostJsonAsync("/api/v1/watch-next", new Dictionary<string, string> { ["videoId"] = videoId }) is { } r ? YtMusicParser.ParseWatchNext(r) : null;
+    public async Task<bool> AddToQueueAsync(string videoId)
+    {
+        var body = JsonSerializer.Serialize(new { videoId, insertPosition = "INSERT_AT_END" });
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/queue", body);
+        return r is { IsSuccessStatusCode: true };
+    }
+
+    // Share the small fields, not the entire signed-in watch page.
+    public sealed record WatchInfo(string? Related, string? Artist, string? Lyrics, string? Preview, bool Direct = false);
+
+    public async Task<WatchInfo?> WatchNextAsync(string videoId)
+    {
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/watch-next", JsonSerializer.Serialize(new { videoId }), 15);
+        if (r?.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+            return new(null, null, null, null, Direct: true);
+        if (r is not { IsSuccessStatusCode: true }) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            var (related, artist) = YtMusicParser.ParseWatchNext(root);
+            return new(related, artist, Lyrics.YouTubeMusicSource.LyricsTab(root), YtMusicParser.AutomixId(root));
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public async Task<List<MusicItem>> RadioAsync(string videoId, string playlistId, bool direct, CancellationToken ct)
+    {
+        JsonElement? next;
+        if (direct) next = await Lyrics.YouTubeMusicSource.RadioAsync(videoId, playlistId, ct);
+        else
+        {
+            var body = JsonSerializer.Serialize(new { videoId, playlistId });
+            using var r = await SendAsync(HttpMethod.Post, "/api/v1/watch-next", body, 8, ct);
+            if (r is not { IsSuccessStatusCode: true }) return [];
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+            return YtMusicParser.RadioRows(doc.RootElement);
+        }
+        return next is { } root ? YtMusicParser.RadioRows(root) : [];
+    }
 
     /// <summary>A YouTube Music page as Pear's signed-in app gets it, unparsed (used for the lyrics page).</summary>
     public Task<JsonElement?> BrowseRawAsync(string browseId) => PostJsonAsync("/api/v1/browse", new Dictionary<string, string> { ["browseId"] = browseId });
@@ -287,21 +330,22 @@ internal sealed class PearClient : IPearVolume
         catch (JsonException) { return null; }
     }
 
-    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3)
+    async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, string? json, double timeoutSeconds = 3, CancellationToken ct = default)
     {
         if (DateTime.UtcNow < _unreachableUntil) return null;
         var connection = _connection;
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var token = await TokenAsync(connection);
-            if (connection != _connection || token == null) return null;
+            if (ct.IsCancellationRequested || connection != _connection || token == null) return null;
             var revision = Connection.Revision;
             try
             {
                 using var req = new HttpRequestMessage(method, BaseUrl + path);
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 if (json != null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
                 var sent = Environment.TickCount64;
                 var res = await _http.SendAsync(req, cts.Token);
                 if (connection != _connection) { res.Dispose(); return null; }
@@ -320,6 +364,7 @@ internal sealed class PearClient : IPearVolume
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
+                if (ct.IsCancellationRequested) return null;
                 // A stalled search or browse IPC says nothing about playback controls.
                 if (connection == _connection && revision == Connection.Revision)
                 {

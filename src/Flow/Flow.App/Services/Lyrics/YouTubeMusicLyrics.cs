@@ -99,6 +99,11 @@ internal sealed class YouTubeMusicSource : ILyricsSource
 
     const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0";
 
+    // Older Pear builds lack watch-next. Don't start a second visitor lookup
+    // just for recommendations, or forward Pear's credentials.
+    internal static Task<JsonElement?> RadioAsync(string videoId, string playlistId, CancellationToken ct) =>
+        PostAsync("next", new { videoId, playlistId, context = WebClient }, _visitor, ct);
+
     /// <summary>Without Pear: the "lyrics" tab of the song's watch page.</summary>
     static async Task<string?> PageIdDirectAsync(string videoId, CancellationToken ct) =>
         await PostAsync("next", new { videoId, context = WebClient }, await VisitorIdAsync(ct), ct) is { } next ? LyricsTab(next) : null;
