@@ -163,7 +163,7 @@ internal sealed partial class FlowApp
                 fix.UndoOffset = null;
                 NudgeOffset(original - before);
                 return;
-            case "tapSync" when _lyrics.Result is { Synced: true } raw:
+            case "tapSync" when _lyrics?.Result is { Synced: true } raw:
                 var lines = LyricsService.Clean(raw).Lines;
                 var index = msg.GetProperty("line").GetInt32();
                 if ((uint)index >= (uint)lines.Count || lines[index].T < 0) return;

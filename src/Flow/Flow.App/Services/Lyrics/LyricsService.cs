@@ -394,12 +394,11 @@ internal sealed partial class LyricsService
     internal static LyricsResult Clean(LyricsResult r)
     {
         var lines = r.Lines;
-        // "곡 제목 - 가수" at the top of many Chinese-site lyrics: never part of the song
-        var kept0 = lines.Where((l, i) => !(i < 5 && IsTitleLine(l.Text, r.Title))).ToList();
-        if (kept0.Count != lines.Count && kept0.Count > 0) lines = kept0;
         if (FlowSettings.Current.LyricsHideCredits)
         {
-            var kept = lines.Where(l => !Credit().IsMatch(l.Text)).ToList();
+            // A sung title is common, especially at the start of a chorus.
+            var kept = lines.Where((l, i) => l.Words is { Count: > 0 } ||
+                !(Credit().IsMatch(l.Text) || (i < 5 && IsTitleLine(l.Text, r.Title, r.Artist)))).ToList();
             if (kept.Count > 0) lines = kept;
         }
         if (!IsChinese(lines.Select(l => l.Text)))
@@ -411,13 +410,13 @@ internal sealed partial class LyricsService
         return ReferenceEquals(lines, r.Lines) ? r : r with { Lines = lines };
     }
 
-    static bool IsTitleLine(string text, string title)
+    static bool IsTitleLine(string text, string title, string artist)
     {
         static string N(string x) => new string(x.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
         var t = N(LyricsConvert.CleanTitle(title));
         if (t.Length == 0) return false;
         var parts = text.Split([" - ", " – ", " — ", "-"], 2, StringSplitOptions.TrimEntries);
-        return parts.Length == 2 && N(LyricsConvert.CleanTitle(parts[0])) == t || N(text) == t;
+        return parts.Length == 2 && N(LyricsConvert.CleanTitle(parts[0])) == t && N(artist).Length > 0 && N(parts[1]) == N(artist);
     }
 
     // One romanized Korean word: syllables of (consonant) + vowel + (final), as sites write them

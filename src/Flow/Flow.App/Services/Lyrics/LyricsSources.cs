@@ -73,23 +73,51 @@ internal static partial class LyricsConvert
         List<ILineInfo> extra;
         try { extra = LrcParser.Parse(lrc).Lines ?? []; }
         catch (Exception) { return lines; }
-        var byTime = extra.Where(e => e.StartTime != null && !string.IsNullOrWhiteSpace(e.Text)).ToList();
-        if (byTime.Count == 0) return lines;
-        return lines.Select(l =>
-        {
-            var match = byTime.FirstOrDefault(e => Math.Abs(e.StartTime!.Value - l.T) <= 350);
-            if (match == null || match.Text.Trim() == l.Text) return l;
-            return romanization ? l with { Ro = match.Text.Trim() } : l with { Tr = match.Text.Trim() };
-        }).ToList();
+        return MatchExtra(lines, extra, romanization);
     }
 
-    public static bool IsSynced(IReadOnlyList<LyricLine> lines) => lines.Count > 0 && lines.All(l => l.T >= 0) && lines.Select(l => l.T).Distinct().Count() > Math.Min(2, lines.Count - 1);
+    internal static List<LyricLine> MatchExtra(List<LyricLine> lines, IEnumerable<ILineInfo> extra, bool romanization)
+    {
+        var available = extra.Where(e => e.StartTime >= 0 && !string.IsNullOrWhiteSpace(e.Text))
+            .GroupBy(e => (double)e.StartTime!.Value).ToDictionary(g => g.Key, g => new Queue<ILineInfo>(g));
+        var result = lines.ToList();
+        var unmatched = new List<int>();
+        void Take(int i, double time)
+        {
+            var group = available[time];
+            var text = group.Dequeue().Text.Trim();
+            if (group.Count == 0) available.Remove(time);
+            var line = lines[i];
+            if (text != line.Text) result[i] = romanization ? line with { Ro = text } : line with { Tr = text };
+        }
+        // Reserve exact timestamps first. An adjacent line must not steal or reuse a translation.
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var t = lines[i].T;
+            if (t < 0) continue;
+            if (available.ContainsKey(t)) Take(i, t);
+            else unmatched.Add(i);
+        }
+        foreach (var i in unmatched)
+        {
+            if (available.Count == 0) break;
+            var t = lines[i].T;
+            var nearest = available.Keys.MinBy(time => Math.Abs(time - t));
+            if (Math.Abs(nearest - t) <= 350) Take(i, nearest);
+        }
+        return result;
+    }
+
+    public static bool IsSynced(IReadOnlyList<LyricLine> lines) => lines.Count > 0 && lines.All(l => l.T >= 0) &&
+        (lines.Count == 1 || lines.Any(l => l.T != lines[0].T || l.Words is { Count: > 1 }));
 
     public static LyricsResult Make(SongQuery q, LyricsSource src, string id, string title, string artist, double? durationMs, List<LyricLine> lines)
     {
         var synced = IsSynced(lines);
+        if (synced && lines.Zip(lines.Skip(1)).Any(p => p.First.T > p.Second.T))
+            lines = lines.OrderBy(l => l.T).ToList();
         if (!synced) lines = lines.Select(l => l with { T = -1, Words = null }).ToList();
-        var words = synced && lines.Count(l => l.Words is { Count: > 1 }) >= lines.Count / 2;
+        var words = synced && lines.Count(l => l.Words is { Count: > 1 }) * 2 >= lines.Count;
         return new LyricsResult(q.Key, src, id, title, artist, durationMs, synced, words, lines, Score(q, title, artist, durationMs));
     }
 }
