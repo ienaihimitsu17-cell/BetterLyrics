@@ -14,6 +14,7 @@ internal sealed partial class LyricsService
     readonly Dictionary<LyricsSource, ILyricsSource> _sources;
     readonly Dictionary<string, List<LyricsResult>> _candidates = [];
     readonly Dictionary<string, int> _cacheEpoch = [];
+    readonly HashSet<string> _koreanArtists = new(StringComparer.OrdinalIgnoreCase);
     int _cleared, _candidateRequest;
     Prefs _prefs;
     Timer? _offsetSave;
@@ -88,7 +89,17 @@ internal sealed partial class LyricsService
         readonly CancellationTokenSource _stop = new();
         readonly Dictionary<LyricsSource, Task<List<LyricsResult>>> _jobs = [];
 
-        public Task<List<LyricsResult>>? EarlyKugou { get; private set; }
+        const int Limit = 3;
+        readonly Dictionary<LyricsSource, TaskCompletionSource<List<LyricsResult>>[]> _early = [];
+
+        public Task<List<LyricsResult>>[] Results(ILyricsSource source, SongQuery q)
+        {
+            lock (_jobs)
+            {
+                var batch = Start(source, q);
+                return _early.TryGetValue(source.Id, out var hits) ? [.. hits.Select(h => h.Task), batch] : [batch];
+            }
+        }
 
         public void RetryMisses()
         {
@@ -109,19 +120,24 @@ internal sealed partial class LyricsService
             lock (_jobs)
             {
                 if (_jobs.TryGetValue(source.Id, out var job)) return job;
-                // A good KRC can arrive seconds before the other cuts. Publish it
-                // through normal ranking, keeping the full search for final selection.
-                TaskCompletionSource<List<LyricsResult>>? early = null;
-                if (source.Id == LyricsSource.Kugou)
+                // Keep every completed cut available even if another download
+                // stalls. A metadata-perfect KRC can be in a different language.
+                TaskCompletionSource<List<LyricsResult>>[] early = [];
+                if (source.Id is LyricsSource.Kugou or LyricsSource.QQ or LyricsSource.Netease)
                 {
-                    early = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    EarlyKugou = early.Task;
-                    q = q with { EarlyWordMatch = hit => early.TrySetResult([hit]) };
+                    early = _early[source.Id] = Enumerable.Range(0, Limit)
+                        .Select(_ => new TaskCompletionSource<List<LyricsResult>>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+                    int next = -1;
+                    q = q with { CandidateReady = hit =>
+                    {
+                        int i = Interlocked.Increment(ref next);
+                        if (i < early.Length) early[i].TrySetResult([hit]);
+                    } };
                 }
                 return _jobs[source.Id] = Task.Run(async () =>
                 {
                     try { return await FetchAsync(source, q, _stop.Token); }
-                    finally { early?.TrySetResult([]); }
+                    finally { foreach (var hit in early) hit.TrySetResult([]); }
                 });
             }
         }
@@ -133,7 +149,7 @@ internal sealed partial class LyricsService
                 ct.ThrowIfCancellationRequested();
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(8));
-                return await source.SearchAsync(q with { Automatic = true }, 3, timeout.Token).WaitAsync(timeout.Token);
+                return await source.SearchAsync(q with { Automatic = true }, Limit, timeout.Token).WaitAsync(timeout.Token);
             }
             catch (OperationCanceledException) { if (!ct.IsCancellationRequested) Log.Write($"lyrics: {source.Id} timed out"); }
             catch (Exception ex) { Log.Write($"lyrics: {source.Id} failed: {ex.Message}"); }
@@ -200,84 +216,134 @@ internal sealed partial class LyricsService
             if (!jobs.Fresh && FlowSettings.Current.LyricsCache && ReadCache(song.RecordingKey) is { } cached &&
                 cached.Key == q.Key && order.Contains(cached.Source) && cached.CacheOrder == string.Join(",", order) &&
                 !IsRomanized(cached, q) && AutoFit(cached, q) &&
-                (cached.CacheVersion == 1 || (order.Length == 1 && Fit(cached, q) != "조금 다름")))
+                cached.CacheVersion == 2)
                 return new LyricsState(q.Key, cached, "ok");
             if (predicted) await Task.Delay(200, ct);
             return await FindAsync(q, song.RecordingKey, jobs, order, epoch, preview, ct);
         }, ct);
     }
 
+    sealed record Candidate(LyricsResult Song, VocalText Text, string? Version, double Rank, bool Fast);
+
     async Task<LyricsState> FindAsync(SongQuery q, string recording, Search jobs, LyricsSource[] order, int epoch,
         Action<LyricsState>? preview, CancellationToken ct)
     {
         var pending = order.Where(src => src != LyricsSource.YouTubeMusic || !string.IsNullOrEmpty(q.VideoId))
-            .Select(src => jobs.Start(_sources[src], q)).ToList();
-        if (order.Contains(LyricsSource.Kugou) && jobs.EarlyKugou is { } early) pending.Add(early);
-        Dictionary<LyricsSource, (LyricsResult Song, double Rank)> choices = [];
-        // An alternate cut can establish a video intro, but must never win.
-        Dictionary<LyricsSource, LyricsResult>? alternate = jobs.MusicVideo ? [] : null;
-        LyricsResult? best = null, shown = null;
-        double rank = double.NegativeInfinity, shownRank = rank;
+            .SelectMany(src => jobs.Results(_sources[src], q)).ToList();
+        var version = VersionOf(q.Title, q.Album);
+        var metadata = q.Title + " " + q.Artist + " " + q.Album;
+        var hanTitle = q.Title.Any(c => c is >= '\u3400' and <= '\u9fff');
+        bool knownKorean;
+        lock (_koreanArtists) knownKorean = _koreanArtists.Contains(q.MainArtist);
+        var candidates = new List<Candidate>();
+        var received = new HashSet<LyricsResult>(ReferenceEqualityComparer.Instance);
+        Candidate? reference = null;
+        LyricsResult? shown = null;
         while (pending.Count > 0)
         {
             await Task.WhenAny(pending).WaitAsync(ct);
-            LyricsResult? fast = null;
-            double fastRank = double.NegativeInfinity;
             // Drain completed batches together so a warm cache produces a single update.
+            var added = false;
             foreach (var task in pending.Where(t => t.IsCompleted).ToArray())
             {
                 pending.Remove(task);
                 foreach (var candidate in await task)
                 {
                     ct.ThrowIfCancellationRequested();
-                    // Jobs may have started before Pear reported the exact duration.
+                    if (!received.Add(candidate)) continue; // individual download and completed batch
+                    var own = candidate.Source == LyricsSource.YouTubeMusic;
                     var r = jobs.Speculative || (q.VideoId != null && candidate.Source is not (LyricsSource.Local or LyricsSource.Amll))
                         ? ForRecording(candidate, q) : candidate;
-                    if (r.Score < .62 || IsRomanized(r, q)) continue;
-                    if (!AutoFit(r, q))
+                    if (!own && (r.Score < .62 || IsRomanized(r, q))) continue;
+                    var fit = Fit(r, q);
+                    var fast = r.Synced && r.Score >= .88 && (fit == "맞음" || (fit == "모름" && r.Score >= .9));
+                    var entry = new Candidate(r, new VocalText(r), VersionOf(r.Title, r.Album),
+                        Rank(r, q, Array.IndexOf(order, r.Source)), fast);
+                    if (own && !entry.Text.Empty)
                     {
-                        if (alternate != null && r.Synced && r.Score >= .8 &&
-                            (!alternate.TryGetValue(r.Source, out var alt) || r.Score > alt.Score))
-                            alternate[r.Source] = r;
-                        continue;
+                        reference = entry;
+                        // Weak evidence for future Latin-script titles without their own lyrics.
+                        if (entry.Text.Korean && q.MainArtist.Length > 0)
+                            lock (_koreanArtists) _koreanArtists.Add(q.MainArtist);
                     }
-                    var score = Rank(r, q, Array.IndexOf(order, r.Source));
-                    if (!choices.TryGetValue(r.Source, out var old) || score > old.Rank)
-                        choices[r.Source] = (r, score);
-                    if (score > rank) (best, rank) = (r, score);
-                    if (score > fastRank && r.Synced && r.Score >= .88 &&
-                        (Fit(r, q) == "맞음" || (Fit(r, q) == "모름" && r.Score >= .9)))
-                        (fast, fastRank) = (r, score);
+                    candidates.Add(entry);
+                    added = true;
                 }
             }
-            if (pending.Count == 0 && (choices.Count > 1 ||
-                (alternate?.Count > 0 && choices.ContainsKey(LyricsSource.YouTubeMusic))))
+            var final = pending.Count == 0;
+            if (!added && !final) continue;
+
+            // A late recording-specific text supersedes provisional metadata, even
+            // when it has no timestamps. Reconsider *all* cuts, not just each
+            // provider's fastest or highest-ranked version.
+            bool korean = knownKorean || version == "ko" || HasHangul(metadata) ||
+                candidates.Any(c => c.Text.Korean && c.Song.Score >= .9 && AutoFit(c.Song, q));
+            var choices = new Dictionary<LyricsSource, (LyricsResult Song, double Rank)>();
+            var alternates = new Dictionary<LyricsSource, LyricsResult>();
+            foreach (var c in candidates)
             {
-                var references = choices.Values.Select(v => v.Song);
-                if (alternate != null) references = references.Concat(alternate.Values);
-                var timing = LyricsConsensus.Compare(references, jobs.MusicVideo, ct);
-                var winner = choices.Values.MaxBy(v => v.Rank - (timing.GetValueOrDefault(v.Song.Source)?.Penalty ?? 0));
-                best = winner.Song with { Timing = timing.GetValueOrDefault(winner.Song.Source) };
-                rank = winner.Rank - (best.Timing?.Penalty ?? 0);
-                if (shown != null && timing.TryGetValue(shown.Source, out var t) &&
-                    choices[shown.Source].Song.CandidateId == shown.CandidateId)
+                ct.ThrowIfCancellationRequested();
+                var r = c.Song;
+                var score = c.Rank;
+                if (reference != null && c != reference)
                 {
-                    shown = shown with { Timing = t };
-                    shownRank -= t.Penalty;
+                    if (!r.Synced) continue;
+                    var similarity = reference.Text.Similarity(c.Text);
+                    if (similarity < .45) continue;
+                    score += 12 * similarity;
                 }
+                else if (reference == null)
+                {
+                    if (c.Version != null && c.Version != version) continue;
+                    if (c.Text.Chinese && !hanTitle && version != "zh")
+                    {
+                        // A Latin title says little about the artist. Avoid
+                        // guessing their nationality from a hard-coded list.
+                        if (korean) score -= 120;
+                        if (!final) continue;
+                    }
+                }
+                if (!AutoFit(r, q))
+                {
+                    if (jobs.MusicVideo && r.Synced && r.Score >= .8 &&
+                        (!alternates.TryGetValue(r.Source, out var alt) || r.Score > alt.Score))
+                        alternates[r.Source] = r;
+                    continue;
+                }
+                if (!final && !c.Fast && reference == null && shown != r) continue;
+                if (!choices.TryGetValue(r.Source, out var old) || score > old.Rank)
+                    choices[r.Source] = (r, score);
             }
-            var (choice, value) = pending.Count > 0 ? (fast, fastRank) : (best, rank);
-            if (choice == null || value <= shownRank) continue;
-            // Don't move lines under the reader just because equivalent providers traded places.
-            if (shown != null && !(shown.Timing?.Penalty > 0) && (choice.Score < .88 || (value < shownRank + 8 && !(choice.WordSynced && !shown.WordSynced)))) continue;
+            if (choices.Count == 0)
+            {
+                if (final) shown = null;
+                continue;
+            }
+            Dictionary<LyricsSource, LyricTiming> timing = [];
+            if (final && (choices.Count > 1 || alternates.Count > 0))
+                timing = LyricsConsensus.Compare(choices.Values.Select(v => v.Song).Concat(alternates.Values), jobs.MusicVideo, ct);
+
+            double Value((LyricsResult Song, double Rank) v) =>
+                v.Rank - (timing.GetValueOrDefault(v.Song.Source)?.Penalty ?? 0);
+            var winner = choices.Values.MaxBy(Value);
+            var choice = winner.Song;
+            if (shown != null && (shown.Synced || !choice.Synced) && choices.TryGetValue(shown.Source, out var current) && current.Song == shown &&
+                !(timing.GetValueOrDefault(shown.Source)?.Penalty > 0) &&
+                (choice.Score < .88 || (Value(winner) < Value(current) + 8 && !(choice.WordSynced && !shown.WordSynced))))
+                choice = shown;
+            var changed = shown != choice;
             shown = choice;
-            shownRank = value;
-            // Publish before disk I/O, including on a fully warmed switch.
-            preview?.Invoke(new LyricsState(q.Key, shown, "ok"));
+            if (timing.TryGetValue(choice.Source, out var plan)) shown = choice with { Timing = plan };
+            if (changed) preview?.Invoke(new LyricsState(q.Key, shown, "ok"));
         }
         ct.ThrowIfCancellationRequested();
         if (shown == null) return LyricsState.None(q.Key);
-        if (FlowSettings.Current.LyricsCache) WriteCache(shown with { CacheOrder = string.Join(",", order), CacheVersion = 1 }, recording, epoch, ct);
+        // Don't turn a temporary YouTube Music miss into a permanent language guess.
+        bool uncertain = reference == null && !hanTitle && version != "zh" && q.VideoId != null &&
+            order.Contains(LyricsSource.YouTubeMusic) && candidates.Any(c => c.Song.Source == shown.Source &&
+                c.Song.CandidateId == shown.CandidateId && c.Text.Chinese);
+        if (FlowSettings.Current.LyricsCache && !uncertain)
+            WriteCache(shown with { CacheOrder = string.Join(",", order), CacheVersion = 2 }, recording, epoch, ct);
         return new LyricsState(q.Key, shown, "ok");
     }
 
@@ -596,7 +662,7 @@ internal sealed partial class LyricsService
 
     public static string CacheFolder => Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "lyrics")).FullName;
     static string Hash(string key) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(key)))[..20];
-    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".v4.json"); // v4: YouTube Music's own lyrics first (now really fetched), romanized versions left out
+    static string CacheFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".v5.json"); // v5: recording text and language checked
     static string PickFile(string key) => Path.Combine(CacheFolder, Hash(key) + ".pick.json");
 
     static LyricsResult? ReadCache(string key)

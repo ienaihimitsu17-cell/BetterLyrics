@@ -12,7 +12,7 @@ namespace Flow.Services.Lyrics;
 /// <summary>What we know about the song we look lyrics up for.</summary>
 internal sealed record SongQuery(string Key, string Title, string CleanTitle, string Artist, string MainArtist, string Album, double DurationMs, string? VideoId = null, bool Automatic = false)
 {
-    public Action<LyricsResult>? EarlyWordMatch { get; init; }
+    public Action<LyricsResult>? CandidateReady { get; init; }
 }
 
 internal interface ILyricsSource
@@ -426,28 +426,18 @@ internal static class LibQuery
         var requests = hits.Select(async hit =>
         {
             ct.ThrowIfCancellationRequested();
-            try { return await fetch(hit).WaitAsync(ct); }
+            try
+            {
+                var result = await fetch(hit).WaitAsync(ct);
+                if (q.Automatic && result != null) q.CandidateReady?.Invoke(result);
+                return result;
+            }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 Log.Write($"lyrics candidate: {typeof(T).Name} failed: {ex.Message}");
                 return null;
             }
         }).ToArray();
-        // Don't lose a perfect KRC/YRC/QRC to a stalled alternate cut. Manual searches
-        // still collect the full list in provider order.
-        if (q.Automatic)
-        {
-            var waiting = requests.ToList();
-            while (waiting.Count > 1)
-            {
-                var completed = await Task.WhenAny(waiting);
-                waiting.Remove(completed);
-                if (await completed is not { WordSynced: true, Score: >= .94 } hit || LyricsService.Fit(hit, q) != "맞음"
-                    || LyricsService.IsRomanized(hit, q) || LyricsService.ScriptBonus(hit, q) < 0) continue;
-                if (hit.Score >= .999) return [hit];
-                q.EarlyWordMatch?.Invoke(hit);
-            }
-        }
         return (await Task.WhenAll(requests)).OfType<LyricsResult>().ToList();
     }
 
