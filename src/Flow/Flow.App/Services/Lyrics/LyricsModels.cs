@@ -66,6 +66,7 @@ internal sealed record LyricsResult(
 {
     public string? Album { get; init; }
     public bool TextDecoded { get; init; }
+    public string? MatchInfo { get; init; }
     public LyricTiming? Timing { get; init; }
     public int CacheVersion { get; init; }
     public string? CacheOrder { get; init; }

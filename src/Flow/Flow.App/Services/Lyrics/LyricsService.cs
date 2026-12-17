@@ -278,6 +278,7 @@ internal sealed partial class LyricsService
             // provider's fastest or highest-ranked version.
             bool korean = knownKorean || version == "ko" || HasHangul(metadata) ||
                 candidates.Any(c => c.Text.Korean && c.Song.Score >= .9 && AutoFit(c.Song, q));
+            int textRejected = 0, versionRejected = 0;
             var choices = new Dictionary<LyricsSource, (LyricsResult Song, double Rank)>();
             var alternates = new Dictionary<LyricsSource, LyricsResult>();
             foreach (var c in candidates)
@@ -289,12 +290,12 @@ internal sealed partial class LyricsService
                 {
                     if (!r.Synced) continue;
                     var similarity = reference.Text.Similarity(c.Text);
-                    if (similarity < .45) continue;
+                    if (similarity < .45) { textRejected++; continue; }
                     score += 12 * similarity;
                 }
                 else if (reference == null)
                 {
-                    if (c.Version != null && c.Version != version) continue;
+                    if (c.Version != null && c.Version != version) { versionRejected++; continue; }
                     if (c.Text.Chinese && !hanTitle && version != "zh")
                     {
                         // A Latin title says little about the artist. Avoid
@@ -320,8 +321,9 @@ internal sealed partial class LyricsService
                 continue;
             }
             Dictionary<LyricsSource, LyricTiming> timing = [];
-            if (final && (choices.Count > 1 || alternates.Count > 0))
-                timing = LyricsConsensus.Compare(choices.Values.Select(v => v.Song).Concat(alternates.Values), jobs.MusicVideo, ct);
+            Dictionary<LyricsSource, string> diagnostics = [];
+            if (final)
+                timing = LyricsConsensus.Compare(choices.Values.Select(v => v.Song).Concat(alternates.Values), jobs.MusicVideo, ct, diagnostics);
 
             double Value((LyricsResult Song, double Rank) v) =>
                 v.Rank - (timing.GetValueOrDefault(v.Song.Source)?.Penalty ?? 0);
@@ -334,6 +336,14 @@ internal sealed partial class LyricsService
             var changed = shown != choice;
             shown = choice;
             if (timing.TryGetValue(choice.Source, out var plan)) shown = choice with { Timing = plan };
+            if (final)
+            {
+                var basis = reference == null ? "none" : reference.Song.Synced ? "timed" : "plain";
+                var detail = diagnostics.GetValueOrDefault(choice.Source) ??
+                    (!choice.Synced ? "consensus=plain" : choice.Source == LyricsSource.Local ? "consensus=local" : "consensus=ineligible");
+                shown = shown with { MatchInfo = $"reference={basis} candidates={candidates.Count} " +
+                    $"textRejected={textRejected} versionRejected={versionRejected} {detail}" };
+            }
             if (changed) preview?.Invoke(new LyricsState(q.Key, shown, "ok"));
         }
         ct.ThrowIfCancellationRequested();

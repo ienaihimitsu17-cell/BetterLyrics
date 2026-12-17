@@ -77,7 +77,7 @@ internal sealed partial class FlowApp
         Log.Write($"lyrics timing: playback={_track.Playback} source={r?.Source.ToString() ?? state.Status} " +
             $"media={media} lengthDeltaMs={diff} agreement={timing?.Lines ?? 0} " +
             $"offsetCandidateMs={timing?.OffsetMs?.ToString() ?? "?"} introCandidateMs={timing?.VideoIntroMs?.ToString() ?? "?"} " +
-            $"shiftedLines={applied} manualMs={manual} appliedOffsetMs={LyricsOffset(state.Key)}");
+            $"shiftedLines={applied} manualMs={manual} appliedOffsetMs={LyricsOffset(state.Key)} {r?.MatchInfo}");
     }
 
     LyricsResult DisplayLyrics(LyricsResult raw) =>

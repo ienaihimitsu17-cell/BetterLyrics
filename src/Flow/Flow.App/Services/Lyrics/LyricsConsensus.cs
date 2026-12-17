@@ -4,14 +4,30 @@ namespace Flow.Services.Lyrics;
 // credits. One vote per provider, including when Kugou published a preview.
 internal static class LyricsConsensus
 {
-    sealed class Sheet(LyricsResult song)
+    sealed class Sheet
     {
-        public readonly LyricsResult Song = song;
-        public readonly Dictionary<string, int[]> Rows = song.Lines
-            .Select((l, i) => (Text: Key(l.Text), Index: i))
-            .Where(x => x.Text.Length >= 3)
-            .GroupBy(x => x.Text).ToDictionary(g => g.Key, g => g.Select(x => x.Index).ToArray());
-        static string Key(string text) => new(text.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        public readonly LyricsResult Song;
+        public readonly Dictionary<string, int[]> Rows, Joined;
+        public readonly int Count;
+
+        public Sheet(LyricsResult song)
+        {
+            Song = song;
+            var lines = song.Lines;
+            var keys = lines.Select(l => new string(l.Text.Normalize(System.Text.NormalizationForm.FormKC)
+                .ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray())).ToArray();
+            // Separate providers often break a sentence into two timed lines.
+            // Only the beginning of the sentence is a comparable timestamp.
+            var single = Enumerable.Range(0, lines.Count).Where(i => keys[i].Length >= 3 && Solo(i)).ToArray();
+            Count = single.Length;
+            Rows = single.GroupBy(i => keys[i]).ToDictionary(g => g.Key, g => g.ToArray());
+            Joined = single.Where(i => i + 1 < lines.Count && keys[i + 1].Length >= 2 && Solo(i + 1) &&
+                    lines[i + 1].T - lines[i].T is > 0 and <= 7000)
+                .GroupBy(i => keys[i] + keys[i + 1]).ToDictionary(g => g.Key, g => g.ToArray());
+
+            bool Solo(int i) => lines[i].T >= 0 && (i == 0 || lines[i - 1].T != lines[i].T) &&
+                (i + 1 == lines.Count || lines[i + 1].T != lines[i].T);
+        }
     }
 
     static int Median(List<int> values)
@@ -20,40 +36,49 @@ internal static class LyricsConsensus
         return (values[(values.Count - 1) / 2] + values[values.Count / 2]) / 2;
     }
 
-    // Match repeated refrains only when their occurrence counts agree. Reject
-    // crossed alignments and versions with little text in common.
+    // Require equal refrain counts. Never infer the time of a repeated
+    // fragment from a join, or let one crossed pair disqualify a whole song.
     static List<(int Index, int Delta)> Match(Sheet target, Sheet other, bool video)
     {
-        var pairs = new List<(int Index, int Delta)>();
-        var rows = target.Song.Lines;
-        int last = -1, anchors = 0;
-        foreach (var (text, indices) in target.Rows)
+        var pairs = new List<(int Index, int Peer, string Text)>();
+        var left = new HashSet<int>();
+        var right = new HashSet<int>();
+        Align(target.Rows, other.Rows, false);
+        Align(target.Rows, other.Joined, true);
+        Align(target.Joined, other.Rows, true);
+
+        void Align(Dictionary<string, int[]> a, Dictionary<string, int[]> b, bool joined)
         {
-            if (!other.Rows.TryGetValue(text, out var matches) || matches.Length != indices.Length) continue;
-            var count = pairs.Count;
-            for (int n = 0; n < indices.Length; n++)
+            foreach (var (text, indices) in a)
             {
-                var i = indices[n];
-                var t = rows[i].T;
-                if (t < 0 || (i > 0 && rows[i - 1].T == t) || (i + 1 < rows.Count && rows[i + 1].T == t)) continue;
-                var j = matches[n];
-                var lines = other.Song.Lines;
-                var peer = lines[j].T;
-                if ((j > 0 && lines[j - 1].T == peer) || (j + 1 < lines.Count && lines[j + 1].T == peer)) continue;
-                if (peer < 0 || Math.Abs(peer - t) > (video ? 30000 : 3000)) continue;
-                pairs.Add((i, (int)Math.Round(peer - t)));
+                if (!b.TryGetValue(text, out var matches) || matches.Length != indices.Length) continue;
+                if (joined && (matches.Length != 1 || (target.Rows.ContainsKey(text) && other.Rows.ContainsKey(text)))) continue;
+                for (int n = 0; n < indices.Length; n++)
+                {
+                    int i = indices[n], j = matches[n];
+                    if (left.Contains(i) || right.Contains(j)) continue;
+                    if (Math.Abs(other.Song.Lines[j].T - target.Song.Lines[i].T) > (video ? 30000 : 3000)) continue;
+                    pairs.Add((i, j, text));
+                    left.Add(i);
+                    right.Add(j);
+                }
             }
-            if (pairs.Count > count) anchors++;
         }
-        if (anchors < 3 || pairs.Count < 5 || pairs.Count * 3 < rows.Count) return [];
+
         pairs.Sort((a, b) => a.Index.CompareTo(b.Index));
-        foreach (var (i, delta) in pairs)
+        var ordered = new List<(int Index, int Delta)>();
+        var anchors = new HashSet<string>();
+        int last = -1;
+        for (int n = 0; n < pairs.Count; n++)
         {
-            var peer = (int)rows[i].T + delta;
-            if (peer <= last) return [];
-            last = peer;
+            var (i, j, text) = pairs[n];
+            var crossed = j <= last || (n + 1 < pairs.Count && j >= pairs[n + 1].Peer);
+            last = Math.Max(last, j);
+            if (crossed) continue;
+            ordered.Add((i, (int)Math.Round(other.Song.Lines[j].T - target.Song.Lines[i].T)));
+            anchors.Add(text);
         }
-        return pairs;
+        return anchors.Count >= 3 && ordered.Count >= 5 && ordered.Count * 3 >= target.Count ? ordered : [];
     }
 
     // An inferred LRC end often equals the following line's start. Only
@@ -62,11 +87,12 @@ internal static class LyricsConsensus
         words.Max(w => w.T + w.D) : line.ExplicitEnd ? line.E : line.T;
 
     internal static Dictionary<LyricsSource, LyricTiming> Compare(IEnumerable<LyricsResult> candidates,
-        bool video, CancellationToken ct)
+        bool video, CancellationToken ct, Dictionary<LyricsSource, string>? diagnostics = null)
     {
         var sheets = candidates.Where(r => r.Synced && r.Score >= (video ? .8 : .84) && r.Lines.Count is >= 5 and <= 1000)
             .DistinctBy(r => r.Source).Select(r => new Sheet(r)).ToList();
         Dictionary<LyricsSource, LyricTiming> result = [];
+        var sources = string.Join(",", sheets.Select(s => s.Song.Source));
         foreach (var target in sheets)
         {
             ct.ThrowIfCancellationRequested();
@@ -74,11 +100,13 @@ internal static class LyricsConsensus
             if (r.Source == LyricsSource.Local) continue;
             Dictionary<int, List<int>> votes = [];
             List<int> videoOffsets = [];
+            int aligned = 0;
             foreach (var peer in sheets)
             {
                 if (peer == target) continue;
                 var match = Match(target, peer, video);
                 if (match.Count == 0) continue;
+                aligned++;
                 foreach (var (i, delta) in match)
                 {
                     if (!votes.TryGetValue(i, out var list)) votes[i] = list = [];
@@ -109,7 +137,15 @@ internal static class LyricsConsensus
             }
             int? intro = videoOffsets.Count > 0 && videoOffsets.Max() - videoOffsets.Min() <= 360
                 ? Median(videoOffsets) : null;
-            if (deltas.Count < 5 || deltas.Count * 3 < r.Lines.Count)
+            bool enough = deltas.Count >= 5 && deltas.Count * 3 >= target.Count;
+            if (diagnostics != null)
+            {
+                int overlap = votes.Values.Count(v => v.Count >= 2);
+                var reason = enough ? "ok" : sheets.Count < 3 ? "sources" : aligned < 2 ? "alignment" :
+                    overlap < 5 || overlap * 3 < target.Count ? "coverage" : "dispersion";
+                diagnostics[r.Source] = $"timed={sources} alignedPeers={aligned} overlap={overlap} tight={deltas.Count} consensus={reason}";
+            }
+            if (!enough)
             {
                 if (intro != null) result[r.Source] = new(0, null, 0, null, intro);
                 continue;
