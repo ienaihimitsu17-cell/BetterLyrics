@@ -6,7 +6,7 @@ namespace Flow.Services.Lyrics;
 /// <summary>Immutable after loading. Each normalized title (including aliases) is scored once per query.</summary>
 internal sealed class AmllIndex
 {
-    internal sealed record Entry(string File, string Title, string Artist, string[][] Artists);
+    internal sealed record Entry(string File, string Title, string Artist, string[][] Artists, string? Album = null);
     readonly List<Entry> _entries = [];
     readonly Dictionary<string, List<int>> _titles = new(StringComparer.Ordinal);
     public int Count => _entries.Count;
@@ -26,19 +26,21 @@ internal sealed class AmllIndex
                 var file = f.GetString();
                 if (string.IsNullOrWhiteSpace(file) || !file.EndsWith(".ttml", StringComparison.OrdinalIgnoreCase)) continue;
                 string[] titles = [], artists = [];
+                string? album = null;
                 foreach (var m in meta.EnumerateArray())
                 {
                     ct.ThrowIfCancellationRequested();
                     if (m.GetArrayLength() != 2) continue;
                     var field = m[0].GetString();
-                    if (field is not ("musicName" or "artists")) continue;
+                    if (field is not ("musicName" or "artists" or "album")) continue;
                     var values = m[1].EnumerateArray().Select(v => ExternalText.Decode(v.GetString()) ?? "").Where(v => v.Length > 0).ToArray();
                     if (field == "musicName") titles = values;
-                    else artists = values;
+                    else if (field == "artists") artists = values;
+                    else album = values.FirstOrDefault();
                 }
                 if (titles.Length == 0) continue;
                 var keys = titles.Select(LyricsConvert.NormalizeTitle).Distinct(StringComparer.Ordinal).ToArray();
-                var entry = new Entry(file, titles[0], string.Join(", ", artists), artists.Select(LyricsConvert.NormalizeArtists).ToArray());
+                var entry = new Entry(file, titles[0], string.Join(", ", artists), artists.Select(LyricsConvert.NormalizeArtists).ToArray(), album);
                 var id = index.Count;
                 index._entries.Add(entry);
                 foreach (var key in keys)

@@ -183,13 +183,14 @@ internal static partial class LyricsConvert
         Lines = r.Lines.Select(DecodeLine).ToList(), TextDecoded = true,
     };
 
-    public static LyricsResult Make(SongQuery q, LyricsSource src, string id, string title, string artist, double? durationMs, List<LyricLine> lines)
+    public static LyricsResult Make(SongQuery q, LyricsSource src, string id, string title, string artist, double? durationMs, List<LyricLine> lines, string? album = null)
     {
         // YTM uses the media session's title and artist. AMLL decodes its index before matching.
         if (src is not (LyricsSource.YouTubeMusic or LyricsSource.Amll))
         {
             title = ExternalText.Decode(title);
             artist = ExternalText.Decode(artist);
+            album = ExternalText.Decode(album);
         }
         for (int i = 0; i < lines.Count; i++) lines[i] = DecodeLine(lines[i]);
         var synced = IsSynced(lines);
@@ -197,7 +198,7 @@ internal static partial class LyricsConvert
             lines = lines.OrderBy(l => l.T).ToList();
         if (!synced) lines = lines.Select(l => l with { T = -1, Words = null }).ToList();
         var words = synced && lines.Count(l => l.Words is { Count: > 1 }) * 2 >= lines.Count;
-        return new LyricsResult(q.Key, src, id, title, artist, durationMs, synced, words, lines, Score(q, title, artist, durationMs)) { TextDecoded = true };
+        return new LyricsResult(q.Key, src, id, title, artist, durationMs, synced, words, lines, Score(q, title, artist, durationMs)) { TextDecoded = true, Album = album };
     }
 }
 
@@ -213,6 +214,7 @@ internal sealed class LrcLibSource : ILyricsSource
     {
         public int Id { get; set; }
         public string? TrackName { get; set; }
+        public string? AlbumName { get; set; }
         public string? ArtistName { get; set; }
         public double? Duration { get; set; } // some entries have none (null): that used to throw away every result
         public string? PlainLyrics { get; set; }
@@ -235,7 +237,7 @@ internal sealed class LrcLibSource : ILyricsSource
                 ? raw.Split('\n').Select(s => s.Trim()).Where(s => s.Length > 0).Select(s => new LyricLine(-1, -1, s)).ToList()
                 : LyricsConvert.FromData(LrcParser.Parse(raw), q.DurationMs);
             if (lines.Count == 0) continue;
-            list.Add(LyricsConvert.Make(q, Id, it.Id.ToString(CultureInfo.InvariantCulture), it.TrackName ?? "", it.ArtistName ?? "", it.Duration * 1000, lines));
+            list.Add(LyricsConvert.Make(q, Id, it.Id.ToString(CultureInfo.InvariantCulture), it.TrackName ?? "", it.ArtistName ?? "", it.Duration * 1000, lines, it.AlbumName));
             if (list.Count >= max) break;
         }
         return list;
@@ -267,7 +269,7 @@ internal sealed class QQSource : ILyricsSource
             var lines = LyricsConvert.FromData(data, q.DurationMs, timedEnds: isQrc);
             if (lines.Count == 0) lines = LyricsConvert.FromData(LrcParser.Parse(resp.Lyrics), q.DurationMs);
             lines = LyricsConvert.Attach(lines, resp.Trans, romanization: false);
-            return lines.Count == 0 ? null : LyricsConvert.Make(q, Id, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines);
+            return lines.Count == 0 ? null : LyricsConvert.Make(q, Id, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines, r.Album);
         }, ct);
     }
 }
@@ -281,10 +283,10 @@ internal sealed class NeteaseSource : ILyricsSource
     {
         var found = await SearcherHelper.NeteaseSearcher.SearchForResults(LibQuery.Track(q));
         return await LibQuery.Download(q, found.OfType<NeteaseSearchResult>().Take(max),
-            r => Fetch(q, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs), ct);
+            r => Fetch(q, r.Id, r.Title, string.Join(", ", r.Artists), r.DurationMs, r.Album), ct);
     }
 
-    public async Task<LyricsResult?> Fetch(SongQuery q, string id, string title, string artist, double? durationMs)
+    public async Task<LyricsResult?> Fetch(SongQuery q, string id, string title, string artist, double? durationMs, string? album = null)
     {
         Lyricify.Lyrics.Providers.Web.Netease.LyricResult? resp = null;
         try { resp = await ProviderHelper.NeteaseApi.GetLyricNew(id); } catch (Exception) { }
@@ -302,7 +304,7 @@ internal sealed class NeteaseSource : ILyricsSource
         if (lines.Count == 0) return null;
         lines = LyricsConvert.Attach(lines, resp.Ytlrc?.Lyric ?? resp.Tlyric?.Lyric, romanization: false);
         lines = LyricsConvert.Attach(lines, resp.Yromalrc?.Lyric ?? resp.Romalrc?.Lyric, romanization: true);
-        return LyricsConvert.Make(q, Id, id, title, artist, durationMs, lines);
+        return LyricsConvert.Make(q, Id, id, title, artist, durationMs, lines, album);
     }
 }
 
@@ -331,7 +333,7 @@ internal sealed class KugouSource : ILyricsSource
             if (string.IsNullOrWhiteSpace(krc)) return null;
             // KrcParser already attaches type 1 by original line index, before empty rows are removed.
             var lines = LyricsConvert.FromData(KrcParser.Parse(krc), q.DurationMs, timedEnds: true);
-            return lines.Count == 0 ? null : LyricsConvert.Make(q, Id, r.Hash, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines);
+            return lines.Count == 0 ? null : LyricsConvert.Make(q, Id, r.Hash, r.Title, string.Join(", ", r.Artists), r.DurationMs, lines, r.Album);
         }, ct);
     }
 }

@@ -64,6 +64,7 @@ internal sealed record LyricsResult(
     IReadOnlyList<LyricLine> Lines,
     double Score)
 {
+    public string? Album { get; init; }
     public bool TextDecoded { get; init; }
     public LyricTiming? Timing { get; init; }
     public int CacheVersion { get; init; }

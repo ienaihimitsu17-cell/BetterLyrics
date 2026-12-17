@@ -111,7 +111,7 @@ internal sealed class AmllSource : ILyricsSource
             ct.ThrowIfCancellationRequested();
             var lines = LyricsConvert.FromData(TtmlParser.Parse(ttml), q.DurationMs, timedEnds: true);
             if (lines.Count == 0) continue;
-            var r = LyricsConvert.Make(q, Id, e.File, e.Title, e.Artist, null, lines);
+            var r = LyricsConvert.Make(q, Id, e.File, e.Title, e.Artist, null, lines, e.Album);
             // Preserve the final score based on the primary title and joined artists, not the best alias.
             list.Add(r with { Score = LyricsConvert.TitleScore(q.Title, e.Title) * .6 + LyricsConvert.ArtistScore(q.Artist, e.Artist) * .4 });
         }
