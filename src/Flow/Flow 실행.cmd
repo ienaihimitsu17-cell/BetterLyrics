@@ -6,14 +6,16 @@ cd /d "%~dp0"
 rem 이 폴더에서 빌드한 Flow에만 종료를 요청하고 저장이 끝날 때까지 기다립니다.
 set "FLOW_TARGET=%~dp0Flow.App\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\Flow.exe"
 powershell.exe -NoProfile -NonInteractive -Command ^
-  "$ErrorActionPreference='Stop'; $target=[IO.Path]::GetFullPath($env:FLOW_TARGET);" ^
-  "foreach ($p in @(Get-Process -Name Flow -ErrorAction SilentlyContinue)) {" ^
-  " if ($p.Path -ne $target -or $p.HasExited) {continue};" ^
-  " try { $null=$p.Handle; Start-Process -FilePath $target -ArgumentList '--quit';" ^
-  " if (!$p.WaitForExit(10000) -and $p.Path -eq $target) { $p.Kill(); if (!$p.WaitForExit(3000)) {exit 1} }" ^
-  " } catch {if (!$p.HasExited) {throw}} }"
+  "$target=[IO.Path]::GetFullPath($env:FLOW_TARGET); $code=0;" ^
+  "$mine=@(Get-CimInstance Win32_Process -Filter \"Name='Flow.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and ([IO.Path]::GetFullPath($_.ExecutablePath) -eq $target) });" ^
+  "if ($mine.Count -gt 0) { try { Start-Process -FilePath $target -ArgumentList '--quit' -ErrorAction Stop } catch {} };" ^
+  "foreach ($m in $mine) {" ^
+  " $p=Get-Process -Id $m.ProcessId -ErrorAction SilentlyContinue; if (!$p) {continue};" ^
+  " $done=$false; try { $done=$p.WaitForExit(10000) } catch {}; if (!$done) { & taskkill.exe /PID $m.ProcessId /F /T *> $null; Start-Sleep -Milliseconds 800;" ^
+  "  if (Get-Process -Id $m.ProcessId -ErrorAction SilentlyContinue) { Write-Host ('Flow PID ' + $m.ProcessId + ' : close failed'); $code=1 } } };" ^
+  "exit $code"
 if errorlevel 1 (
-  echo 이 폴더의 Flow를 닫은 뒤 다시 실행해 주세요.
+  echo 이 폴더의 Flow를 닫은 뒤 다시 실행해 주세요. 트레이 아이콘 우클릭 - Flow 끝내기
   pause
   exit /b 1
 )
