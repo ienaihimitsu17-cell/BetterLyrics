@@ -11,7 +11,7 @@ powershell.exe -NoProfile -NonInteractive -Command ^
   "if ($mine.Count -gt 0) { try { Start-Process -FilePath $target -ArgumentList '--quit' -ErrorAction Stop } catch {} };" ^
   "foreach ($m in $mine) {" ^
   " $p=Get-Process -Id $m.ProcessId -ErrorAction SilentlyContinue; if (!$p) {continue};" ^
-  " $done=$false; try { $done=$p.WaitForExit(10000) } catch {}; if (!$done) { & taskkill.exe /PID $m.ProcessId /F /T *> $null; Start-Sleep -Milliseconds 800;" ^
+  " $done=$false; try { $done=$p.WaitForExit(10000) } catch {}; if (!$done) { & taskkill.exe /PID $m.ProcessId /F *> $null; Start-Sleep -Milliseconds 800;" ^
   "  if (Get-Process -Id $m.ProcessId -ErrorAction SilentlyContinue) { Write-Host ('Flow PID ' + $m.ProcessId + ' : close failed'); $code=1 } } };" ^
   "exit $code"
 if errorlevel 1 (
