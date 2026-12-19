@@ -95,8 +95,8 @@ begin
   Result := True;
   if not HasWebView2 then
   begin
-    if MsgBox('Flow 화면을 그리는 Microsoft Edge WebView2 런타임이 이 PC에 없어요.' + #13#10 +
-              '설치 페이지를 열까요? 설치한 뒤 Flow를 실행하면 돼요.', mbConfirmation, MB_YESNO) = IDYES then
+    if SuppressibleMsgBox('Flow 화면을 그리는 Microsoft Edge WebView2 런타임이 이 PC에 없어요.' + #13#10 +
+              '설치 페이지를 열까요? 설치한 뒤 Flow를 실행하면 돼요.', mbConfirmation, MB_YESNO, IDNO) = IDYES then
       ShellExec('open', 'https://developer.microsoft.com/microsoft-edge/webview2/', '', '', SW_SHOWNORMAL, ewNoWait, Code);
   end;
 end;
@@ -144,15 +144,18 @@ begin
     Exec(Exe, '--quit', '', SW_HIDE, ewNoWait, Code);
   if not WaitForFlowToClose(12) then
   begin
-    MsgBox('Flow가 실행 중이에요. 트레이 아이콘을 우클릭해서 "Flow 끝내기"를 누른 뒤 다시 시도해 주세요.', mbError, MB_OK);
+    SuppressibleMsgBox('Flow가 실행 중이에요. 트레이 아이콘을 우클릭해서 "Flow 끝내기"를 누른 뒤 다시 시도해 주세요.', mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  // Flow itself may have written the startup entry (setting turned on later in the app).
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Flow');
   if CurUninstallStep = usPostUninstall then
-    if MsgBox('Flow 설정, 가사 저장본, 기록도 지울까요?' + #13#10 +
-              '"아니요"를 누르면 다시 설치했을 때 그대로 이어서 쓸 수 있어요.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    if SuppressibleMsgBox('Flow 설정, 가사 저장본, 기록도 지울까요?' + #13#10 +
+              '"아니요"를 누르면 다시 설치했을 때 그대로 이어서 쓸 수 있어요.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
       DelTree(ExpandConstant('{localappdata}\Flow'), True, True, True);
 end;

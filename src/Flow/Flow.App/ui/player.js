@@ -517,7 +517,7 @@
       if (e.detail && button === document.activeElement && !button.closest('.pc-buttons, [data-pear]')) button.blur();
     }, true);
     document.addEventListener('keydown', e => {
-      if (!when() || e.target.closest?.('.pc-buttons, [data-pear], input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
+      if (!when() || e.target.closest?.('.pc-buttons, [data-pear], .opop, input, textarea, [contenteditable="true"]') || e.altKey || e.metaKey) return;
       const k = e.key;
       if ((k === ' ' || k === 'Spacebar') && e.target.closest?.('button, select, [role="button"]')) return;
       let done = true;

@@ -91,7 +91,7 @@
     place();
     requestAnimationFrame(() => pop?.classList.add('show'));
     m.button.setAttribute('aria-expanded', 'true');
-    flow.send('outputs');
+    flow.send('outputs', { open: true });
     (pop.querySelector('.oitem.on') || pop.querySelector('.oitem'))?.focus({ preventScroll: true });
     pop.addEventListener('click', e => {
       const act = e.target.closest('[data-act]')?.dataset.act;
@@ -128,7 +128,8 @@
     if (pop && !pop.contains(e.target) && !popFor?.button.contains(e.target)) close();
   }, true);
   addEventListener('resize', () => close());
-  document.addEventListener('scroll', e => { if (pop && !pop.contains(e.target)) close(); }, true);
+  // Only a scroll that moves the button (page or its scroll box) closes the list; shelves animating elsewhere do not.
+  document.addEventListener('scroll', e => { if (pop && !pop.contains(e.target) && (e.target === document || e.target.contains?.(popFor?.button))) close(); }, true);
   addEventListener('blur', () => close());
 
   flow.on('outputs', m => {

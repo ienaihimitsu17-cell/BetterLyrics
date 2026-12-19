@@ -100,14 +100,10 @@ internal static class Startup
     public static string InstalledExe { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Flow", "Flow.exe");
 
-    /// <summary>A build made by "Flow 실행.cmd" (bin\…\Debug) rather than the installed app.</summary>
-    internal static bool IsDevBuild(string? exe) =>
-        exe != null && exe.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>The exe Windows should start: the installed Flow wins over a development build, so testing
-    /// a git pull never steals the startup entry from the installed app.</summary>
+    /// <summary>The exe Windows should start: once Flow is installed, the installed app owns the entry, so
+    /// testing a git pull or a portable copy never steals it.</summary>
     internal static string? Target(string? current, bool installedExists) =>
-        IsDevBuild(current) && installedExists ? InstalledExe : current;
+        installedExists ? InstalledExe : current;
 
     /// <summary>The "start with Windows" checkbox from the installer, or null if Flow was not installed with it.</summary>
     public static bool? InstallerChoice()

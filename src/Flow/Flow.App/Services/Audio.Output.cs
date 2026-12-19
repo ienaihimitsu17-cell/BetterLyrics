@@ -242,6 +242,9 @@ internal static partial class Audio
     /// with <paramref name="read"/>, reads the device Windows keeps for Pear. Returns the helper's output
     /// line, "" for "no own device", or null when the helper failed or timed out.
     /// </summary>
+    /// <summary>What <see cref="RouteAsync"/> returns when the helper did not answer in time.</summary>
+    public const string RouteTimedOut = "\u0000timeout";
+
     public static async Task<string?> RouteAsync(IReadOnlyCollection<int> pids, string? device, bool read, int timeoutMs = 5000)
     {
         if (pids.Count == 0 || Environment.ProcessPath is not { } exe) return null;
@@ -266,7 +269,7 @@ internal static partial class Audio
             {
                 try { p.Kill(); } catch (Exception) { }
                 Log.Write("output device helper timed out");
-                return null;
+                return RouteTimedOut;
             }
             var text = (await output).Trim();
             if (p.ExitCode != 0)
@@ -323,7 +326,6 @@ internal static class AudioRouteHelper
     [DllImport("combase.dll")] static extern int WindowsDeleteString(nint hstring);
     [DllImport("combase.dll")] static extern unsafe char* WindowsGetStringRawBuffer(nint hstring, out uint length);
     [DllImport("combase.dll")] static extern int RoGetActivationFactory(nint classId, ref Guid iid, out nint factory);
-    [DllImport("combase.dll")] static extern int RoInitialize(int type);
 
     const int eRender = 0, eConsole = 0, eMultimedia = 1;
 
@@ -336,7 +338,6 @@ internal static class AudioRouteHelper
             var get = args[1] == "get";
             var pids = args.Skip(3).Select(a => uint.TryParse(a, out var p) ? p : 0).Where(p => p != 0).ToArray();
             if (pids.Length == 0) return 2;
-            RoInitialize(1 /* RO_INIT_MULTITHREADED */);
             var policy = Open();
             if (get)
             {
