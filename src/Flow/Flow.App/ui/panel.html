@@ -90,6 +90,13 @@
   .ctl .play { width: 54px; height: 54px; border-radius: 27px; background: #fff; color: #1A1020; }
   .ctl .play:hover { background: #fff; transform: scale(1.05); }
   .ctl .heart.liked { color: #FF5A7A; } .ctl .heart.liked svg { fill: #FF5A7A; }
+  .pvol { display: flex; align-items: center; gap: 10px; margin: 12px 4px 0; color: var(--sub); }
+  .pvol .volicon { width: 30px; height: 30px; border-radius: 15px; color: var(--sub); flex: none; }
+  .pvol .volicon:hover { background: rgba(255,255,255,.1); color: var(--text); }
+  .pvol .bar { height: 4px; }
+  .onotice { margin: 6px 4px 0; font-size: 11.5px; color: #FFB08F; text-align: right; }
+  body.light .onotice { color: #C2482C; }
+  body.light .pvol .volicon:hover { background: rgba(36,22,31,.06); }
   .row { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 11px; cursor: pointer; position: relative; }
   .row:hover { background: rgba(255,255,255,.08); }
   .row .th { width: 42px; height: 42px; border-radius: 8px; background: #2A2233 center / cover; flex: none; }
@@ -289,6 +296,12 @@
         <button data-next data-size="22"></button>
         <button class="heart" data-like data-size="20"></button>
       </div>
+      <div class="pvol">
+        <button class="volicon" data-mute data-size="16" aria-label="음소거"></button>
+        <div class="bar volbar" role="slider" aria-label="음량"><div class="vfill"></div></div>
+        <button class="outbtn" id="outBtn"></button>
+      </div>
+      <div class="onotice" id="outNote" hidden></div>
       <h3>이어서 재생 <span><button id="shuffle2" class="only-docked" aria-label="대기열 섞기">섞기</button><button id="allQueue">전체 보기</button></span></h3>
       <div id="upnext"><div class="msg">대기열을 불러오는 중…</div></div>
       <h3>이 곡에서 이어지는</h3>
@@ -347,6 +360,7 @@
 <script src="shelves.js"></script>
 <script src="lyrics.js"></script>
 <script src="mood.js"></script>
+<script src="output.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -357,6 +371,7 @@
   const big = url => url ? url.replace(/=w\d+-h\d+/, '=w300-h300').replace(/=s\d+/, '=s300') : '';
   flow.mood($('bg'));
   P.bind(document);
+  FlowOutput.mount($('outBtn'), { note: $('outNote') });
   P.followAppearance();
 
   const chip = $('pcChip'), drawer = $('pcDrawer');

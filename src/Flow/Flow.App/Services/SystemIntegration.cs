@@ -96,13 +96,38 @@ internal static class Startup
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Name = "Flow";
 
+    /// <summary>Where the installer puts Flow (per user, no admin).</summary>
+    public static string InstalledExe { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Flow", "Flow.exe");
+
+    /// <summary>A build made by "Flow 실행.cmd" (bin\…\Debug) rather than the installed app.</summary>
+    internal static bool IsDevBuild(string? exe) =>
+        exe != null && exe.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The exe Windows should start: the installed Flow wins over a development build, so testing
+    /// a git pull never steals the startup entry from the installed app.</summary>
+    internal static string? Target(string? current, bool installedExists) =>
+        IsDevBuild(current) && installedExists ? InstalledExe : current;
+
+    /// <summary>The "start with Windows" checkbox from the installer, or null if Flow was not installed with it.</summary>
+    public static bool? InstallerChoice()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Flow");
+            return k?.GetValue("InstallerAutostart") is int v ? v != 0 : null;
+        }
+        catch (Exception) { return null; }
+    }
+
     public static void Apply(bool enabled)
     {
         try
         {
             using var k = Registry.CurrentUser.CreateSubKey(Key);
-            if (enabled) k.SetValue(Name, $"\"{Environment.ProcessPath}\" --autostart");
-            else if (k.GetValue(Name) != null) k.DeleteValue(Name);
+            var exe = Target(Environment.ProcessPath, File.Exists(InstalledExe));
+            if (enabled && exe != null) k.SetValue(Name, $"\"{exe}\" --autostart");
+            else if (!enabled && k.GetValue(Name) != null) k.DeleteValue(Name);
         }
         catch (Exception ex) { Log.Write($"startup entry failed: {ex.Message}"); }
     }
@@ -291,6 +316,28 @@ internal static class PearPlugins
     {
         await Gate.WaitAsync(); // one change (and one Pear restart) at a time
         try { return await SetCoreAsync(id, on, pear); }
+        finally { Gate.Release(); }
+    }
+
+    /// <summary>Quits Pear and starts it again (hidden, no autoplay), e.g. so a new output device takes effect.</summary>
+    public static async Task<bool> RestartAsync(PearClient pear)
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            if (PearProcess.IsRunning())
+            {
+                await pear.QuitAsync();
+                for (var i = 0; i < 40 && PearProcess.IsRunning(); i++) await Task.Delay(150);
+                if (PearProcess.IsRunning()) PearProcess.Kill();
+                await Task.Delay(300);
+                if (PearProcess.IsRunning()) return false;
+            }
+            PearProcess.EnsureRunning(FlowSettings.Current.PearHidden);
+            for (var i = 0; i < 40 && !PearProcess.IsRunning(); i++) await Task.Delay(150);
+            return PearProcess.IsRunning();
+        }
+        catch (Exception ex) { Log.Write($"Pear restart failed: {ex.Message}"); return false; }
         finally { Gate.Release(); }
     }
 

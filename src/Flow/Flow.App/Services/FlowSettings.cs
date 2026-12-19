@@ -50,10 +50,15 @@ internal sealed record RecentSong(string VideoId, string Title, string Artist, s
 internal sealed class FlowSettings
 {
     // ---- 일반
-    /// <summary>Off until the user turns it on (설정 → 일반, or the first-run screen).</summary>
-    public bool StartWithWindows { get; set; }
+    /// <summary>On by default (or the installer's checkbox) until the user changes it (설정 → 일반, or the first-run screen).</summary>
+    public bool StartWithWindows { get; set; } = true;
     /// <summary>The user has set 윈도우를 켜면 Flow 시작 themselves (older builds turned it on by default).</summary>
     public bool StartupChosen { get; set; }
+    /// <summary>Playback device for the music (Windows endpoint id); null = whatever Windows uses by default.</summary>
+    public string? MusicOutput { get; set; }
+    public string? MusicOutputName { get; set; }
+    /// <summary>When the chosen device disconnects: keep playing on the default device (true) or pause (false).</summary>
+    public bool MusicOutputFallback { get; set; } = true;
     /// <summary>Last confirmed user setting. Never sent automatically on startup.</summary>
     public int? LastVolume { get; set; }
     public SessionLimit? PearSessionLimit { get; set; }
@@ -348,7 +353,8 @@ internal sealed class FlowSettings
         LyricsEnabled.IntersectWith(LyricsSourceInfo.DefaultOrder);
         foreach (var (k, v) in Services.Hotkeys.Defaults())
             Hotkeys.TryAdd(k, v);
-        if (!StartupChosen) StartWithWindows = false; // earlier builds switched it on without asking
+        // Starting with Windows is the default; the installer's checkbox wins until the user picks in settings.
+        if (!StartupChosen) StartWithWindows = Startup.InstallerChoice() ?? true;
         if (!PauseHideChosen) HideWhenPaused = false;  // same: the widget vanished 5 s after pausing
         if (Mode is not ("A" or "B" or "C" or "D")) Mode = "B";
         if (GameCompanion is not ("A" or "B")) GameCompanion = "off";

@@ -577,6 +577,8 @@
 
   go('general');
 
+  FlowOutput.mount(document.getElementById('outSel'), { note: document.getElementById('outNote') });
+
   if (flow.demo) {
     document.body.style.background = '#121722';
     window.__sent = [];

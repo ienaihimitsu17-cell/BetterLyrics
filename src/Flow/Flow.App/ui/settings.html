@@ -35,6 +35,11 @@
         <div class="row"><span>곡이 끝나기 10초 전에 다음 곡 알림</span><i class="tog" data-key="upNext"></i></div>
         <div class="row"><span>알림 위치</span><div class="pills" data-key="toastPosition" data-options="topRight:오른쪽 위,bottomRight:오른쪽 아래,bottomLeft:왼쪽 아래"></div></div>
       </div>
+      <div class="group"><h3>소리</h3>
+        <div class="row"><span>음악 출력 장치 <em>· Pear에서 나오는 음악만 바뀌어요</em></span><button class="outbtn sel" id="outSel"></button></div>
+        <p class="note warn" id="outNote" hidden></p>
+        <div class="row"><span>장치가 빠지면 기본 장치로 <em>· 다시 연결되면 원래 장치로 돌아가요 · 끄면 음악을 멈춰요</em></span><i class="tog" data-key="musicOutputFallback"></i></div>
+      </div>
       <div class="group"><h3>앱</h3>
         <div class="row"><span>언어</span><span class="static">한국어</span></div>
         <div class="row"><span>업데이트 <em>· 새 버전은 GitHub에서 직접 받아요</em></span></div>
@@ -201,6 +206,7 @@
 <script src="flow.js"></script>
 <script src="player.js"></script>
 <script src="pear.js"></script>
+<script src="output.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>

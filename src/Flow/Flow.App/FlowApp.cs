@@ -109,6 +109,7 @@ internal sealed partial class FlowApp
         Screens.Refresh();
         RetryMissingTargets();
         BindMonitors();
+        StartOutputs();
         _continueFrom = S.LastSong;
         var (lead, fade) = PearPlugins.CrossfadeWindow();
         var output = _sessions = new SessionVolume(Pear, Audio.PearSessions, () =>

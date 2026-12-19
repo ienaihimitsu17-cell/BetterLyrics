@@ -1,0 +1,158 @@
+﻿; Flow installer (Inno Setup 6). Built by .github/workflows/build-flow.yml:
+;   iscc /DAppVersion=0.1.123 /DSourceDir=<publish folder> /DOutputDir=<out> Flow.iss
+; Per-user install (no admin): %LOCALAPPDATA%\Programs\Flow. Settings, logs and caches stay in %LOCALAPPDATA%\Flow.
+
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+#ifndef SourceDir
+  #define SourceDir "..\..\..\out\Flow"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\..\..\out"
+#endif
+#define KoreanIsl AddBackslash(CompilerPath) + "Languages\Korean.isl"
+
+[Setup]
+AppId={{6E3C1F0A-4B7D-4C2E-9A51-2F8D7B1C9E40}
+AppName=Flow
+AppVersion={#AppVersion}
+AppVerName=Flow {#AppVersion}
+AppPublisher=Flow
+DefaultDirName={localappdata}\Programs\Flow
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableReadyPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#OutputDir}
+OutputBaseFilename=FlowSetup-{#AppVersion}
+SetupIconFile=..\Flow.App\Assets\Flow.ico
+UninstallDisplayIcon={app}\Flow.exe
+UninstallDisplayName=Flow
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=no
+RestartApplications=no
+MinVersion=10.0.19041
+
+[Languages]
+#if FileExists(KoreanIsl)
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+#else
+Name: "en"; MessagesFile: "compiler:Default.isl"
+#endif
+
+[CustomMessages]
+DesktopIcon=바탕화면에 아이콘 만들기
+Autostart=PC를 켜면 Flow 자동 실행 (추천)
+LaunchFlow=Flow 실행
+Shortcuts=바로 가기:
+Startup=시작:
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:Shortcuts}"
+Name: "autostart"; Description: "{cm:Autostart}"; GroupDescription: "{cm:Startup}"
+
+[Files]
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\Flow"; Filename: "{app}\Flow.exe"
+Name: "{autodesktop}\Flow"; Filename: "{app}\Flow.exe"; Tasks: desktopicon
+
+[Registry]
+; The installer's choice is what Flow uses until the user changes it in Flow's settings.
+Root: HKCU; Subkey: "Software\Flow"; ValueType: dword; ValueName: "InstallerAutostart"; ValueData: "1"; Tasks: autostart; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Flow"; ValueType: dword; ValueName: "InstallerAutostart"; ValueData: "0"; Tasks: not autostart; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Flow"; ValueData: """{app}\Flow.exe"" --autostart"; Tasks: autostart; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\Flow.exe"; Description: "{cm:LaunchFlow}"; Flags: postinstall nowait skipifsilent
+
+[Code]
+const
+  FlowMutex = 'Local\Flow.SingleInstance';
+  WebView2Key = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2KeyWow = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function HasWebView2: Boolean;
+var
+  V: String;
+begin
+  Result :=
+    (RegQueryStringValue(HKLM, WebView2KeyWow, 'pv', V) and (V <> '') and (V <> '0.0.0.0')) or
+    (RegQueryStringValue(HKLM, WebView2Key, 'pv', V) and (V <> '') and (V <> '0.0.0.0')) or
+    (RegQueryStringValue(HKCU, WebView2Key, 'pv', V) and (V <> '') and (V <> '0.0.0.0'));
+end;
+
+function InitializeSetup: Boolean;
+var
+  Code: Integer;
+begin
+  Result := True;
+  if not HasWebView2 then
+  begin
+    if MsgBox('Flow 화면을 그리는 Microsoft Edge WebView2 런타임이 이 PC에 없어요.' + #13#10 +
+              '설치 페이지를 열까요? 설치한 뒤 Flow를 실행하면 돼요.', mbConfirmation, MB_YESNO) = IDYES then
+      ShellExec('open', 'https://developer.microsoft.com/microsoft-edge/webview2/', '', '', SW_SHOWNORMAL, ewNoWait, Code);
+  end;
+end;
+
+// Ask a running Flow to close itself (it saves settings first) before files are replaced.
+function WaitForFlowToClose(Seconds: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Seconds * 4 do
+  begin
+    if not CheckForMutexes(FlowMutex) then
+    begin
+      Result := True;
+      exit;
+    end;
+    Sleep(250);
+  end;
+  Result := not CheckForMutexes(FlowMutex);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+  Exe: String;
+begin
+  Result := '';
+  if not CheckForMutexes(FlowMutex) then exit;
+  Exe := ExpandConstant('{app}\Flow.exe');
+  if FileExists(Exe) then
+    Exec(Exe, '--quit', '', SW_HIDE, ewNoWait, Code);
+  if not WaitForFlowToClose(12) then
+    Result := 'Flow가 실행 중이에요. 트레이 아이콘을 우클릭해서 "Flow 끝내기"를 누른 뒤 다시 시도해 주세요.';
+end;
+
+function InitializeUninstall: Boolean;
+var
+  Code: Integer;
+  Exe: String;
+begin
+  Result := True;
+  if not CheckForMutexes(FlowMutex) then exit;
+  Exe := ExpandConstant('{app}\Flow.exe');
+  if FileExists(Exe) then
+    Exec(Exe, '--quit', '', SW_HIDE, ewNoWait, Code);
+  if not WaitForFlowToClose(12) then
+  begin
+    MsgBox('Flow가 실행 중이에요. 트레이 아이콘을 우클릭해서 "Flow 끝내기"를 누른 뒤 다시 시도해 주세요.', mbError, MB_OK);
+    Result := False;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    if MsgBox('Flow 설정, 가사 저장본, 기록도 지울까요?' + #13#10 +
+              '"아니요"를 누르면 다시 설치했을 때 그대로 이어서 쓸 수 있어요.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      DelTree(ExpandConstant('{localappdata}\Flow'), True, True, True);
+end;

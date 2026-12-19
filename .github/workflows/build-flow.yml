@@ -37,6 +37,32 @@ jobs:
           $size = (Get-ChildItem out/Flow -Recurse | Measure-Object Length -Sum).Sum / 1MB
           "Flow folder: {0:N0} MB" -f $size | Tee-Object -FilePath out/size.txt
 
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          $version = "0.1.${{ github.run_number }}"
+          $src = (Resolve-Path out/Flow).Path
+          $dst = (Resolve-Path out).Path
+          & $iscc /Qp "/DAppVersion=$version" "/DSourceDir=$src" "/DOutputDir=$dst" src/Flow/installer/Flow.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem out -Filter "FlowSetup-*.exe" | Select-Object -First 1
+          if (-not $setup) { throw "installer was not produced" }
+          "Installer: {0} ({1:N0} MB)" -f $setup.Name, ($setup.Length / 1MB) | Tee-Object -FilePath out/setup.txt
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowSetup-${{ github.run_number }}
+          path: out/FlowSetup-*.exe
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
@@ -53,6 +79,8 @@ jobs:
             "",
             "- Commit: ${{ github.sha }}",
             "- $(Get-Content out/size.txt)",
-            "- Download the artifact, unzip anywhere, run Flow.exe. No install or certificate needed."
+            "- $(Get-Content out/setup.txt)",
+            "- Install: download FlowSetup-${{ github.run_number }}, unzip, run FlowSetup-*.exe (per-user, no admin).",
+            "- Portable: Flow-x64 artifact, unzip anywhere, run Flow.exe."
           )
           $lines -join "`n" >> $env:GITHUB_STEP_SUMMARY

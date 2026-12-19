@@ -168,6 +168,7 @@ internal sealed partial class FlowApp
             // 일반
             case "startWithWindows": S.StartWithWindows = B(); S.StartupChosen = true; Startup.Apply(S.StartWithWindows); break;
             case "pearHidden": S.PearHidden = B(); break;
+            case "musicOutputFallback": S.MusicOutputFallback = B(); break;
             case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
             case "songToast": S.SongToast = B(); break;
             case "islandOn": SetIsland(B()); break;

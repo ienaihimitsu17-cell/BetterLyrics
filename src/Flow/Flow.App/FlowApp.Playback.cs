@@ -330,6 +330,12 @@ internal sealed partial class FlowApp
             case "volumeStep" when msg.TryGetProperty("d", out var d) && d.TryGetInt32(out var step): _ = NudgeVolumeAsync(step, flash: true, source: Source() + ".keys"); return true;
             case "volume": _ = SetVolumeAsync(msg.GetProperty("value").GetInt32(), !msg.TryGetProperty("live", out var live) || !live.GetBoolean(), Source() + ".bar"); return true;
             case "like": _ = LikeAsync(); return true;
+            case "outputs": _ = RefreshOutputsAsync(); return true;
+            case "output":
+                _ = SetOutputAsync(msg.TryGetProperty("id", out var oid) && oid.ValueKind == JsonValueKind.String ? oid.GetString() : null);
+                return true;
+            case "outputRestart": _ = RestartPearForOutputAsync(); return true;
+            case "outputSettings": Shell.Open("ms-settings:apps-volume"); return true;
             case "mute": _ = ToggleMuteAsync(Source() + (msg.TryGetProperty("key", out _) ? ".keys" : ".mute")); return true;
         }
         return false;

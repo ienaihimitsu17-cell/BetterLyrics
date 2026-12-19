@@ -13,6 +13,13 @@ internal static partial class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // A short-lived helper for the music's output device; never a second Flow.
+        if (args.Length > 0 && args[0] == "--audio-route")
+        {
+            Environment.ExitCode = AudioRouteHelper.Run(args);
+            Console.Out.Flush();
+            return;
+        }
         using var single = new Mutex(true, @"Local\Flow.SingleInstance", out var first);
         var quit = args.Contains("--quit");
         if (first && quit) return;

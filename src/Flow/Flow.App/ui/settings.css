@@ -260,3 +260,6 @@ body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
 .flow-visible .page.on .applying::before { animation: applying .9s linear infinite; }
 @keyframes applying { to { transform: rotate(360deg); } }
 .tog[aria-disabled=true], .addr input:read-only { cursor: wait; }
+.outbtn.sel { max-width: 55%; padding: 7px 12px; border-radius: 10px; font-size: 12.5px; }
+.note.warn { color: #FFB08F; padding-top: 0; }
+body.light .note.warn { color: #C2482C; }

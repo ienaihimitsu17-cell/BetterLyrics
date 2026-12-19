@@ -256,7 +256,7 @@ internal static partial class Audio
             IAudioCaptureClient? capture = null;
             try
             {
-                dev = DefaultSpeakers();
+                dev = MusicSpeakers();
                 if (dev == null) { Failed = true; return; }
                 var iid = typeof(IAudioClient).GUID;
                 if (dev.Activate(ref iid, CLSCTX_ALL, 0, out var o) != 0) { Failed = true; return; }
@@ -289,7 +289,7 @@ internal static partial class Audio
                 var nextCheck = Environment.TickCount64 + 1500;
                 var id = DeviceId(dev);
                 if (_history != null) _history.Device = id;
-                UiThread.Run(() => CheckEndpoint(id));
+                if (MusicDevice == null) UiThread.Run(() => CheckEndpoint(id));
                 var mono = new float[4096];
                 while (!_stop)
                 {
@@ -297,12 +297,12 @@ internal static partial class Audio
                     if (Environment.TickCount64 >= nextCheck)
                     {
                         nextCheck = Environment.TickCount64 + 1500;
-                        var current = DefaultSpeakers();
+                        var current = MusicSpeakers();
                         try
                         {
                             if (current == null || DeviceId(current) != id)
                             {
-                                Log.Write("audio: default endpoint changed, stopping old capture");
+                                Log.Write("audio: music endpoint changed, stopping old capture");
                                 Failed = true;
                                 return;
                             }
