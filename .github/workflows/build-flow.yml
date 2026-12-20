@@ -58,7 +58,7 @@ jobs:
           "Installer: {0} ({1:N0} MB)" -f $setup.Name, ($setup.Length / 1MB) | Tee-Object -FilePath out/setup.txt
 
       - name: Publish release (installer + in-app update)
-        if: github.ref == 'refs/heads/dev' && github.event_name == 'push'
+        if: github.ref == 'refs/heads/dev'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
