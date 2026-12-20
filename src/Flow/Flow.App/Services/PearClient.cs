@@ -85,6 +85,24 @@ internal sealed class PearClient : IPearVolume
         return r is { IsSuccessStatusCode: true };
     }
 
+    /// <summary>YouTube Music sign-in (personal Pear only). Null: this Pear has no such endpoint or did not answer.</summary>
+    public async Task<PearAccount?> GetAccountAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Get, "/api/v1/account", null, 10);
+        if (r is not { IsSuccessStatusCode: true }) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            string? Str(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var state = Str("state") switch { "signed-in" => AccountState.SignedIn, "signed-out" => AccountState.SignedOut, _ => AccountState.Unknown };
+            var photo = Str("photo");
+            if (photo != null && !photo.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) photo = null;
+            return new PearAccount(state, Str("name"), Str("handle"), photo);
+        }
+        catch (Exception) { return null; }
+    }
+
     public async Task<bool?> GetLikedAsync()
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/like-state", null);
@@ -498,3 +516,8 @@ internal sealed class PearClient : IPearVolume
         finally { _authLock.Release(); }
     }
 }
+
+internal enum AccountState { Unknown, SignedOut, SignedIn }
+
+/// <summary>Who is signed in to YouTube Music inside Pear (name, @handle and picture only).</summary>
+internal sealed record PearAccount(AccountState State, string? Name, string? Handle, string? Photo);

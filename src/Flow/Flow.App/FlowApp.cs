@@ -273,6 +273,7 @@ internal sealed partial class FlowApp
         _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Log.Flush(); Environment.Exit(0); });
 
         StopUpdates();
+        _accountCts?.Cancel();
         _meterTimer?.Dispose();
         _modeTimer?.Dispose();
         _idleTimer?.Dispose();
