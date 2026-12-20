@@ -127,6 +127,8 @@ internal sealed partial class FlowApp
         });
         if (withPearStatus) _ = PushPearStatusAsync(to);
         to.Post(UpdateStatus());
+        to.Post(AccountJson());
+        _ = RefreshAccountAsync();
     }
 
     /// <summary>While the settings page records a new shortcut, the old ones must not fire.</summary>

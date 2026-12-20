@@ -85,11 +85,45 @@ internal sealed class PearClient : IPearVolume
         return r is { IsSuccessStatusCode: true };
     }
 
-    /// <summary>YouTube Music sign-in (personal Pear only). Null: this Pear has no such endpoint or did not answer.</summary>
+    /// <summary>Opens Pear's Flow-styled sign-in window (personal Pear). True: opened. False: this Pear
+    /// has no such window (an older build). Null: Pear did not answer (try again later).</summary>
+    public async Task<bool?> OpenLoginAsync(bool chooseAccount, bool light)
+    {
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/account/login", JsonSerializer.Serialize(new { chooseAccount, theme = light ? "light" : "dark" }), 10);
+        if (r == null) return null;
+        if (r.IsSuccessStatusCode) return true;
+        return Missing(r) ? false : null;
+    }
+
+    /// <summary>Closes the sign-in window (the user chose to do it later).</summary>
+    public async Task CloseLoginAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Delete, "/api/v1/account/login", null, 5);
+    }
+
+    // 404/405: the route does not exist in this Pear (older build), as opposed to a timeout or refusal.
+    static bool Missing(HttpResponseMessage r) => r.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed;
+
+    /// <summary>Whether the sign-in window is still open; null when unknown.</summary>
+    public async Task<bool?> LoginWindowOpenAsync()
+    {
+        if (await GetJsonAsync("/api/v1/account/login") is not { } r) return null;
+        return r.TryGetProperty("open", out var o) && o.ValueKind is JsonValueKind.True or JsonValueKind.False ? o.GetBoolean() : null;
+    }
+
+    public async Task<bool> LogoutAsync()
+    {
+        using var r = await SendAsync(HttpMethod.Post, "/api/v1/account/logout", null, 20);
+        return r is { IsSuccessStatusCode: true };
+    }
+
+    /// <summary>YouTube Music sign-in (personal Pear only). State Unsupported: this Pear has no such
+    /// endpoint. Null: Pear did not answer this time.</summary>
     public async Task<PearAccount?> GetAccountAsync()
     {
         using var r = await SendAsync(HttpMethod.Get, "/api/v1/account", null, 10);
-        if (r is not { IsSuccessStatusCode: true }) return null;
+        if (r == null) return null;
+        if (!r.IsSuccessStatusCode) return Missing(r) ? new PearAccount(AccountState.Unsupported, null, null, null) : null;
         try
         {
             using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
@@ -517,7 +551,7 @@ internal sealed class PearClient : IPearVolume
     }
 }
 
-internal enum AccountState { Unknown, SignedOut, SignedIn }
+internal enum AccountState { Unknown, SignedOut, SignedIn, Unsupported }
 
 /// <summary>Who is signed in to YouTube Music inside Pear (name, @handle and picture only).</summary>
 internal sealed record PearAccount(AccountState State, string? Name, string? Handle, string? Photo);

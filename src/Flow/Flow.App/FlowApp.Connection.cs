@@ -94,6 +94,7 @@ internal sealed partial class FlowApp
             case "install": Shell.Open("https://github.com/pear-devs/pear-desktop#windows"); break;
             case "logs": Shell.Open(FlowPaths.Logs); break;
             case "diagnose": DiagnoseVolume(); break;
+            case "login": _ = StartLoginAsync(chooseAccount: false); break;
         }
     }
 

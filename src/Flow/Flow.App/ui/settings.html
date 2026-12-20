@@ -143,6 +143,15 @@
     <!-- 연결 -->
     <section class="page" data-page="connect">
       <h1>연결</h1>
+      <section class="group" id="account" aria-labelledby="accHeading">
+        <h3 id="accHeading">YouTube Music 계정</h3>
+        <div class="accrow">
+          <div class="accav" id="accAv" aria-hidden="true"></div>
+          <div class="acctx"><b id="accName">확인 중…</b><small id="accSub"></small></div>
+          <button class="gbtn primary" id="accLogin" data-acc="login" hidden>로그인</button>
+        </div>
+        <div class="btns accbtns" id="accBtns" hidden><button class="gbtn" data-acc="switch">다른 계정으로 바꾸기</button><button class="tbtn" data-acc="logout">로그아웃</button></div>
+      </section>
       <section class="group pear" id="pear" aria-labelledby="pearHeading">
         <h3 id="pearHeading">연결 상태</h3>
         <dl>

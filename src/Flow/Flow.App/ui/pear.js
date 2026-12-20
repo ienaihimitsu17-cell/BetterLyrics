@@ -18,6 +18,7 @@
     NotInstalled: ['bad', 'Pear를 찾지 못했어요', 'install', '설치 안내 열기', '기본 설치 위치에 Pear가 없어요.',
       '설치 안내에서 Windows용 Pear Desktop을 설치해 주세요.', '설치한 뒤 다시 연결을 눌러 주세요.'],
     Connected: ['good', '다시 연결됐어요'],
+    SignedOut: ['warn', 'YouTube 로그인이 풀렸어요', 'login', '다시 로그인', '내 음악과 좋아요를 쓰려면 다시 로그인해 주세요.'],
   };
   const info = state => {
     const [tone, title, action, label, note, ...steps] = states[state] || states.Checking;

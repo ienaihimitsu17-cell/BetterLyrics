@@ -37,6 +37,10 @@ internal sealed partial class FlowApp
             case "openHome": ShowHome(); return true;
             case "pearAction": PearAction(Str("action")); return true;
             case "pearShow": PearProcess.Show(); return true;
+            case "account": _ = RefreshAccountAsync(); return true;
+            case "accountLogin": _ = StartLoginAsync(msg.TryGetProperty("choose", out var ch) && ch.ValueKind == JsonValueKind.True); return true;
+            case "accountLogout": _ = SignOutAsync(); return true;
+            case "accountCancel": CancelLogin(); return true;
             case "showWidget": ShowWidget(); return true;
         }
         return false;

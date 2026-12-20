@@ -534,6 +534,35 @@
     regions();
   });
 
+  // ---------- YouTube Music account ----------
+  flow.on('account', m => {
+    const signed = m.state === 'signed-in';
+    const name = m.name || '';
+    $('#accName').textContent = signed ? (name || '로그인됨') : m.state === 'signed-out' ? '로그인하지 않았어요' : m.state === 'unsupported' ? 'Pear에서 확인해 주세요' : '확인 중…';
+    $('#accSub').textContent = m.waiting ? '로그인 창에서 계속해 주세요…'
+      : signed ? (m.handle ? `${m.handle} · 연결됨` : '연결됨')
+      : m.state === 'signed-out' ? '로그인하면 내 음악, 좋아요, 맞춤 추천을 쓸 수 있어요'
+      : m.state === 'unsupported' ? '이 Pear 버전은 로그인 상태를 알려주지 않아요' : '';
+    const av = $('#accAv');
+    av.textContent = signed && !m.photo ? (name.trim()[0] || '♪') : signed ? '' : '';
+    av.style.backgroundImage = signed && m.photo ? `url("${m.photo.replace(/["\\]/g, '')}")` : '';
+    av.classList.toggle('empty', !signed);
+    $('#accBtns').hidden = !signed;
+    const login = $('#accLogin');
+    login.hidden = signed || m.state === 'unknown';
+    login.textContent = m.waiting ? '창 다시 열기' : m.state === 'unsupported' ? 'Pear 창 열기' : '로그인';
+    login.dataset.acc = m.state === 'unsupported' ? 'pear' : 'login';
+  });
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-acc]');
+    if (!b) return;
+    const act = b.dataset.acc;
+    if (act === 'login') flow.send('accountLogin');
+    else if (act === 'switch') flow.send('accountLogin', { choose: true });
+    else if (act === 'pear') flow.send('pearShow');
+    else if (act === 'logout' && await flow.confirm('YouTube Music에서 로그아웃할까요?', '이 PC의 음악 앱(Pear)에서 로그아웃돼요. 내 음악과 좋아요는 다시 로그인하면 돌아와요.', '로그아웃')) flow.send('accountLogout');
+  });
+
   // ---------- update ----------
   flow.on('update', m => {
     const text = {

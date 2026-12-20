@@ -1,23 +1,25 @@
 using Flow.Services;
+using Flow.Surfaces;
 
 namespace Flow;
 
-// YouTube Music sign-in inside Pear. Step 1 of the sign-in work: know the state reliably
-// (the first-run step and the status chips use it next).
+// YouTube Music sign-in inside Pear: state, the Flow-styled sign-in window (opened by the personal
+// Pear around the real Google page), sign-out, and the screens that show it (first run, 설정 › 연결,
+// 내 음악, the island when a sign-in runs out).
 internal sealed partial class FlowApp
 {
     PearAccount? _account;
     CancellationTokenSource? _accountCts;
     DateTime _accountChecked;
-
-    /// <summary>Raised on the UI thread when the sign-in state or the account changes.</summary>
-    public event Action<PearAccount?>? AccountChanged;
+    bool _accountWaiting;
+    int _loginRun;
 
     public PearAccount? Account => _account;
 
     /// <summary>Pear connected: read the sign-in state, retrying while YouTube Music is still loading.</summary>
     void AccountPearReady()
     {
+        if (_accountWaiting) return; // the sign-in loop is already asking
         _accountCts?.Cancel();
         var cts = _accountCts = new CancellationTokenSource();
         _ = WatchAccountAsync(cts.Token);
@@ -27,12 +29,12 @@ internal sealed partial class FlowApp
     {
         try
         {
-            // The page needs a few seconds after Pear starts; "unknown" means ask again soon.
+            // The page needs a few seconds after Pear starts; "unknown" (or no answer) means ask again soon.
             for (var i = 0; i < 20 && !ct.IsCancellationRequested; i++)
             {
                 var account = await Pear.GetAccountAsync();
                 if (ct.IsCancellationRequested || _quitting) return;
-                if (account == null && i >= 2) { SetAccount(null); return; } // a Pear without the endpoint
+                if (account is { State: AccountState.Unsupported }) { SetAccount(account); return; } // an older Pear
                 if (account is { State: not AccountState.Unknown }) { SetAccount(account); break; }
                 await Task.Delay(TimeSpan.FromSeconds(3), ct);
             }
@@ -40,29 +42,213 @@ internal sealed partial class FlowApp
             while (!ct.IsCancellationRequested && !_quitting)
             {
                 await Task.Delay(TimeSpan.FromMinutes(10), ct);
-                if (await Pear.GetAccountAsync() is { State: not AccountState.Unknown } account && !ct.IsCancellationRequested) SetAccount(account);
+                if (await Pear.GetAccountAsync() is { State: AccountState.SignedIn or AccountState.SignedOut } account && !ct.IsCancellationRequested) SetAccount(account);
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Log.Write($"account: check failed: {ex.Message}"); }
     }
 
-    /// <summary>Ask now (after the user signs in or out, or opens the 연결 section).</summary>
+    /// <summary>Ask now (a screen showing the account opened).</summary>
     async Task RefreshAccountAsync()
     {
-        if ((DateTime.UtcNow - _accountChecked).TotalSeconds < 2) return;
-        if (await Pear.GetAccountAsync() is { } account && !_quitting) SetAccount(account);
+        if (_accountWaiting || (DateTime.UtcNow - _accountChecked).TotalSeconds < 3) { PushAccount(); return; }
+        _accountChecked = DateTime.UtcNow;
+        var account = await Pear.GetAccountAsync();
+        if (_quitting) return;
+        if (account is { State: not AccountState.Unknown }) SetAccount(account);
+        else PushAccount();
     }
 
     void SetAccount(PearAccount? account)
     {
         _accountChecked = DateTime.UtcNow;
-        if (account == _account) return;
-        var before = _account?.State;
+        var before = _account;
+        if (account == before) { PushAccount(); return; }
         _account = account;
         // Only the state goes to the log (logs may be shared); never the name or picture.
-        if (account?.State != before)
-            Log.Write(account == null ? "account: this Pear does not report sign-in" : $"account: {(account.State == AccountState.SignedIn ? "signed in" : "signed out")}");
-        AccountChanged?.Invoke(account);
+        if (account?.State != before?.State)
+            Log.Write(account?.State switch
+            {
+                AccountState.SignedIn => "account: signed in",
+                AccountState.SignedOut => "account: signed out",
+                AccountState.Unsupported => "account: this Pear does not report sign-in",
+                _ => "account: unknown",
+            });
+        // A sign-in that ran out (not one the user ended or changed here): say so once on the island.
+        if (before?.State == AccountState.SignedIn && account?.State == AccountState.SignedOut && !_signingOut && !_accountWaiting)
+            FlashWhen(new { type = "flash", kind = "pear", state = "SignedOut", ms = 9000 }, () => !_quitting && _account?.State == AccountState.SignedOut);
+        PushAccount();
+        if (account?.State != before?.State && _panel is { Presented: true } panel) _ = SendLibraryAsync(panel);
+    }
+
+    object AccountJson() => new
+    {
+        type = "account",
+        state = _account?.State switch
+        {
+            AccountState.SignedIn => "signed-in",
+            AccountState.SignedOut => "signed-out",
+            AccountState.Unsupported => "unsupported",
+            _ => "unknown",
+        },
+        name = _account?.Name,
+        handle = _account?.Handle,
+        photo = _account?.Photo,
+        waiting = _accountWaiting,
+    };
+
+    void PushAccount()
+    {
+        var json = AccountJson();
+        foreach (var s in new WebSurface?[] { _firstRun, _settings, _panel })
+            if (s is { Presented: true }) s.Post(json);
+    }
+
+    /// <summary>The sign-in is over (done, closed, cancelled or replaced by a sign-out): back to normal checks.</summary>
+    void EndLogin()
+    {
+        _accountWaiting = false;
+        PushAccount();
+        if (!_quitting) AccountPearReady();
+    }
+
+    /// <summary>"Later": stop following the sign-in and close its window.</summary>
+    void CancelLogin()
+    {
+        if (!_accountWaiting) return;
+        _loginRun++;
+        _ = Pear.CloseLoginAsync();
+        Log.Write("account: sign-in cancelled");
+        EndLogin();
+    }
+
+    /// <summary>Opens the sign-in window and follows it until YouTube Music reports the account.</summary>
+    async Task StartLoginAsync(bool chooseAccount)
+    {
+        var light = S.Appearance == Appearance.Light || (S.Appearance == Appearance.Auto && WindowsUsesLightApps());
+        var opened = await Pear.OpenLoginAsync(chooseAccount, light);
+        if (_quitting) return;
+        if (opened == false)
+        {
+            // An older Pear: its own window has the sign-in button.
+            Log.Write("account: this Pear has no sign-in window, showing Pear");
+            PearProcess.Show();
+            return;
+        }
+        if (opened == null)
+        {
+            // Pear did not answer: say so, and leave any running sign-in as it is.
+            Notify("음악 앱이 응답하지 않아요. 잠시 후 다시 눌러 주세요.");
+            return;
+        }
+        var run = ++_loginRun; // a sign-in already being followed stops here; this one takes over
+        Log.Write(chooseAccount ? "account: switching account" : "account: signing in");
+        var startedAs = _account;
+        _accountWaiting = true;
+        _accountCts?.Cancel();
+        PushAccount();
+        try
+        {
+            var closedAt = DateTime.MaxValue;
+            for (var i = 0; i < 600 && run == _loginRun && !_quitting; i++)
+            {
+                await Task.Delay(1500);
+                if (run != _loginRun || _quitting) return;
+                var account = await Pear.GetAccountAsync();
+                if (run != _loginRun || _quitting) return;
+                if (account?.State == AccountState.SignedIn && IsNewSignIn(account, startedAs, chooseAccount))
+                {
+                    _accountWaiting = false;
+                    SetAccount(account);
+                    OnSignedIn();
+                    return;
+                }
+                if (closedAt == DateTime.MaxValue && await Pear.LoginWindowOpenAsync() == false) closedAt = DateTime.UtcNow;
+                if (run != _loginRun || _quitting) return;
+                // After the window closes, YouTube Music reloads: give it a moment before calling it cancelled.
+                if (DateTime.UtcNow - closedAt > TimeSpan.FromSeconds(12))
+                {
+                    if (account is { State: AccountState.SignedIn or AccountState.SignedOut }) SetAccount(account);
+                    Log.Write("account: sign-in window closed");
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            if (run == _loginRun) EndLogin();
+        }
+    }
+
+    /// <summary>Signed in. When switching, only a different account counts, and only once its name is
+    /// known (right after a reload the page may report signed-in before the account menu loads).</summary>
+    static bool IsNewSignIn(PearAccount now, PearAccount? before, bool chooseAccount)
+    {
+        if (!chooseAccount || before?.State != AccountState.SignedIn) return true;
+        if (now.Handle == null && now.Name == null) return false;
+        if (before.Handle == null && before.Name == null) return false; // can't tell; the window closing ends it
+        return now.Handle != before.Handle || now.Name != before.Name;
+    }
+
+    void OnSignedIn()
+    {
+        AccountPearReady();
+        if (_firstRun is { Presented: true } first) _ = SendAccountShelfAsync(first);
+        if (_panel is { Presented: true } panel) { RefreshPanel(panel); _ = SendLibraryAsync(panel); }
+        if (_home is { Presented: true } home) _ = LoadFeedAsync(home); // recommendations for this account
+    }
+
+    /// <summary>First run, after signing in: a few of the user's own playlists, so the sign-in visibly worked.</summary>
+    async Task SendAccountShelfAsync(WebSurface to)
+    {
+        try
+        {
+            var page = await Pear.BrowseAsync("FEmusic_liked_playlists");
+            if (to.IsClosed || page == null) return;
+            var items = page.Shelves.SelectMany(s => s.Items).Where(i => i.BrowseId != null).Take(3).Select(ItemJson).ToArray();
+            to.Post(new { type = "accountShelf", items });
+        }
+        catch (Exception) { }
+    }
+
+    bool _signingOut;
+
+    static bool WindowsUsesLightApps()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("AppsUseLightTheme") is int v && v != 0;
+        }
+        catch (Exception) { return false; }
+    }
+
+    async Task SignOutAsync()
+    {
+        if (_signingOut) return;
+        _signingOut = true;
+        if (_accountWaiting) { _loginRun++; _ = Pear.CloseLoginAsync(); } // stop a sign-in being followed
+        try
+        {
+            Log.Write("account: signing out");
+            var ok = await Pear.LogoutAsync();
+            if (_quitting) return;
+            await Task.Delay(ok ? 2500 : 500); // YouTube Music reloads signed out
+            if (_quitting) return;
+            var account = await Pear.GetAccountAsync();
+            if (_quitting) return;
+            if (!ok && account?.State != AccountState.SignedOut)
+            {
+                Notify("로그아웃하지 못했어요. 음악 앱 연결을 확인해 주세요.");
+                return;
+            }
+            SetAccount(account is { State: AccountState.SignedIn or AccountState.SignedOut } ? account : new PearAccount(AccountState.SignedOut, null, null, null));
+        }
+        finally
+        {
+            _signingOut = false;
+            if (!_quitting) EndLogin();
+        }
     }
 }

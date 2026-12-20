@@ -37,7 +37,18 @@ internal sealed partial class FlowApp
             if (pear != true) await Task.Delay(1500);
         }
         if (revision != _setupRevision || to.IsClosed || _quitting) return;
-        bool? signedIn = pear == true ? await Pear.SignedInAsync() : null;
+        bool? signedIn = null;
+        if (pear == true)
+        {
+            // The personal Pear says it directly (and may need a few seconds after starting); older ones are guessed from the likes list.
+            for (var i = 0; i < 4 && signedIn == null; i++)
+            {
+                var account = await Pear.GetAccountAsync();
+                if (account == null) { signedIn = await Pear.SignedInAsync(); break; }
+                if (account.State != AccountState.Unknown) { SetAccount(account); signedIn = account.State == AccountState.SignedIn; break; }
+                await Task.Delay(2000);
+            }
+        }
         if (revision != _setupRevision || to.IsClosed || _quitting) return;
         to.Post(new { type = "checks", pear, signedIn, lyrics = Lyrics.HasSources, installed = PearProcess.Installed });
     }

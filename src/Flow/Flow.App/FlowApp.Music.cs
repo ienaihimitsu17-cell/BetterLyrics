@@ -255,6 +255,7 @@ internal sealed partial class FlowApp
     /// <summary>Panel opened: queue, related and (if not loaded yet) YouTube Music home.</summary>
     public void RefreshPanel(PanelSurface p)
     {
+        p.Post(AccountJson());
         _ = SendQueueAsync(p);
         _ = SendRelatedAsync(p);
         SendShelves(p);

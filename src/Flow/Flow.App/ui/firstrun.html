@@ -65,13 +65,51 @@
   .boot span { flex: 1; line-height: 1.35; }
   .boot b { font-size: 13px; display: block; }
   .boot small { font-size: 11px; color: rgba(255,255,255,.62); }
+  /* account step */
+  .acct { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .acct[hidden] { display: none; }
+  .covers { position: relative; height: 168px; margin: -24px -24px 0; overflow: hidden; }
+  .covers .grid { position: absolute; left: 50%; top: -34px; display: grid; grid-template-columns: repeat(5, 74px); gap: 10px; transform: translateX(-50%) rotate(-8deg); }
+  .covers .grid i { width: 74px; height: 74px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,.3); position: relative; overflow: hidden; }
+  .covers .grid i::after { content: ''; position: absolute; inset: 0; background: radial-gradient(60% 60% at 30% 25%, rgba(255,255,255,.28), transparent 60%); }
+  .covers::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(58,26,48,0) 25%, rgba(58,26,48,.85) 78%, #3A1A30); }
+  .ytm { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); width: 54px; height: 54px; border-radius: 17px; background: #fff; display: grid; place-items: center; z-index: 2; box-shadow: 0 12px 28px rgba(0,0,0,.4); }
+  .ytm i { width: 30px; height: 30px; border-radius: 50%; background: #FF2D2D; display: grid; place-items: center; }
+  .ytm i::after { content: ''; border-left: 10px solid #fff; border-top: 6px solid transparent; border-bottom: 6px solid transparent; margin-left: 3px; }
+  .acct h1 { text-align: center; margin-top: 16px; }
+  .acct .lead { text-align: center; }
+  .acct .acts { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+  .gbtn { display: flex; align-items: center; justify-content: center; gap: 10px; height: 44px; border-radius: 14px; font-size: 14px; font-weight: 800; color: #fff;
+    background: linear-gradient(180deg, #FF8A68, #F2694B); box-shadow: 0 10px 24px rgba(242,105,75,.32), inset 0 1px 0 rgba(255,255,255,.25); transition: transform .3s var(--spring), box-shadow .2s ease; }
+  .gbtn:hover { transform: translateY(-1px); box-shadow: 0 14px 28px rgba(242,105,75,.4), inset 0 1px 0 rgba(255,255,255,.25); }
+  .gbtn .g { width: 18px; height: 18px; border-radius: 9px; background: #fff; color: #4a4a4a; font-size: 11px; font-weight: 900; display: grid; place-items: center; }
+  .gbtn.wait { background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); pointer-events: none; }
+  .later { height: 36px; font-size: 13px; font-weight: 700; color: rgba(255,255,255,.72); border-radius: 12px; }
+  .later:hover { color: #fff; background: rgba(255,255,255,.06); }
+  .note { text-align: center; font-size: 11.5px; color: rgba(255,255,255,.55); margin-top: 2px; }
+  .note button { color: #fff; text-decoration: underline; font-weight: 700; }
+  .welcome { align-items: center; text-align: center; padding-top: 6px; }
+  .avatar { position: relative; width: 78px; height: 78px; border-radius: 50%; background: linear-gradient(150deg, #8fb8ff, #6a5fd8) center / cover; display: grid; place-items: center; font-size: 28px; font-weight: 800;
+    box-shadow: 0 0 0 4px rgba(28,18,38,.9), 0 0 0 6px rgba(127,227,176,.8), 0 16px 36px rgba(0,0,0,.4); animation: pop .6s var(--spring) both; }
+  .avatar .ok { position: absolute; right: -2px; bottom: -2px; width: 24px; height: 24px; border-radius: 12px; background: #7FE3B0; color: #10301f; display: grid; place-items: center; box-shadow: 0 0 0 3px #3A1A30; }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .welcome h1 { margin-top: 16px; }
+  .welcome .who { font-size: 12.5px; color: rgba(255,255,255,.7); margin-top: 6px; }
+  .shelf { width: 100%; margin-top: 18px; text-align: left; }
+  .shelf h3 { font-size: 12px; font-weight: 700; color: rgba(255,255,255,.55); margin: 0 2px 8px; }
+  .shelf .row { display: flex; gap: 10px; }
+  .shelf .tile { flex: 1; min-width: 0; }
+  .shelf .art { aspect-ratio: 1; border-radius: 11px; background: rgba(255,255,255,.08) center / cover; box-shadow: 0 6px 16px rgba(0,0,0,.25); }
+  .shelf b { display: block; font-size: 11.5px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .shelf small { display: block; font-size: 10.5px; color: rgba(255,255,255,.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (prefers-reduced-motion: reduce) { .avatar { animation: none; } .gbtn:hover { transform: none; } }
   .tourchk { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgba(255,255,255,.8); margin-right: 6px; cursor: pointer; }
 </style>
 </head>
 <body>
 <div class="card" id="card">
   <section class="step on" data-step="0">
-    <div class="n">1 / 3</div>
+    <div class="n">1 / 4</div>
     <h1>준비됐어요</h1>
     <p class="lead">Flow는 Pear(유튜브 뮤직 앱)의 노래에 가사를 띄워요. 필요한 것들을 확인할게요.</p>
     <div class="body">
@@ -82,13 +120,31 @@
     </div>
   </section>
   <section class="step" data-step="1">
-    <div class="n">2 / 3</div>
+    <div class="acct" id="aIn">
+      <div class="covers" aria-hidden="true"><div class="grid" id="coverGrid"></div><div class="ytm"><i></i></div></div>
+      <h1>내 음악을 Flow로 가져와요</h1>
+      <p class="lead">YouTube Music에 로그인하면 좋아요한 곡, 재생목록,<br>나에게 맞춘 추천이 Flow에 그대로 보여요.</p>
+      <div class="acts">
+        <button class="gbtn" id="signIn"><span class="g">G</span><span id="signText">Google 계정으로 로그인</span></button>
+        <button class="later" id="later">나중에 할게요</button>
+        <div class="note" id="aNote">재생과 가사는 로그인 없이도 돼요</div>
+      </div>
+    </div>
+    <div class="acct welcome" id="aOk" hidden>
+      <div class="avatar" id="avatar"><span id="initial"></span><span class="ok" id="okMark"></span></div>
+      <h1 id="hello">어서 오세요</h1>
+      <div class="who" id="who"></div>
+      <div class="shelf" id="shelf" hidden><h3>방금 불러온 내 음악</h3><div class="row" id="shelfRow"></div></div>
+    </div>
+  </section>
+  <section class="step" data-step="2">
+    <div class="n">3 / 4</div>
     <h1>모니터 고르기</h1>
     <p class="lead">평소 쓰는 모니터와 게임 모니터를 골라요. 모드 배치가 여기에 맞춰져요.</p>
     <div class="body"><div class="mons" id="mons"></div></div>
   </section>
-  <section class="step" data-step="2">
-    <div class="n">3 / 3</div>
+  <section class="step" data-step="3">
+    <div class="n">4 / 4</div>
     <h1>스타일 고르기</h1>
     <p class="lead">위젯 · 가사 · 메뉴가 같이 바뀌어요. 나중에 설정에서 언제든 바꿔요.</p>
     <div class="body"><div class="styles" id="styles"></div>
@@ -96,7 +152,7 @@
     </div>
   </section>
   <div class="foot">
-    <div class="dots" id="dots"><i class="on"></i><i></i><i></i></div>
+    <div class="dots" id="dots"><i class="on"></i><i></i><i></i><i></i></div>
     <label class="tourchk" id="tourLabel" hidden><i class="tog on" id="tour"></i>둘러보기 보기</label>
     <button class="back" id="back" hidden>이전</button>
     <button class="go" id="go">다음</button>
@@ -108,16 +164,20 @@
 (() => {
   const $ = id => document.getElementById(id);
   const card = $('card');
-  let step = 0, data = {}, S = {};
+  const LAST = 3;
+  let step = 0, data = {}, S = {}, accountDone = false;
   const go = n => {
-    step = Math.max(0, Math.min(2, n));
+    step = Math.max(0, Math.min(LAST, n));
     document.querySelectorAll('.step').forEach(s => { const k = +s.dataset.step; s.classList.toggle('on', k === step); s.classList.toggle('gone', k < step); });
     [...$('dots').children].forEach((d, k) => d.classList.toggle('on', k === step));
     $('back').hidden = step === 0;
-    $('tourLabel').hidden = step !== 2;
-    $('go').textContent = step === 2 ? '시작하기' : '다음';
+    $('tourLabel').hidden = step !== LAST;
+    $('go').textContent = step === LAST ? '시작하기' : '다음';
+    // The account step has its own buttons until it is done or skipped.
+    $('go').hidden = step === 1 && !accountDone;
+    if (step === 1) flow.send('account');
   };
-  $('go').addEventListener('click', () => { if (step < 2) go(step + 1); else flow.send('finish', { tour: $('tour').classList.contains('on') }); });
+  $('go').addEventListener('click', () => { if (step < LAST) go(step + 1); else flow.send('finish', { tour: $('tour').classList.contains('on') }); });
   $('back').addEventListener('click', () => go(step - 1));
   $('tour').addEventListener('click', () => $('tour').classList.toggle('on'));
   $('bootRow').addEventListener('click', () => {
@@ -141,7 +201,7 @@
     if (m.pear === false) h.innerHTML = m.installed === false
       ? 'Pear Desktop이 설치되어 있지 않아요. 설치한 뒤 <button id="re">다시 확인</button>'
       : 'Pear가 응답하지 않아요. Pear 설정에서 API Server를 켜고 <button id="re">다시 확인</button>';
-    else if (m.pear && !m.signedIn) h.innerHTML = '로그인을 확인하지 못했어요. <button id="open">Pear 창 열기</button> · <button id="re">다시 확인</button>';
+    else if (m.pear && !m.signedIn) h.textContent = '로그인은 다음 단계에서 할 수 있어요.';
     else if (m.lyrics === false) h.textContent = '설정에서 가사 출처를 켜 주세요.';
     else h.textContent = m.pear === true ? '모두 준비됐어요.' : '확인하는 중이에요…';
     $('re')?.addEventListener('click', () => flow.send('recheck'));
@@ -149,7 +209,45 @@
   });
   mark('cPear', null); mark('cSign', null); mark('cLyr', null);
 
-  // ---- 2: monitors ----
+  // ---- 2: YouTube Music account ----
+  const COVERS = ['#ff9a76,#c0397a', '#3b2f8f,#86a8ff', '#0f6e6a,#9be7c4', '#f6d365,#fda085', '#2c2c54,#a55eea', '#1e3c72,#2a5298', '#ee9ca7,#ffdde1', '#43cea2,#185a9d', '#8e2de2,#4a00e0', '#ff5f6d,#ffc371'];
+  $('coverGrid').innerHTML = Array.from({ length: 15 }, (_, i) => `<i style="background:linear-gradient(135deg,${COVERS[(i * 7) % COVERS.length]})"></i>`).join('');
+  $('okMark').innerHTML = flow.icon('check', 13, 3);
+  $('signIn').addEventListener('click', () => flow.send('accountLogin'));
+  $('later').addEventListener('click', () => { flow.send('accountCancel'); go(2); });
+  $('aNote').addEventListener('click', e => { if (e.target.id === 'reopen') flow.send('accountLogin'); });
+  flow.on('account', m => {
+    const signed = m.state === 'signed-in';
+    // An older Pear can't report the account: nothing to wait for, the user may go on.
+    accountDone = signed || m.state === 'unsupported';
+    $('aIn').hidden = signed;
+    $('aOk').hidden = !signed;
+    if (signed) {
+      const name = m.name || '';
+      $('hello').textContent = name ? `어서 오세요, ${name}님` : '로그인됐어요';
+      $('who').textContent = m.handle ? `${m.handle} 계정으로 연결됐어요` : 'YouTube Music 계정으로 연결됐어요';
+      $('initial').textContent = m.photo ? '' : (name.trim()[0] || '♪');
+      $('avatar').style.backgroundImage = m.photo ? `url("${m.photo.replace(/["\\]/g, '')}")` : '';
+    } else {
+      const waiting = !!m.waiting;
+      $('signIn').classList.toggle('wait', waiting);
+      $('signText').textContent = waiting ? '로그인 창에서 계속해 주세요…' : m.state === 'unsupported' ? 'Pear에서 로그인하기' : 'Google 계정으로 로그인';
+      $('aNote').innerHTML = waiting ? '창이 안 보이면 <button id="reopen">다시 열기</button>' : '재생과 가사는 로그인 없이도 돼요';
+    }
+    if (step === 1) $('go').hidden = !accountDone;
+  });
+  flow.on('accountShelf', m => {
+    const items = (m.items || []).slice(0, 3);
+    $('shelf').hidden = !items.length;
+    $('shelfRow').innerHTML = items.map(i => `<div class="tile"><div class="art"></div><b>${flow.esc(i.title)}</b><small>${flow.esc(i.sub || '')}</small></div>`).join('');
+    // Pictures through CSSOM, never inside markup (a quote in a URL must not reach the CSS parser).
+    $('shelfRow').querySelectorAll('.art').forEach((el, n) => {
+      const u = items[n].image || '';
+      if (/^https:\/\//i.test(u)) el.style.backgroundImage = `url("${u.replace(/["\\\n\r]/g, '')}")`;
+    });
+  });
+
+  // ---- 3: monitors ----
   const renderMons = () => {
     const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
     if (mons.length < 2) { $('mons').innerHTML = `<div class="single">모니터가 하나예요${mons[0] ? ' (' + flow.esc(mons[0].name) + ')' : ''}. 위젯과 가사가 모두 여기에 떠요.</div>`; return; }
@@ -168,7 +266,7 @@
     renderMons();
   });
 
-  // ---- 3: style ----
+  // ---- 4: style ----
   const STY = [
     ['cover', '앨범 배경', 'linear-gradient(rgba(16,8,20,.15), rgba(16,8,20,.55)), radial-gradient(circle at 70% 40%, #FFD27A 0 12%, transparent 13%), linear-gradient(160deg, #FF7A59, #C23B6F 55%, #3B1E6E)'],
     ['glass', '글래스', 'linear-gradient(135deg, rgba(255,255,255,.28), rgba(255,255,255,.06)), linear-gradient(135deg, #5E4A8C, #2A2148)'],
@@ -214,6 +312,10 @@
     flow.emit({ type: 'settings', s: { widgetStyle: 'cover', workMonitor: '', gameMonitor: '' }, monitors: [{ device: 'D2', name: 'Q27G4KD', w: 2560, h: 1440, x: 0 }, { device: 'D1', name: 'TFG27Q32PM', primary: true, w: 2560, h: 1440, x: 2560 }], work: 'D1', game: 'D2' });
     flow.emit({ type: 'intro' });
     setTimeout(() => flow.emit({ type: 'checks', pear: true, signedIn: q.get('signed') === '0' ? false : true, lyrics: true, installed: true }), 600);
+    if (q.get('account') === 'in') {
+      flow.emit({ type: 'account', state: 'signed-in', name: '김민준', handle: '@minjun' });
+      flow.emit({ type: 'accountShelf', items: [{ title: '좋아요 표시한 음악', sub: '자동 재생목록' }, { title: '드라이브', sub: '재생목록' }, { title: '새벽 감성', sub: '재생목록' }] });
+    } else flow.emit({ type: 'account', state: 'signed-out', waiting: q.get('account') === 'wait' });
     if (q.get('step')) go(+q.get('step'));
   }
 })();
