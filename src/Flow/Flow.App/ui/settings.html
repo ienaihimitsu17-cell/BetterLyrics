@@ -191,7 +191,11 @@
         <img src="logo.svg" alt="" width="84" height="84">
         <h1>Flow</h1>
         <span id="ver">버전 0.1.0</span>
-        <div class="btns"><button class="gbtn" data-act="checkUpdate">업데이트 안내</button><button class="gbtn" data-act="openLogs">로그 폴더 열기</button></div>
+        <span id="upd" class="upd" aria-live="polite"></span>
+        <div class="btns"><button class="gbtn" data-act="checkUpdate" id="updBtn">업데이트 확인</button><button class="gbtn" data-act="openLogs">로그 폴더 열기</button></div>
+      </div>
+      <div class="group"><h3>업데이트</h3>
+        <div class="row"><span>자동 업데이트 <em>· 새 버전을 미리 받아 두고 다음에 켤 때 적용해요</em></span><i class="tog" data-key="checkUpdates"></i></div>
       </div>
       <div class="group"><h3>오픈소스</h3>
         <div class="row"><span>BetterLyrics <em>· 가사 엔진 · GPL-3.0</em></span><button class="tbtn" data-url="https://github.com/jayfunc/BetterLyrics">보기</button></div>

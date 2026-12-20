@@ -1,0 +1,114 @@
+using Flow.Services;
+
+namespace Flow;
+
+// Checking for and fetching new versions (Settings › 정보, tray). Installing happens at the next start.
+internal sealed partial class FlowApp
+{
+    System.Threading.Timer? _updateTimer;
+    CancellationTokenSource? _updateCts;
+    string _updateState = "idle"; // idle · checking · latest · downloading · ready · failed · dev
+    double _updateProgress;
+    string? _updateLatest;
+    bool _updateToastShown;
+
+    void StartUpdates()
+    {
+        if (!Updater.Enabled) { _updateState = "dev"; return; }
+        if (Updater.Ready() is { } ready) { _updateState = "ready"; _updateLatest = ready.ToString(); }
+        // First look a little after start (not while Flow and Pear are busy starting), then every 6 hours.
+        _updateTimer = new System.Threading.Timer(_ => UiThread.Run(() =>
+        {
+            if (!_quitting && S.CheckUpdates) _ = CheckUpdateAsync(manual: false);
+        }), null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(6));
+    }
+
+    object UpdateStatus() => new
+    {
+        type = "update",
+        state = _updateState,
+        current = Updater.Current.ToString(),
+        latest = _updateLatest,
+        progress = Math.Round(_updateProgress * 100),
+    };
+
+    void PushUpdate()
+    {
+        var status = UpdateStatus();
+        if (_settings is { Presented: true }) _settings.Post(status);
+    }
+
+    async Task CheckUpdateAsync(bool manual)
+    {
+        if (_updateState is "checking" or "downloading") return;
+        if (!Updater.Enabled)
+        {
+            _updateState = "dev";
+            PushUpdate();
+            return;
+        }
+        if (_updateState == "ready" && !manual) return;
+        _updateCts?.Cancel();
+        var cts = _updateCts = new CancellationTokenSource();
+        _updateState = "checking";
+        PushUpdate();
+        try
+        {
+            var release = await Updater.LatestAsync(cts.Token);
+            if (_quitting) return;
+            if (release == null || release.Version <= Updater.Current)
+            {
+                _updateState = Updater.Ready() != null ? "ready" : "latest";
+                _updateLatest = release?.Version.ToString();
+                return;
+            }
+            _updateLatest = release.Version.ToString();
+            if (Updater.Ready() == release.Version) { _updateState = "ready"; return; }
+            _updateState = "downloading";
+            _updateProgress = 0;
+            PushUpdate();
+            var lastPush = 0.0;
+            var progress = new Progress<double>(p =>
+            {
+                _updateProgress = p;
+                if (p - lastPush >= 0.05 || p >= 1) { lastPush = p; PushUpdate(); }
+            });
+            var ok = await Updater.DownloadAsync(release, progress, cts.Token);
+            if (_quitting) return;
+            _updateState = ok ? "ready" : "failed";
+            if (ok && !_updateToastShown)
+            {
+                _updateToastShown = true;
+                Notify($"Flow {release.Version} 업데이트를 받았어요 · 다음에 켤 때 적용돼요 (설정 › 정보에서 바로 적용)");
+            }
+        }
+        catch (OperationCanceledException) { _updateState = "idle"; }
+        catch (Exception ex)
+        {
+            Log.Write($"update: check failed: {ex.Message}");
+            _updateState = "failed";
+        }
+        finally
+        {
+            if (!_quitting) PushUpdate();
+        }
+    }
+
+    void UpdateNow()
+    {
+        if (Updater.Ready() == null || !Updater.StartNow())
+        {
+            _updateState = "failed";
+            PushUpdate();
+            return;
+        }
+        Log.Write("update: installing now at the user's request");
+        Quit(relaunch: true); // Pear keeps playing; the installer starts Flow again
+    }
+
+    void StopUpdates()
+    {
+        _updateTimer?.Dispose();
+        _updateCts?.Cancel();
+    }
+}

@@ -74,7 +74,7 @@ if ((Get-ItemProperty -Path $flowKey -Name InstallerAutostart).InstallerAutostar
 }
 
 $version = (Get-Item $exe).VersionInfo.ProductVersion
-$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Flow'
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E3C1F0A-4B7D-4C2E-9A51-2F8D7B1C9E40}_is1'
 New-Item -Path $uninstallKey -Force | Out-Null
 $values = @{
     DisplayName = 'Flow'; DisplayIcon = $exe; DisplayVersion = "$version"; Publisher = 'Flow'

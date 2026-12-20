@@ -263,3 +263,10 @@ body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
 .outbtn.sel { max-width: 55%; padding: 7px 12px; border-radius: 10px; font-size: 12.5px; }
 .note.warn { color: #FFB08F; padding-top: 0; }
 body.light .note.warn { color: #C2482C; }
+.about > span.upd { margin-top: -6px; font-size: 12px; min-height: 16px; }
+.about > span.upd.ready { color: #FFB08F; font-weight: 700; }
+body.light .about > span.upd.ready { color: #C2482C; }
+.gbtn.primary { background: #FF7A59; color: #fff; }
+.gbtn.primary:hover { background: #ff8b6e; }
+.gbtn:disabled { opacity: .5; pointer-events: none; }
+body.light .gbtn.primary { background: #E5604A; color: #fff; }

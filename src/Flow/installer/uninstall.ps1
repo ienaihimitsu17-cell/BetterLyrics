@@ -19,7 +19,7 @@ foreach ($folder in @([Environment]::GetFolderPath('Programs'), [Environment]::G
 }
 Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Flow -ErrorAction SilentlyContinue
 Remove-Item -Path 'HKCU:\Software\Flow' -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Flow' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E3C1F0A-4B7D-4C2E-9A51-2F8D7B1C9E40}_is1' -Recurse -Force -ErrorAction SilentlyContinue
 
 $data = Join-Path $env:LOCALAPPDATA 'Flow'
 $wipe = [System.Windows.Forms.MessageBox]::Show("Flow 설정, 가사 저장본, 기록도 지울까요?`n'아니요'를 누르면 다시 설치했을 때 그대로 이어서 쓸 수 있어요.", 'Flow 제거', 'YesNo', 'Question', 'Button2')

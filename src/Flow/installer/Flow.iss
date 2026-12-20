@@ -49,12 +49,17 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 DesktopIcon=바탕화면에 아이콘 만들기
 Autostart=PC를 켜면 Flow 자동 실행 (추천)
 LaunchFlow=Flow 실행
+InstallPear=음악 앱(Pear) 받아서 같이 설치 (Flow가 음악을 트는 앱이에요)
+DownloadingPear=음악 앱(Pear)을 받는 중이에요...
+InstallingPear=음악 앱(Pear)을 설치하는 중이에요...
 Shortcuts=바로 가기:
 Startup=시작:
+MusicApp=음악 앱:
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:Shortcuts}"
 Name: "autostart"; Description: "{cm:Autostart}"; GroupDescription: "{cm:Startup}"
+Name: "pear"; Description: "{cm:InstallPear}"; GroupDescription: "{cm:MusicApp}"; Check: not PearInstalled
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -71,12 +76,46 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\Flow.exe"; Description: "{cm:LaunchFlow}"; Flags: postinstall nowait skipifsilent
+; An update installed in the background by Flow itself starts Flow again quietly.
+Filename: "{app}\Flow.exe"; Parameters: "--autostart"; Flags: nowait; Check: WizardSilent
 
 [Code]
 const
   FlowMutex = 'Local\Flow.SingleInstance';
   WebView2Key = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   WebView2KeyWow = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+const
+  PearUrl = 'https://github.com/ienaihimitsu17-cell/pear-desktop/releases/latest/download/Pear-Personal-Setup.exe';
+
+function PearInstalled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{localappdata}\Programs\youtube-music\YouTube Music.exe')) or
+            FileExists(ExpandConstant('{localappdata}\Programs\pear-desktop\Pear Desktop.exe'));
+end;
+
+// Pear is downloaded only when it is missing and the box is checked; a failure never blocks Flow's own install.
+procedure InstallPear;
+var
+  Code: Integer;
+begin
+  WizardForm.StatusLabel.Caption := CustomMessage('DownloadingPear');
+  try
+    DownloadTemporaryFile(PearUrl, 'Pear-Personal-Setup.exe', '', nil);
+  except
+    SuppressibleMsgBox('음악 앱(Pear)을 받지 못했어요. 인터넷 연결을 확인하고, Flow를 켠 뒤 안내에 따라 설치해 주세요.' + #13#10 + GetExceptionMessage, mbError, MB_OK, IDOK);
+    exit;
+  end;
+  WizardForm.StatusLabel.Caption := CustomMessage('InstallingPear');
+  if not Exec(ExpandConstant('{tmp}\Pear-Personal-Setup.exe'), '/S', '', SW_SHOW, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    SuppressibleMsgBox('음악 앱(Pear) 설치가 끝나지 않았어요. Flow를 켠 뒤 안내에 따라 설치해 주세요.', mbError, MB_OK, IDOK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('pear') and not PearInstalled then
+    InstallPear;
+end;
 
 function HasWebView2: Boolean;
 var

@@ -20,6 +20,8 @@ internal static partial class Program
             Console.Out.Flush();
             return;
         }
+        // A downloaded update installs before Flow starts; the installer starts Flow again.
+        if (!args.Contains("--quit") && Updater.TryApplyPending()) return;
         using var single = new Mutex(true, @"Local\Flow.SingleInstance", out var first);
         var quit = args.Contains("--quit");
         if (first && quit) return;

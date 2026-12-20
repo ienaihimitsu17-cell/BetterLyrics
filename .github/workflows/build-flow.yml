@@ -12,8 +12,9 @@ concurrency:
   group: flow-build-${{ github.ref }}
   cancel-in-progress: false
 
+# contents: write lets the dev build publish the installer as a GitHub release (in-app updates read it).
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -32,6 +33,7 @@ jobs:
         run: |
           dotnet publish src/Flow/Flow.App/Flow.App.csproj `
             -c Release -r win-x64 -p:Platform=x64 --self-contained true `
+            -p:Version=0.1.${{ github.run_number }} `
             -o out/Flow
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $size = (Get-ChildItem out/Flow -Recurse | Measure-Object Length -Sum).Sum / 1MB
@@ -54,6 +56,24 @@ jobs:
           $setup = Get-ChildItem out -Filter "FlowSetup-*.exe" | Select-Object -First 1
           if (-not $setup) { throw "installer was not produced" }
           "Installer: {0} ({1:N0} MB)" -f $setup.Name, ($setup.Length / 1MB) | Tee-Object -FilePath out/setup.txt
+
+      - name: Publish release (installer + in-app update)
+        if: github.ref == 'refs/heads/dev' && github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "0.1.${{ github.run_number }}"
+          $tag = "flow-v$version"
+          $setup = (Get-ChildItem out -Filter "FlowSetup-*.exe" | Select-Object -First 1).FullName
+          # A stable name too, so https://github.com/<repo>/releases/latest/download/FlowSetup.exe always works.
+          Copy-Item $setup out/FlowSetup.exe
+          $notes = "Flow $version`n`n$(git log -1 --pretty=%s)`n`n설치: FlowSetup.exe를 받아 실행하세요. 설치된 Flow는 새 버전을 스스로 받아요."
+          gh release create $tag $setup out/FlowSetup.exe --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Flow $version" --notes "$notes" --latest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Keep the 10 newest Flow releases.
+          $old = gh release list --repo "${{ github.repository }}" --limit 100 --json tagName --jq '.[].tagName' | Where-Object { $_ -like 'flow-v*' } | Select-Object -Skip 10
+          foreach ($t in $old) { gh release delete $t --repo "${{ github.repository }}" --yes --cleanup-tag }
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

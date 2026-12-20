@@ -110,6 +110,7 @@ internal sealed partial class FlowApp
         RetryMissingTargets();
         BindMonitors();
         StartOutputs();
+        StartUpdates();
         _continueFrom = S.LastSong;
         var (lead, fade) = PearPlugins.CrossfadeWindow();
         var output = _sessions = new SessionVolume(Pear, Audio.PearSessions, () =>
@@ -271,6 +272,7 @@ internal sealed partial class FlowApp
         // Whatever happens below, the process ends within a few seconds.
         _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Log.Flush(); Environment.Exit(0); });
 
+        StopUpdates();
         _meterTimer?.Dispose();
         _modeTimer?.Dispose();
         _idleTimer?.Dispose();

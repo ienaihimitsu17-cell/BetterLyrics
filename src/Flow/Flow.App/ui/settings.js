@@ -469,11 +469,12 @@
   $('#helps').innerHTML = HELPS.map(([c, i, t, d]) => `<div class="hc"><span class="hi" style="--c:${c}">${flow.icon(i, 17, 2)}</span><div><b>${t}</b><span>${d}</span></div></div>`).join('');
 
   // ---------- buttons ----------
-  const SET_ACTIONS = ['resetLayout', 'saveLayoutB', 'clearCache', 'hotkeysDefault', 'pearReconnect', 'zipLogs', 'checkUpdate', 'openLogs'];
+  const SET_ACTIONS = ['resetLayout', 'saveLayoutB', 'clearCache', 'hotkeysDefault', 'pearReconnect', 'zipLogs', 'checkUpdate', 'updateNow', 'openLogs'];
   const confirmations = {
     resetLayout: ['기본 배치로 되돌릴까요?', '위젯과 작업표시줄 가사의 위치와 크기를 초기화해요.', '초기화'],
     clearCache: ['저장된 가사를 비울까요?', '다음에 들을 때 가사를 다시 찾아요. 직접 고른 가사와 맞춰 둔 싱크는 유지돼요.', '비우기'],
     hotkeysDefault: ['단축키를 초기화할까요?', '직접 지정한 단축키를 모두 기본값으로 되돌려요.', '초기화'],
+    updateNow: ['지금 업데이트할까요?', 'Flow가 잠깐 꺼졌다가 새 버전으로 다시 켜져요. 듣던 음악은 계속 나와요.', '업데이트'],
   };
   document.addEventListener('click', async e => {
     const nav = e.target.closest('[data-go]');
@@ -531,6 +532,27 @@
     $('#cached').textContent = (m.cached ?? 0).toLocaleString('ko-KR');
     $('#ver').textContent = `버전 ${m.version || '0.1.0'} · 개인용 빌드`;
     regions();
+  });
+
+  // ---------- update ----------
+  flow.on('update', m => {
+    const text = {
+      dev: '개발용 빌드예요 · "Flow 실행.cmd"로 업데이트해요',
+      checking: '새 버전을 확인하는 중…',
+      latest: '최신 버전이에요',
+      downloading: `새 버전 ${m.latest} 받는 중 · ${m.progress ?? 0}%`,
+      ready: `새 버전 ${m.latest} 준비됨 · 다음에 켤 때 적용돼요`,
+      failed: '업데이트를 확인하지 못했어요 · 인터넷 연결을 확인해 주세요',
+    }[m.state] || '';
+    const upd = $('#upd');
+    upd.textContent = text;
+    upd.classList.toggle('ready', m.state === 'ready');
+    const btn = $('#updBtn');
+    const ready = m.state === 'ready';
+    btn.dataset.act = ready ? 'updateNow' : 'checkUpdate';
+    btn.textContent = ready ? '지금 업데이트' : '업데이트 확인';
+    btn.classList.toggle('primary', ready);
+    btn.disabled = m.state === 'checking' || m.state === 'downloading';
   });
 
   // ---------- toast ----------

@@ -122,10 +122,11 @@ internal sealed partial class FlowApp
             sources = S.LyricsOrder.Where(LyricsSourceInfo.DefaultOrder.Contains).Select(x => new { id = x.ToString(), name = LyricsSourceInfo.Name(x), desc = LyricsSourceInfo.Description(x), on = S.LyricsEnabled.Contains(x), available = true }).ToArray(),
             hotkeys = Hotkeys.Actions.Select(a => new { id = a.Id, label = a.Label, keys = S.Hotkeys.GetValueOrDefault(a.Id, ""), failed = _hotkeys?.Failed.Contains(a.Id) == true }).ToArray(),
             cached = LyricsService.CachedCount(),
-            version = typeof(FlowApp).Assembly.GetName().Version?.ToString(3),
+            version = Updater.Current.ToString(),
             pearInstalled = PearProcess.Installed,
         });
         if (withPearStatus) _ = PushPearStatusAsync(to);
+        to.Post(UpdateStatus());
     }
 
     /// <summary>While the settings page records a new shortcut, the old ones must not fire.</summary>
@@ -169,6 +170,7 @@ internal sealed partial class FlowApp
             case "startWithWindows": S.StartWithWindows = B(); S.StartupChosen = true; Startup.Apply(S.StartWithWindows); break;
             case "pearHidden": S.PearHidden = B(); break;
             case "musicOutputFallback": S.MusicOutputFallback = B(); break;
+            case "checkUpdates": S.CheckUpdates = B(); if (S.CheckUpdates) _ = CheckUpdateAsync(manual: false); break;
             case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
             case "songToast": S.SongToast = B(); break;
             case "islandOn": SetIsland(B()); break;
@@ -275,9 +277,8 @@ internal sealed partial class FlowApp
                 from.Post(new { type = "toast", text = zip != null ? "바탕화면에 로그 압축 파일을 만들었어요" : "로그를 묶지 못했어요" });
                 if (zip != null) Shell.Open(Path.GetDirectoryName(zip)!);
                 break;
-            case "checkUpdate":
-                from.Post(new { type = "toast", text = "개인용 빌드라 업데이트 서버가 없어요 · 새 버전은 GitHub 빌드에서 받아요" });
-                break;
+            case "checkUpdate": _ = CheckUpdateAsync(manual: true); return;
+            case "updateNow": UpdateNow(); return;
             default:
                 Log.Write($"unknown setting {key}");
                 return;
