@@ -530,7 +530,7 @@
     }
     dataReady = true;
     $('#cached').textContent = (m.cached ?? 0).toLocaleString('ko-KR');
-    $('#ver').textContent = `버전 ${m.version || '0.1.0'} · 개인용 빌드`;
+    $('#ver').textContent = `버전 ${m.version || '0.1.0'}`;
     regions();
   });
 
@@ -542,7 +542,7 @@
     $('#accSub').textContent = m.waiting ? '로그인 창에서 계속해 주세요…'
       : signed ? (m.handle ? `${m.handle} · 연결됨` : '연결됨')
       : m.state === 'signed-out' ? '로그인하면 내 음악, 좋아요, 맞춤 추천을 쓸 수 있어요'
-      : m.state === 'unsupported' ? '이 Pear 버전은 로그인 상태를 알려주지 않아요' : '';
+      : m.state === 'unsupported' ? '이 Pear 버전은 로그인 상태를 알려주지 않아요' : '음악 앱(Pear)이 연결되면 바로 확인해요';
     const av = $('#accAv');
     av.textContent = signed && !m.photo ? (name.trim()[0] || '♪') : signed ? '' : '';
     av.style.backgroundImage = signed && m.photo ? `url("${m.photo.replace(/["\\]/g, '')}")` : '';
@@ -572,6 +572,8 @@
       downloading: `새 버전 ${m.latest} 받는 중 · ${m.progress ?? 0}%`,
       ready: `새 버전 ${m.latest} 준비됨 · 다음에 켤 때 적용돼요`,
       failed: '업데이트를 확인하지 못했어요 · 인터넷 연결을 확인해 주세요',
+      downloadFailed: `새 버전 ${m.latest || ''}을 받지 못했어요 · 나중에 다시 받아요`,
+      installFailed: `새 버전 ${m.latest || ''} 설치가 끝나지 않았어요 · "업데이트 확인"으로 다시 받아 주세요`,
     }[m.state] || '';
     const upd = $('#upd');
     upd.textContent = text;

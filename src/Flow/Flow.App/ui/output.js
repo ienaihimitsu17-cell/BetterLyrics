@@ -135,7 +135,20 @@
   flow.on('outputs', m => {
     state = m;
     mounts.forEach(paint);
-    if (pop) { const focused = document.activeElement?.dataset?.id; renderPop(); place(); if (focused !== undefined) pop.querySelector(`.oitem[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true }); }
+    if (pop) {
+      // Keep keyboard focus inside the list across the redraw (else Esc and arrows reach the page).
+      const had = pop.contains(document.activeElement);
+      const items = [...pop.querySelectorAll('.oitem, .olink, button')];
+      const index = items.indexOf(document.activeElement);
+      const focused = document.activeElement?.dataset?.id;
+      renderPop(); place();
+      if (had) {
+        const again = (focused !== undefined && pop.querySelector(`.oitem[data-id="${CSS.escape(focused)}"]`))
+          || [...pop.querySelectorAll('.oitem, .olink, button')][index]
+          || pop.querySelector('.oitem, .olink, button');
+        again?.focus({ preventScroll: true });
+      }
+    }
   });
   flow.on('visible', m => { if (m.value) flow.send('outputs'); else close(); });
 

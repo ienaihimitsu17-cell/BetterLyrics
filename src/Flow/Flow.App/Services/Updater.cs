@@ -31,12 +31,43 @@ internal static class Updater
 
     static Version Normalize(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
 
-    /// <summary>Only the installed copy updates itself.</summary>
+    /// <summary>Only the installed copy updates itself, and not one installed from local code by
+    /// "Flow 설치.cmd" (it leaves a local-build marker; the real installer removes it).</summary>
     public static bool Enabled =>
-        string.Equals(Path.GetFullPath(Environment.ProcessPath ?? ""), Path.GetFullPath(Startup.InstalledExe), StringComparison.OrdinalIgnoreCase);
+        string.Equals(Path.GetFullPath(Environment.ProcessPath ?? ""), Path.GetFullPath(Startup.InstalledExe), StringComparison.OrdinalIgnoreCase)
+        && !File.Exists(Path.Combine(Path.GetDirectoryName(Startup.InstalledExe) ?? "", "local-build"));
 
     static string Folder => Directory.CreateDirectory(Path.Combine(FlowPaths.Root, "updates")).FullName;
     static string PendingFile => Path.Combine(Folder, "pending.json");
+    static string SkipFile => Path.Combine(Folder, "skip.txt");
+    public static string InstallLog => Path.Combine(Folder, "install.log");
+
+    /// <summary>A version whose installer failed twice: automatic checks leave it alone (a manual check retries).</summary>
+    public static Version? Skipped
+    {
+        get { try { return File.Exists(SkipFile) && Version.TryParse(File.ReadAllText(SkipFile).Trim(), out var v) ? v : null; } catch (Exception) { return null; } }
+    }
+
+    public static void Unskip() => TryDelete(SkipFile);
+
+    /// <summary>Automatic updates turned off: forget a downloaded one too.</summary>
+    public static void Discard()
+    {
+        if (ReadPending() is { } p) Clear(p);
+        else TryDelete(PendingFile);
+    }
+
+    /// <summary>Leftover installers and half downloads (an installer can't delete itself while it runs).</summary>
+    public static void Cleanup()
+    {
+        try
+        {
+            var keep = ReadPending()?.Path;
+            foreach (var f in Directory.GetFiles(Folder, "FlowSetup-*"))
+                if (!string.Equals(f, keep, StringComparison.OrdinalIgnoreCase)) TryDelete(f);
+        }
+        catch (Exception) { }
+    }
 
     public sealed record Release(Version Version, string Url, long Size, string? Sha256);
 
@@ -103,8 +134,14 @@ internal static class Updater
                 var buffer = new byte[81920];
                 long done = 0;
                 int read;
-                while ((read = await src.ReadAsync(buffer, ct)) > 0)
+                // A stalled connection would otherwise wait forever (the client timeout ends at the headers).
+                using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                while (true)
                 {
+                    stall.CancelAfter(TimeSpan.FromSeconds(45));
+                    try { read = await src.ReadAsync(buffer, stall.Token); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException("download stalled"); }
+                    if (read <= 0) break;
                     await dst.WriteAsync(buffer.AsMemory(0, read), ct);
                     done += read;
                     if (total > 0) progress?.Report((double)done / total);
@@ -155,7 +192,8 @@ internal static class Updater
     /// Called first thing at startup: when an update is waiting, run its installer silently and let this
     /// process end (the installer starts Flow again). Gives up on a version after two tries.
     /// </summary>
-    public static bool TryApplyPending()
+    /// <param name="open">Flow was started by the user (not at sign-in): open it once the update is in.</param>
+    public static bool TryApplyPending(bool open)
     {
         if (!Enabled) return false;
         var p = ReadPending();
@@ -165,6 +203,12 @@ internal static class Updater
             if (!Version.TryParse(p.Version, out var v) || v <= Current || !File.Exists(p.Path) || p.Attempts >= 2)
             {
                 if (v != null && v <= Current) Log.Write($"update: {v} is installed");
+                else if (v != null && p.Attempts >= 2)
+                {
+                    // Two silent installs of this version did not finish: stop retrying it automatically.
+                    Log.Write($"update: {v} failed to install twice, skipping it (see updates\\install.log)");
+                    try { File.WriteAllText(SkipFile, v.ToString()); } catch (Exception) { }
+                }
                 Clear(p);
                 return false;
             }
@@ -173,7 +217,7 @@ internal static class Updater
             FlowPaths.WriteAtomic(PendingFile, JsonSerializer.Serialize(p with { Attempts = p.Attempts + 1 }));
             Log.Write($"update: installing {v} (try {p.Attempts + 1})");
             Log.Flush();
-            Start(p.Path);
+            Start(p.Path, open);
             return true;
         }
         catch (Exception ex)
@@ -191,14 +235,17 @@ internal static class Updater
         try
         {
             FlowPaths.WriteAtomic(PendingFile, JsonSerializer.Serialize(p with { Attempts = p.Attempts + 1 }));
-            Start(p.Path);
+            Start(p.Path, open: false);
             return true;
         }
         catch (Exception ex) { Log.Write($"update: could not start the installer: {ex.Message}"); return false; }
     }
 
-    static void Start(string path) =>
-        Process.Start(new ProcessStartInfo(path, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-") { UseShellExecute = false })?.Dispose();
+    // /FLOWRUN tells the installer to start Flow again afterwards, whether the install worked or not
+    // (a failed update must never leave the user without Flow).
+    static void Start(string path, bool open) =>
+        Process.Start(new ProcessStartInfo(path,
+            $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /FLOWRUN={(open ? "open" : "autostart")} /LOG=\"{InstallLog}\"") { UseShellExecute = false })?.Dispose();
 
     static void Clear(Pending p)
     {

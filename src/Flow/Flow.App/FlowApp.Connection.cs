@@ -49,6 +49,7 @@ internal sealed partial class FlowApp
         if (state == PearState.Connected && Media.Current.IsPear && (_announced || _repairing || _track.Liked == null))
             _ = RefreshLikedAsync(_track, "connected");
         if (state == PearState.Connected) { OutputPearReady(); AccountPearReady(); }
+        else if (state is PearState.NotInstalled or PearState.Stopped) AccountPearGone();
         if (state == PearState.Connected && _pearWatch == null)
         {
             // Idle Pear may have no media or mixer session to report its exit.
@@ -91,7 +92,8 @@ internal sealed partial class FlowApp
             case "start":
             case "reconnect": _ = RepairPearAsync(action); break;
             case "approval": OpenSettings("connect"); break;
-            case "install": Shell.Open("https://github.com/pear-devs/pear-desktop#windows"); break;
+            // The personal Pear (it has the endpoints Flow needs), not the upstream one.
+            case "install": Shell.Open("https://github.com/ienaihimitsu17-cell/pear-desktop/releases/latest/download/Pear-Personal-Setup.exe"); break;
             case "logs": Shell.Open(FlowPaths.Logs); break;
             case "diagnose": DiagnoseVolume(); break;
             case "login": _ = StartLoginAsync(chooseAccount: false); break;

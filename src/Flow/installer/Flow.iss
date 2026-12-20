@@ -61,6 +61,10 @@ Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:Sho
 Name: "autostart"; Description: "{cm:Autostart}"; GroupDescription: "{cm:Startup}"
 Name: "pear"; Description: "{cm:InstallPear}"; GroupDescription: "{cm:MusicApp}"; Check: not PearInstalled
 
+[InstallDelete]
+; A copy installed from local code by "Flow 설치.cmd" turns into a normal, self-updating install.
+Type: files; Name: "{app}\local-build"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -76,8 +80,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\Flow.exe"; Description: "{cm:LaunchFlow}"; Flags: postinstall nowait skipifsilent
-; An update installed in the background by Flow itself starts Flow again quietly.
-Filename: "{app}\Flow.exe"; Parameters: "--autostart"; Flags: nowait; Check: WizardSilent
+; An update installed by Flow itself (/FLOWRUN=...) starts Flow again in DeinitializeSetup, which
+; runs whether the install worked or not.
 
 [Code]
 const
@@ -90,8 +94,8 @@ const
 
 function PearInstalled: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{localappdata}\Programs\youtube-music\YouTube Music.exe')) or
-            FileExists(ExpandConstant('{localappdata}\Programs\pear-desktop\Pear Desktop.exe'));
+  // The personal Pear installs as youtube-music; that is the only one Flow can start and control.
+  Result := FileExists(ExpandConstant('{localappdata}\Programs\youtube-music\YouTube Music.exe'));
 end;
 
 // Pear is downloaded only when it is missing and the box is checked; a failure never blocks Flow's own install.
@@ -169,6 +173,25 @@ begin
     Exec(Exe, '--quit', '', SW_HIDE, ewNoWait, Code);
   if not WaitForFlowToClose(12) then
     Result := 'Flow가 실행 중이에요. 트레이 아이콘을 우클릭해서 "Flow 끝내기"를 누른 뒤 다시 시도해 주세요.';
+end;
+
+// After an update started by Flow: start Flow again, also when the install failed or was cancelled,
+// so a failed update never leaves the user without Flow. "open" = the user had clicked Flow.
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+  Run, Exe: String;
+begin
+  if not WizardSilent then exit;
+  Run := ExpandConstant('{param:FLOWRUN|}');
+  // Flow 0.1.83 and older start the update without /FLOWRUN: bring Flow back quietly for them too.
+  if Run = '' then Run := 'autostart';
+  Exe := ExpandConstant('{localappdata}\Programs\Flow\Flow.exe');
+  if not FileExists(Exe) or CheckForMutexes(FlowMutex) then exit;
+  if Run = 'open' then
+    Exec(Exe, '', '', SW_SHOWNORMAL, ewNoWait, Code)
+  else
+    Exec(Exe, '--autostart', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 function InitializeUninstall: Boolean;

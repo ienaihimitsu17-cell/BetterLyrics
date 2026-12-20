@@ -15,10 +15,10 @@
       '자동으로 켜기를 누르고 재시작을 확인해 주세요.', '직접 켜려면 Pear 플러그인에서 API 서버를 켜 주세요.'],
     AccessDenied: ['bad', '음악 앱 연결이 거부됐어요', 'approval', '승인 안내', 'Pear에서 Flow의 연결을 허용해 주세요.',
       '다시 연결을 누르고 Pear의 승인 창을 확인해 주세요.', 'Flow의 연결 요청에서 허용을 선택하세요.'],
-    NotInstalled: ['bad', 'Pear를 찾지 못했어요', 'install', '설치 안내 열기', '기본 설치 위치에 Pear가 없어요.',
-      '설치 안내에서 Windows용 Pear Desktop을 설치해 주세요.', '설치한 뒤 다시 연결을 눌러 주세요.'],
+    NotInstalled: ['bad', 'Pear를 찾지 못했어요', 'install', 'Pear 받기', '기본 설치 위치에 Pear가 없어요.',
+      '"Pear 받기"로 받은 설치 파일을 실행해 주세요.', '설치한 뒤 다시 연결을 눌러 주세요.'],
     Connected: ['good', '다시 연결됐어요'],
-    SignedOut: ['warn', 'YouTube 로그인이 풀렸어요', 'login', '다시 로그인', '내 음악과 좋아요를 쓰려면 다시 로그인해 주세요.'],
+    SignedOut: ['warn', 'YouTube Music 로그인이 풀렸어요', 'login', '다시 로그인', '내 음악과 좋아요를 쓰려면 다시 로그인해 주세요.'],
   };
   const info = state => {
     const [tone, title, action, label, note, ...steps] = states[state] || states.Checking;

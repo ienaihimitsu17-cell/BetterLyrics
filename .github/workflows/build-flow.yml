@@ -69,6 +69,10 @@ jobs:
           # A stable name too, so https://github.com/<repo>/releases/latest/download/FlowSetup.exe always works.
           Copy-Item $setup out/FlowSetup.exe
           $notes = "Flow $version`n`n$(git log -1 --pretty=%s)`n`n설치: FlowSetup.exe를 받아 실행하세요. 설치된 Flow는 새 버전을 스스로 받아요."
+          # A re-run of a run that already published: nothing to do.
+          $exists = $false
+          try { gh release view $tag --repo "${{ github.repository }}" *> $null; $exists = ($LASTEXITCODE -eq 0) } catch { }
+          if ($exists) { "Release $tag already exists"; exit 0 }
           gh release create $tag $setup out/FlowSetup.exe --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Flow $version" --notes "$notes" --latest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Keep the 10 newest Flow releases.

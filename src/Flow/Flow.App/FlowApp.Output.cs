@@ -11,8 +11,16 @@ internal sealed partial class FlowApp
     bool _outputRestart;
     int _outputAppliedPid;
     bool _outputWasMissing;
-    bool _outputPendingClear;
     int _outputGeneration;
+    int _outputScan;
+    bool _outputConfirmed; // Windows has (or was just given) the saved device for the running Pear
+    readonly SemaphoreSlim _routeLock = new(1, 1);
+
+    bool _outputPendingClear
+    {
+        get => S.MusicOutputPendingClear;
+        set { if (S.MusicOutputPendingClear != value) { S.MusicOutputPendingClear = value; FlowSettings.Save(); } }
+    }
 
     void StartOutputs()
     {
@@ -25,15 +33,51 @@ internal sealed partial class FlowApp
 
     static int PearPid()
     {
-        using var p = PearProcess.FindRunning();
+        using var p = PearProcess.FindRunning(installedOnly: true); // the same Pear PearPids() routes
         return p?.Id ?? 0;
     }
 
+    // Only processes of Pear's own exe: the name list also takes in children of a reused parent id.
     static List<int> PearPids()
     {
-        try { return Audio.PearProcessIds().Take(16).ToList(); }
+        try
+        {
+            var exe = PearProcess.ExecutablePath;
+            return Audio.PearProcessIds().Where(pid => string.Equals(Audio.Image(pid), exe, StringComparison.OrdinalIgnoreCase)).Take(16).ToList();
+        }
         catch (Exception) { return []; }
     }
+
+    /// <summary>Reads the device list; false when a newer scan started meanwhile (that one decides).</summary>
+    async Task<bool> RescanOutputsAsync()
+    {
+        var scan = ++_outputScan;
+        var list = await Task.Run(Audio.OutputDevices);
+        if (scan != _outputScan) return false;
+        _outputs = list;
+        return true;
+    }
+
+    /// <summary>All helper runs go one at a time; a background write is skipped once the user chose again.</summary>
+    async Task<string?> RouteAsync(List<int> pids, string? id, bool read, int timeoutMs, int? generation = null)
+    {
+        await _routeLock.WaitAsync();
+        try
+        {
+            if (_quitting || (generation != null && generation != _outputGeneration)) return null;
+            var result = await Audio.RouteAsync(pids, id, read, timeoutMs);
+            // A write that timed out may still have happened: read it back before calling it failed.
+            if (!read && result == Audio.RouteTimedOut && !_quitting)
+            {
+                var now = await Audio.RouteAsync(pids.Take(1).ToList(), null, read: true, timeoutMs: 5000);
+                if (now != null && now != Audio.RouteTimedOut && (now.Length == 0 ? null : now) == id) return "ok (late)";
+            }
+            return result;
+        }
+        finally { _routeLock.Release(); }
+    }
+
+    static bool RouteOk(string? result) => result is not (null or Audio.RouteTimedOut);
 
     object OutputState()
     {
@@ -64,17 +108,27 @@ internal sealed partial class FlowApp
     /// (<paramref name="readWindows"/>), also pick up a device chosen in Windows' own settings.</summary>
     async Task RefreshOutputsAsync(bool readWindows)
     {
-        _outputs = await Task.Run(Audio.OutputDevices);
+        if (!await RescanOutputsAsync()) return;
+        if (readWindows && !_outputBusy && !_outputRestart) _outputNote = null; // an old "try again" note
         PushOutputs();
         if (!readWindows || _outputBusy || _outputPendingClear || !PearProcess.IsRunning()) return;
         var generation = _outputGeneration;
-        var current = await Audio.RouteAsync(PearPids().Take(1).ToList(), null, read: true);
-        if (current == null || _outputBusy || generation != _outputGeneration) return;
-        var windows = current.Length == 0 ? null : current;
-        if (windows == S.MusicOutput || (windows != null && _outputs.All(d => d.Id != windows))) return;
+        var current = await RouteAsync(PearPids().Take(1).ToList(), null, read: true, timeoutMs: 5000, generation);
+        if (!RouteOk(current) || _outputBusy || generation != _outputGeneration) return;
+        var windows = current!.Length == 0 ? null : current;
+        if (windows == S.MusicOutput || (windows != null && _outputs.All(d => d.Id != windows))) { if (windows == S.MusicOutput) _outputConfirmed = true; return; }
+        // Windows says "default" but the saved device was never confirmed for this Pear: it was not applied
+        // (helper failed earlier), so apply it now instead of forgetting the user's choice.
+        if (windows == null && S.MusicOutput != null && !_outputConfirmed)
+        {
+            if (_outputs.Any(d => d.Id == S.MusicOutput)) { _outputAppliedPid = 0; OutputPearReady(); }
+            return;
+        }
         S.MusicOutput = windows;
         S.MusicOutputName = windows == null ? null : _outputs.FirstOrDefault(d => d.Id == windows)?.Name;
         Audio.MusicDevice = windows;
+        _outputConfirmed = true;
+        _outputWasMissing = false;
         FlowSettings.Save();
         Log.Write($"output: picked up from Windows settings ({(windows == null ? "default" : S.MusicOutputName)})");
         PushOutputs();
@@ -83,11 +137,12 @@ internal sealed partial class FlowApp
     async Task SetOutputAsync(string? id)
     {
         if (_outputBusy) return;
-        if (id != null && _outputs.All(d => d.Id != id)) _outputs = await Task.Run(Audio.OutputDevices);
+        if (id != null && _outputs.All(d => d.Id != id)) await RescanOutputsAsync();
+        if (_outputBusy) return;
         var device = id == null ? null : _outputs.FirstOrDefault(d => d.Id == id);
         if (id != null && device == null) { PushOutputs(); return; }
         _outputGeneration++;
-        var previous = (S.MusicOutput, S.MusicOutputName);
+        var previous = (S.MusicOutput, S.MusicOutputName, _outputWasMissing, Audio.MusicDevice, _outputConfirmed);
         S.MusicOutput = id;
         S.MusicOutputName = device?.Name;
         _outputNote = null;
@@ -100,6 +155,7 @@ internal sealed partial class FlowApp
             // after Pear exits, so "follow Windows" must be written then as well.
             Audio.MusicDevice = id;
             _outputAppliedPid = 0;
+            _outputConfirmed = false;
             _outputPendingClear = id == null;
             PushOutputs();
             return;
@@ -109,11 +165,11 @@ internal sealed partial class FlowApp
         try
         {
             var pids = PearPids();
-            var result = await Audio.RouteAsync(pids, id, read: false, timeoutMs: 10000);
+            var result = await RouteAsync(pids, id, read: false, timeoutMs: 10000);
             if (_quitting) return;
-            if (result is null or Audio.RouteTimedOut)
+            if (!RouteOk(result))
             {
-                (S.MusicOutput, S.MusicOutputName) = previous;
+                (S.MusicOutput, S.MusicOutputName, _outputWasMissing, Audio.MusicDevice, _outputConfirmed) = previous;
                 FlowSettings.Save();
                 _outputNote = result == Audio.RouteTimedOut
                     ? "PC가 바빠서 바꾸지 못했어요. 잠시 후 다시 골라 주세요."
@@ -122,6 +178,7 @@ internal sealed partial class FlowApp
                 return;
             }
             _outputPendingClear = false;
+            _outputConfirmed = true;
             Audio.MusicDevice = id;
             _outputAppliedPid = PearPid();
             Log.Write($"output: music -> {device?.Name ?? "Windows default"} ({result})");
@@ -183,20 +240,41 @@ internal sealed partial class FlowApp
     /// <summary>Pear (re)connected: make sure a new Pear process plays on the chosen device.</summary>
     void OutputPearReady()
     {
-        if (_outputBusy || (S.MusicOutput == null && !_outputPendingClear)) return;
         var pid = PearPid();
+        if (pid != 0 && pid != _outputAppliedPid && _outputRestart)
+        {
+            // A new Pear process plays on the chosen device: the "restart to apply" note is done.
+            _outputRestart = false;
+            _outputNote = null;
+            PushOutputs();
+        }
+        if (_outputBusy || (S.MusicOutput == null && !_outputPendingClear)) return;
         if (pid == 0 || pid == _outputAppliedPid) return;
         _outputAppliedPid = pid;
-        if (S.MusicOutput == null) { _ = ClearPendingAsync(); return; }
+        _outputConfirmed = false;
+        if (S.MusicOutput == null) { _ = ApplyOnStartAsync(pid, null); return; }
         if (_outputs.All(d => d.Id != S.MusicOutput)) return;
-        _ = Audio.RouteAsync(PearPids(), S.MusicOutput, read: false, timeoutMs: 10000);
+        _ = ApplyOnStartAsync(pid, S.MusicOutput);
     }
 
-    async Task ClearPendingAsync()
+    /// <summary>The saved choice for a newly started Pear. A failure is retried at the next connection
+    /// or when the picker opens; the choice itself is never dropped.</summary>
+    async Task ApplyOnStartAsync(int pid, string? id)
     {
-        var result = await Audio.RouteAsync(PearPids(), null, read: false, timeoutMs: 10000);
-        if (result is not (null or Audio.RouteTimedOut) && S.MusicOutput == null) _outputPendingClear = false;
-        else _outputAppliedPid = 0; // try again on the next connection
+        var generation = _outputGeneration;
+        var result = await RouteAsync(PearPids(), id, read: false, timeoutMs: 10000, generation);
+        if (_quitting || generation != _outputGeneration || S.MusicOutput != id) return;
+        if (RouteOk(result))
+        {
+            _outputConfirmed = true;
+            if (id == null) _outputPendingClear = false;
+            Log.Write($"output: applied to the new Pear ({(id == null ? "Windows default" : S.MusicOutputName)})");
+        }
+        else if (_outputAppliedPid == pid)
+        {
+            _outputAppliedPid = 0; // try again
+            Log.Write("output: could not apply to the new Pear, will retry");
+        }
     }
 
     void OutputsChanged()
@@ -207,8 +285,7 @@ internal sealed partial class FlowApp
 
     async Task OutputsChangedAsync()
     {
-        _outputs = await Task.Run(Audio.OutputDevices);
-        if (_quitting) return;
+        if (!await RescanOutputsAsync() || _quitting) return;
         var chosen = S.MusicOutput;
         if (chosen != null)
         {
@@ -232,7 +309,7 @@ internal sealed partial class FlowApp
             {
                 _outputWasMissing = false;
                 Audio.MusicDevice = chosen;
-                if (PearProcess.IsRunning()) _ = Audio.RouteAsync(PearPids(), chosen, read: false, timeoutMs: 10000);
+                if (PearProcess.IsRunning()) _ = RouteAsync(PearPids(), chosen, read: false, timeoutMs: 10000, _outputGeneration);
                 Log.Write("output: chosen device is back");
                 RestartMix();
             }

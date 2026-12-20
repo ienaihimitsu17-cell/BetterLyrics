@@ -125,10 +125,14 @@ internal sealed partial class FlowApp
             version = Updater.Current.ToString(),
             pearInstalled = PearProcess.Installed,
         });
-        if (withPearStatus) _ = PushPearStatusAsync(to);
-        to.Post(UpdateStatus());
         to.Post(AccountJson());
-        _ = RefreshAccountAsync();
+        // On opening only (not after every setting change): ask Pear and send the update state.
+        if (withPearStatus)
+        {
+            _ = PushPearStatusAsync(to);
+            if (to == _settings) to.Post(UpdateStatus());
+            _ = RefreshAccountAsync();
+        }
     }
 
     /// <summary>While the settings page records a new shortcut, the old ones must not fire.</summary>
@@ -172,7 +176,11 @@ internal sealed partial class FlowApp
             case "startWithWindows": S.StartWithWindows = B(); S.StartupChosen = true; Startup.Apply(S.StartWithWindows); break;
             case "pearHidden": S.PearHidden = B(); break;
             case "musicOutputFallback": S.MusicOutputFallback = B(); break;
-            case "checkUpdates": S.CheckUpdates = B(); if (S.CheckUpdates) _ = CheckUpdateAsync(manual: false); break;
+            case "checkUpdates":
+                S.CheckUpdates = B();
+                if (S.CheckUpdates) _ = CheckUpdateAsync(manual: false);
+                else { _updateCts?.Cancel(); Updater.Discard(); if (Updater.Enabled) { _updateState = "idle"; PushUpdate(); } }
+                break;
             case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
             case "songToast": S.SongToast = B(); break;
             case "islandOn": SetIsland(B()); break;

@@ -245,6 +245,18 @@ internal static partial class Audio
     /// <summary>What <see cref="RouteAsync"/> returns when the helper did not answer in time.</summary>
     public const string RouteTimedOut = "\u0000timeout";
 
+    static readonly HashSet<Process> Helpers = [];
+
+    /// <summary>Flow is quitting: no helper may outlive it.</summary>
+    public static void KillRouteHelpers()
+    {
+        lock (Helpers)
+        {
+            foreach (var p in Helpers) { try { p.Kill(); } catch (Exception) { } }
+            Helpers.Clear();
+        }
+    }
+
     public static async Task<string?> RouteAsync(IReadOnlyCollection<int> pids, string? device, bool read, int timeoutMs = 5000)
     {
         if (pids.Count == 0 || Environment.ProcessPath is not { } exe) return null;
@@ -262,6 +274,9 @@ internal static partial class Audio
         {
             using var p = Process.Start(psi);
             if (p == null) return null;
+            lock (Helpers) Helpers.Add(p);
+            try
+            {
             var output = p.StandardOutput.ReadToEndAsync();
             using var cts = new CancellationTokenSource(timeoutMs);
             try { await p.WaitForExitAsync(cts.Token); }
@@ -278,6 +293,8 @@ internal static partial class Audio
                 return null;
             }
             return text;
+            }
+            finally { lock (Helpers) Helpers.Remove(p); }
         }
         catch (Exception ex)
         {

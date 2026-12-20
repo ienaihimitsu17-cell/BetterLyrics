@@ -44,7 +44,12 @@ internal sealed partial class FlowApp
             for (var i = 0; i < 4 && signedIn == null; i++)
             {
                 var account = await Pear.GetAccountAsync();
-                if (account == null) { signedIn = await Pear.SignedInAsync(); break; }
+                if (account is null or { State: AccountState.Unsupported })
+                {
+                    if (account != null) SetAccount(account);
+                    signedIn = await Pear.SignedInAsync();
+                    break;
+                }
                 if (account.State != AccountState.Unknown) { SetAccount(account); signedIn = account.State == AccountState.SignedIn; break; }
                 await Task.Delay(2000);
             }

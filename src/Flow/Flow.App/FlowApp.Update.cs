@@ -7,7 +7,7 @@ internal sealed partial class FlowApp
 {
     System.Threading.Timer? _updateTimer;
     CancellationTokenSource? _updateCts;
-    string _updateState = "idle"; // idle · checking · latest · downloading · ready · failed · dev
+    string _updateState = "idle"; // idle · checking · latest · downloading · ready · failed (check) · downloadFailed · installFailed · dev
     double _updateProgress;
     string? _updateLatest;
     bool _updateToastShown;
@@ -15,6 +15,7 @@ internal sealed partial class FlowApp
     void StartUpdates()
     {
         if (!Updater.Enabled) { _updateState = "dev"; return; }
+        Updater.Cleanup();
         if (Updater.Ready() is { } ready) { _updateState = "ready"; _updateLatest = ready.ToString(); }
         // First look a little after start (not while Flow and Pear are busy starting), then every 6 hours.
         _updateTimer = new System.Threading.Timer(_ => UiThread.Run(() =>
@@ -64,6 +65,9 @@ internal sealed partial class FlowApp
             }
             _updateLatest = release.Version.ToString();
             if (Updater.Ready() == release.Version) { _updateState = "ready"; return; }
+            // A version that failed to install twice waits for a manual check (or a newer version).
+            if (!manual && Updater.Skipped == release.Version) { _updateState = "installFailed"; return; }
+            if (manual) Updater.Unskip();
             _updateState = "downloading";
             _updateProgress = 0;
             PushUpdate();
@@ -75,7 +79,7 @@ internal sealed partial class FlowApp
             });
             var ok = await Updater.DownloadAsync(release, progress, cts.Token);
             if (_quitting) return;
-            _updateState = ok ? "ready" : "failed";
+            _updateState = ok ? "ready" : "downloadFailed";
             if (ok && !_updateToastShown)
             {
                 _updateToastShown = true;
@@ -98,7 +102,7 @@ internal sealed partial class FlowApp
     {
         if (Updater.Ready() == null || !Updater.StartNow())
         {
-            _updateState = "failed";
+            _updateState = "installFailed";
             PushUpdate();
             return;
         }

@@ -49,6 +49,8 @@ $copy = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($copy -ge 8) { throw "파일을 복사하지 못했어요 (robocopy $copy)." }
 Copy-Item (Join-Path $here 'uninstall.ps1') (Join-Path $dest 'uninstall.ps1') -Force
+# Built from this folder's code: Flow must not replace it with the GitHub build (FlowSetup.exe removes this marker).
+Set-Content -Path (Join-Path $dest 'local-build') -Value 'Installed by Flow 설치.cmd' -Encoding UTF8
 Remove-Item $publish -Recurse -Force -ErrorAction SilentlyContinue
 
 $shell = New-Object -ComObject WScript.Shell

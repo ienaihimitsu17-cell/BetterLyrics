@@ -20,10 +20,17 @@ internal static partial class Program
             Console.Out.Flush();
             return;
         }
-        // A downloaded update installs before Flow starts; the installer starts Flow again.
-        if (!args.Contains("--quit") && Updater.TryApplyPending()) return;
-        using var single = new Mutex(true, @"Local\Flow.SingleInstance", out var first);
+        var single = new Mutex(true, @"Local\Flow.SingleInstance", out var first);
         var quit = args.Contains("--quit");
+        // A downloaded update installs before Flow starts (only from the first Flow, never while another one
+        // runs); the installer starts Flow again, also when the install fails.
+        if (first && !quit && Updater.TryApplyPending(open: !args.Contains("--autostart")))
+        {
+            single.ReleaseMutex();
+            single.Dispose();
+            return;
+        }
+        using var _single = single;
         if (first && quit) return;
         if (!first)
         {
