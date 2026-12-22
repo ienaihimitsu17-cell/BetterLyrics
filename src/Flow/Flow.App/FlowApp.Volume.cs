@@ -159,6 +159,7 @@ internal sealed partial class FlowApp
         {
             if (_quitting) return;
             Pear.Connection.Tick();
+            ProbePearWhileWaiting();
             if (++audioTick % 3 == 0)
             {
                 if (_monitor != null) WatchMix();

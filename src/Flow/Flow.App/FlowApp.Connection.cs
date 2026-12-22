@@ -8,6 +8,22 @@ namespace Flow;
 internal sealed partial class FlowApp
 {
     bool _repairing, _announced, _enablingApi;
+    long _probeNext, _waitingSince;
+
+    // Pear is running but not answering yet (a newly installed Pear can take well over the 15 s start
+    // window on its first launch). Without music playing nothing else would ask again, so keep asking:
+    // every 5 s for the first 2 minutes, then every 30 s. One cheap local request each time.
+    void ProbePearWhileWaiting()
+    {
+        var state = Pear.Connection.Current;
+        var waiting = state is PearState.Starting or PearState.Checking or PearState.Unresponsive or PearState.ApiError;
+        var now = Environment.TickCount64;
+        if (!waiting || _repairing || _enablingApi || _quitting) { _waitingSince = 0; return; }
+        if (_waitingSince == 0) { _waitingSince = now; _probeNext = now + 5000; return; }
+        if (now < _probeNext) return;
+        _probeNext = now + (now - _waitingSince < 120_000 ? 5000 : 30_000);
+        if (PearProcess.IsRunning()) _ = Pear.PingAsync();
+    }
     Process? _pearWatch;
 
     object PanelConnection() => new

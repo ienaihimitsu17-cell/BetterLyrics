@@ -121,7 +121,8 @@ internal sealed partial class FlowApp
         name = _account?.Name,
         handle = _account?.Handle,
         photo = _account?.Photo,
-        waiting = _accountWaiting,
+        waiting = _accountWaiting || _accountConnecting,
+        connecting = _accountConnecting,
     };
 
     void PushAccount()
@@ -148,9 +149,11 @@ internal sealed partial class FlowApp
         _ = Pear.CloseLoginAsync();
         Log.Write("account: sign-in cancelled");
         if (_accountWaiting) EndLogin();
+        else PushAccount();
     }
 
     bool _loginOpening;
+    bool _accountConnecting; // sign-in asked for before Pear was connected: waiting for Pear first
 
     /// <summary>Opens the sign-in window and follows it until YouTube Music reports the account.</summary>
     async Task StartLoginAsync(bool chooseAccount)
@@ -159,8 +162,39 @@ internal sealed partial class FlowApp
         var before = _loginRun;
         bool? opened;
         _loginOpening = true;
-        try { opened = await Pear.OpenLoginAsync(chooseAccount, light); }
-        finally { _loginOpening = false; }
+        try
+        {
+            // Pear not connected yet (first start on a new PC takes a while): start it and wait, then go on.
+            if (Pear.Connection.Current != PearState.Connected)
+            {
+                if (_accountConnecting) return; // already waiting
+                _accountConnecting = true;
+                PushAccount();
+                Log.Write("account: sign-in waits for Pear to connect");
+                if (!PearProcess.IsRunning()) EnsurePear();
+                for (var i = 0; i < 180 && Pear.Connection.Current != PearState.Connected && _loginRun == before && !_quitting; i++)
+                    await Task.Delay(500);
+                _accountConnecting = false;
+                if (_quitting) return;
+                if (_loginRun != before) { PushAccount(); return; }
+                if (Pear.Connection.Current != PearState.Connected)
+                {
+                    PushAccount();
+                    Notify("음악 앱에 연결하지 못했어요. 연결 상태를 확인한 뒤 다시 눌러 주세요.");
+                    return;
+                }
+                // Signed in already (e.g. in Pear's own window): nothing to open.
+                if (await Pear.GetAccountAsync() is { State: AccountState.SignedIn } signedIn && !chooseAccount && _loginRun == before)
+                {
+                    SetAccount(signedIn);
+                    OnSignedIn();
+                    return;
+                }
+                PushAccount();
+            }
+            opened = await Pear.OpenLoginAsync(chooseAccount, light);
+        }
+        finally { _loginOpening = false; _accountConnecting = false; }
         if (_quitting) return;
         if (_loginRun != before)
         {

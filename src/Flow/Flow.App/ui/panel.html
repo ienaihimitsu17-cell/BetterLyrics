@@ -665,7 +665,7 @@
     signedOut = m.state === 'signed-out';
     $('libLogin').hidden = !signedOut;
     $('libLogin').classList.toggle('wait', !!m.waiting);
-    $('libLoginBtn').textContent = m.waiting ? '로그인 창에서 계속해 주세요…' : '로그인';
+    $('libLoginBtn').textContent = m.connecting ? '음악 앱 연결을 기다리는 중…' : m.waiting ? '로그인 창에서 계속해 주세요…' : '로그인';
     $('liked').hidden = signedOut;
     document.querySelectorAll('.needs-login').forEach(el => { el.hidden = signedOut; });
   });

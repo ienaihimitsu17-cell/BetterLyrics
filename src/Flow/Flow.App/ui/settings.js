@@ -539,7 +539,7 @@
     const signed = m.state === 'signed-in';
     const name = m.name || '';
     $('#accName').textContent = signed ? (name || '로그인됨') : m.state === 'signed-out' ? '로그인하지 않았어요' : m.state === 'unsupported' ? 'Pear에서 확인해 주세요' : '확인 중…';
-    $('#accSub').textContent = m.waiting ? '로그인 창에서 계속해 주세요…'
+    $('#accSub').textContent = m.connecting ? '음악 앱 연결을 기다리는 중…' : m.waiting ? '로그인 창에서 계속해 주세요…'
       : signed ? (m.handle ? `${m.handle} · 연결됨` : '연결됨')
       : m.state === 'signed-out' ? '로그인하면 내 음악, 좋아요, 맞춤 추천을 쓸 수 있어요'
       : m.state === 'unsupported' ? '이 Pear 버전은 로그인 상태를 알려주지 않아요' : '음악 앱(Pear)이 연결되면 바로 확인해요';

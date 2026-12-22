@@ -103,6 +103,9 @@ internal abstract partial class WebSurface
     nint _parent;
 
     public nint Hwnd { get; }
+
+    /// <summary>Shown and the window the user is working in right now.</summary>
+    public bool IsForeground => IsShown && GetForegroundWindow() == Hwnd;
     public bool IsShown { get; private set; }
     bool _minimized, _confirming, _gameMinimized;
 

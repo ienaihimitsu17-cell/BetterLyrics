@@ -107,7 +107,9 @@ internal sealed partial class FlowApp
         if (_accountWaiting || _signingOut) return "signing in";
         if (_outputBusy) return "changing device";
         if (_repairing || _enablingApi) return "being repaired";
-        if (_panel is { Presented: true } || _home is { Presented: true }) return "music screen open";
+        // The music panel is opened to pick music; the home window can stay on screen all day, so it only
+        // counts while the user is working in it.
+        if (_panel is { Presented: true } || _home is { IsForeground: true }) return "music screen in use";
         if (PearUpdater.WindowShown()) return "Pear window open";
         // Playing while another player is the one Flow shows: Pear's own audio session tells.
         List<IPearSession> sessions = [];

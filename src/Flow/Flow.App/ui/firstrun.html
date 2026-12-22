@@ -231,8 +231,8 @@
     } else {
       const waiting = !!m.waiting;
       $('signIn').classList.toggle('wait', waiting);
-      $('signText').textContent = waiting ? '로그인 창에서 계속해 주세요…' : m.state === 'unsupported' ? 'Pear에서 로그인하기' : 'Google 계정으로 로그인';
-      $('aNote').innerHTML = waiting ? '창이 안 보이면 <button id="reopen">다시 열기</button>' : '재생과 가사는 로그인 없이도 돼요';
+      $('signText').textContent = m.connecting ? '음악 앱 연결을 기다리는 중…' : waiting ? '로그인 창에서 계속해 주세요…' : m.state === 'unsupported' ? 'Pear에서 로그인하기' : 'Google 계정으로 로그인';
+      $('aNote').innerHTML = m.connecting ? '처음 켤 때는 1분쯤 걸릴 수 있어요' : waiting ? '창이 안 보이면 <button id="reopen">다시 열기</button>' : '재생과 가사는 로그인 없이도 돼요';
     }
     if (step === 1) $('go').hidden = !accountDone;
   });
