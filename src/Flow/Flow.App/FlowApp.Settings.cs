@@ -130,7 +130,7 @@ internal sealed partial class FlowApp
         if (withPearStatus)
         {
             _ = PushPearStatusAsync(to);
-            if (to == _settings) to.Post(UpdateStatus());
+            if (to == _settings) { to.Post(UpdateStatus()); to.Post(PearUpdateStatus()); }
             _ = RefreshAccountAsync();
         }
     }
@@ -178,8 +178,20 @@ internal sealed partial class FlowApp
             case "musicOutputFallback": S.MusicOutputFallback = B(); break;
             case "checkUpdates":
                 S.CheckUpdates = B();
-                if (S.CheckUpdates) _ = CheckUpdateAsync(manual: false);
-                else { _updateCts?.Cancel(); Updater.Discard(); if (Updater.Enabled) { _updateState = "idle"; PushUpdate(); } }
+                if (S.CheckUpdates) { _ = CheckUpdateAsync(manual: false); _ = CheckPearUpdateAsync(manual: false); }
+                else
+                {
+                    _updateCts?.Cancel();
+                    Updater.Discard();
+                    if (Updater.Enabled) { _updateState = "idle"; PushUpdate(); }
+                    if (_pearUpdState != "installing")
+                    {
+                        _pearUpdateCts?.Cancel();
+                        PearUpdater.Discard();
+                        _pearUpdState = "idle";
+                        PushPearUpdate();
+                    }
+                }
                 break;
             case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
             case "songToast": S.SongToast = B(); break;
@@ -287,7 +299,7 @@ internal sealed partial class FlowApp
                 from.Post(new { type = "toast", text = zip != null ? "바탕화면에 로그 압축 파일을 만들었어요" : "로그를 묶지 못했어요" });
                 if (zip != null) Shell.Open(Path.GetDirectoryName(zip)!);
                 break;
-            case "checkUpdate": _ = CheckUpdateAsync(manual: true); return;
+            case "checkUpdate": _ = CheckUpdateAsync(manual: true); _ = CheckPearUpdateAsync(manual: true); return;
             case "updateNow": UpdateNow(); return;
             default:
                 Log.Write($"unknown setting {key}");

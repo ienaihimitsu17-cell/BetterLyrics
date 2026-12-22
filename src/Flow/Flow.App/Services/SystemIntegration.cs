@@ -12,6 +12,32 @@ internal static class PearProcess
 
     public static bool Installed => File.Exists(ExecutablePath);
 
+    /// <summary>Pear is being reinstalled (an update): nothing may start it until the installer is done.
+    /// Kept in a marker file too, so a Flow started meanwhile (after a quit or a Flow update) waits as well;
+    /// a marker older than the installer's time limit is ignored (a crash must not block Pear forever).</summary>
+    public static bool Updating
+    {
+        get
+        {
+            if (_updating) return true;
+            try { return File.Exists(UpdatingMarker) && DateTime.UtcNow - File.GetLastWriteTimeUtc(UpdatingMarker) < TimeSpan.FromMinutes(6); }
+            catch (Exception) { return false; }
+        }
+        set
+        {
+            _updating = value;
+            try
+            {
+                if (value) { Directory.CreateDirectory(Path.GetDirectoryName(UpdatingMarker)!); File.WriteAllText(UpdatingMarker, Environment.ProcessId.ToString()); }
+                else File.Delete(UpdatingMarker);
+            }
+            catch (Exception) { }
+        }
+    }
+
+    static volatile bool _updating;
+    static string UpdatingMarker => Path.Combine(FlowPaths.Root, "updates", "pear", "installing");
+
     public static bool IsRunning()
     {
         foreach (var name in Audio.PearNames)
@@ -56,6 +82,7 @@ internal static class PearProcess
         try
         {
             if (!Installed) return;
+            if (Updating) { Log.Write("Pear is being updated; start skipped"); return; }
             if (IsRunning()) { Log.Write("Pear already running; leaving resumeOnStart unchanged"); return; }
             PearPlugins.DisableResume();
             Process.Start(new ProcessStartInfo(ExecutablePath, hidden ? "--hidden" : "") { UseShellExecute = false })?.Dispose();
@@ -82,7 +109,7 @@ internal static class PearProcess
     {
         try
         {
-            if (!Installed) return;
+            if (!Installed || Updating) return;
             if (!IsRunning()) EnsureRunning(hidden: false);
             else Process.Start(new ProcessStartInfo(ExecutablePath) { UseShellExecute = false })?.Dispose();
         }
@@ -315,7 +342,44 @@ internal static class PearPlugins
         finally { Gate.Release(); }
     }
 
+    /// <summary>Closes Pear, runs <paramref name="install"/>, and starts Pear again (hidden) if it was running,
+    /// unless Flow is quitting (<paramref name="stopping"/>). Nothing else can start or reconfigure Pear meanwhile.
+    /// Returns null when Pear could not be closed (nothing was installed).</summary>
+    public static async Task<bool?> UpdateAsync(PearClient pear, Func<Task<bool>> install, Func<bool> stopping)
+    {
+        await Gate.WaitAsync();
+        var wasRunning = false;
+        try
+        {
+            // Only the installed Pear counts: another app of the same name must not be closed or waited for.
+            static bool Running() { using var p = PearProcess.FindRunning(installedOnly: true); return p != null; }
+            wasRunning = Running();
+            if (wasRunning)
+            {
+                await pear.QuitAsync();
+                for (var i = 0; i < 40 && Running(); i++) await Task.Delay(150);
+                if (Running()) PearProcess.Kill();
+                for (var i = 0; i < 20 && Running(); i++) await Task.Delay(150);
+                if (Running()) { Log.Write("pear update: Pear did not close, update postponed"); return null; }
+            }
+            if (stopping()) return null;
+            PearProcess.Updating = true;
+            try { return await install(); }
+            finally { PearProcess.Updating = false; }
+        }
+        catch (Exception ex) { Log.Write($"pear update failed: {ex.Message}"); return false; }
+        finally
+        {
+            // Back as it was, also when the install failed (the old Pear is still there then), but quietly:
+            // the user is away, no window should pop up. Not when Flow is quitting.
+            try { if (wasRunning && !stopping() && !PearProcess.IsRunning()) PearProcess.EnsureRunning(hidden: true); }
+            catch (Exception) { }
+            Gate.Release();
+        }
+    }
+
     /// <summary>Quits Pear and starts it again (hidden, no autoplay), e.g. so a new output device takes effect.</summary>
+
     public static async Task<bool> RestartAsync(PearClient pear)
     {
         await Gate.WaitAsync();

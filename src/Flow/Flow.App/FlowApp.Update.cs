@@ -14,13 +14,19 @@ internal sealed partial class FlowApp
 
     void StartUpdates()
     {
-        if (!Updater.Enabled) { _updateState = "dev"; return; }
-        Updater.Cleanup();
-        if (Updater.Ready() is { } ready) { _updateState = "ready"; _updateLatest = ready.ToString(); }
+        if (!Updater.Enabled) _updateState = "dev";
+        else
+        {
+            Updater.Cleanup();
+            if (Updater.Ready() is { } ready) { _updateState = "ready"; _updateLatest = ready.ToString(); }
+        }
         // First look a little after start (not while Flow and Pear are busy starting), then every 6 hours.
+        // Pear is kept up to date also by a Flow that doesn't update itself (a local build).
         _updateTimer = new System.Threading.Timer(_ => UiThread.Run(() =>
         {
-            if (!_quitting && S.CheckUpdates) _ = CheckUpdateAsync(manual: false);
+            if (_quitting || !S.CheckUpdates) return;
+            if (Updater.Enabled) _ = CheckUpdateAsync(manual: false);
+            _ = CheckPearUpdateAsync(manual: false);
         }), null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(6));
     }
 
@@ -100,6 +106,7 @@ internal sealed partial class FlowApp
 
     void UpdateNow()
     {
+        if (PearProcess.Updating) { Notify("음악 앱을 업데이트하는 중이에요. 끝나면 다시 눌러 주세요"); return; }
         if (Updater.Ready() == null || !Updater.StartNow())
         {
             _updateState = "installFailed";

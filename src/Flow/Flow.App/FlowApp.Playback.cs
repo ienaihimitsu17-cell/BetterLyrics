@@ -297,6 +297,11 @@ internal sealed partial class FlowApp
 
     void EnsurePear()
     {
+        if (PearProcess.Updating)
+        {
+            Notify("음악 앱을 업데이트하는 중이에요. 잠시 후 다시 눌러 주세요");
+            return;
+        }
         var launching = !PearProcess.IsRunning();
         if (launching)
         {

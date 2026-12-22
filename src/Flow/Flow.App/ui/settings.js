@@ -586,6 +586,21 @@
     btn.disabled = m.state === 'checking' || m.state === 'downloading';
   });
 
+  flow.on('pearUpdate', m => {
+    const now = m.installed ? `${m.installed}` : '';
+    const text = {
+      none: '설치되어 있지 않아요',
+      checking: `${now} · 새 버전을 확인하는 중…`,
+      latest: `${now} · 최신 버전이에요`,
+      downloading: `${now} · 새 버전 ${m.latest} 받는 중 · ${m.progress ?? 0}%`,
+      waiting: `${now} · 새 버전 ${m.latest} 준비됨 · 음악을 쉬는 동안 바꿔요`,
+      installing: `새 버전 ${m.latest}으로 바꾸는 중…`,
+      failed: `${now} · 업데이트하지 못했어요 · 나중에 다시 해요`,
+      installFailed: `${now} · 새 버전 ${m.latest || ''} 설치가 끝나지 않았어요 · "업데이트 확인"으로 다시 받아 주세요`,
+    }[m.state] || (now || '버전 확인 중…');
+    $('#pearUpd').textContent = '· ' + text;
+  });
+
   // ---------- toast ----------
   let toastTimer = 0;
   const toast = text => { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600); };
