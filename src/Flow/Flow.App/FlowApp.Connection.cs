@@ -79,6 +79,14 @@ internal sealed partial class FlowApp
                     _pearWatch = null;
                     process.Dispose();
                     if (!_repairing) Pear.Connection.RefreshProcess();
+                    // Pear closed (an old build quits when its window is closed): the moment to install
+                    // a downloaded update, without waiting for the next check.
+                    // With "Flow와 같이 켜고 끄기" the new Pear starts again (hidden) right after.
+                    if (!_repairing && !PearProcess.Updating && PearUpdater.Ready() != null && S.CheckUpdates)
+                    {
+                        _pearStartWanted = S.PearWithFlow;
+                        _ = InstallThenStartPearAsync();
+                    }
                 });
                 try { process.EnableRaisingEvents = true; }
                 catch (Exception) { process.Dispose(); _pearWatch = null; }
@@ -138,6 +146,7 @@ internal sealed partial class FlowApp
             }
             if (_quitting) return;
             var launch = !PearProcess.IsRunning() && PearProcess.Installed;
+            if (launch && action == "start" && UpdatePearBeforeStart()) return;
             if (launch)
             {
                 _volume.Player(false, false, false);

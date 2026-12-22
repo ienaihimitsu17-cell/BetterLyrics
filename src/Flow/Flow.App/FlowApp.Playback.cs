@@ -299,10 +299,13 @@ internal sealed partial class FlowApp
     {
         if (PearProcess.Updating)
         {
-            Notify("음악 앱을 업데이트하는 중이에요. 잠시 후 다시 눌러 주세요");
+            _pearStartWanted = true;
+            Notify("음악 앱을 새 버전으로 바꾸는 중이에요. 끝나면 바로 켤게요");
             return;
         }
         var launching = !PearProcess.IsRunning();
+        // A newer Pear is downloaded and Pear is closed: install it first, then start the new one.
+        if (launching && UpdatePearBeforeStart()) return;
         if (launching)
         {
             _volume.Player(false, false, false);

@@ -45,6 +45,44 @@ internal sealed partial class FlowApp
         }), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
+    /// <summary>Pear is about to be started and a newer build is waiting: install it first and start the
+    /// new Pear afterwards (hidden as usual). True when that took over the start.</summary>
+    bool UpdatePearBeforeStart()
+    {
+        if (_pearUpdState == "installing" || PearProcess.Updating)
+        {
+            // Already installing (e.g. it started when Pear closed): start Pear when that is done.
+            _pearStartWanted = true;
+            Notify("음악 앱을 새 버전으로 바꾸는 중이에요. 끝나면 바로 켤게요");
+            return true;
+        }
+        if (!S.CheckUpdates || PearUpdater.Ready() == null || _pearUpdState is "downloading") return false;
+        Notify("음악 앱을 새 버전으로 바꾸는 중이에요. 끝나면 바로 켤게요");
+        _pearStartWanted = true;
+        _ = InstallThenStartPearAsync();
+        return true;
+    }
+
+    async Task InstallThenStartPearAsync()
+    {
+        await TryInstallPearUpdateAsync();
+        // Whatever happened (installed, failed, or not possible right now): Pear was asked for, start it.
+        if (_pearStartWanted) StartPearAfterUpdate();
+    }
+
+    bool _pearStartWanted; // the user asked for Pear while it was being updated
+
+    void StartPearAfterUpdate()
+    {
+        _pearStartWanted = false;
+        if (_quitting || PearProcess.IsRunning()) return;
+        _volume.Player(false, false, false);
+        _volume.Reset(starting: true);
+        PearProcess.EnsureRunning(S.PearHidden);
+        Pear.Connection.RefreshProcess(true);
+        UpdateVolumePlayer(Media.Current);
+    }
+
     void StopPearUpdates()
     {
         _pearUpdateTimer?.Dispose();
@@ -173,6 +211,7 @@ internal sealed partial class FlowApp
                 if (ok) _pearUpdLatest = PearUpdater.Describe(ready);
                 PushPearUpdate();
                 PublishPearStatus();
+                if (_pearStartWanted) StartPearAfterUpdate();
             }
         }
     }
