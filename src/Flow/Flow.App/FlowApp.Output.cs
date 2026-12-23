@@ -37,16 +37,42 @@ internal sealed partial class FlowApp
         return p?.Id ?? 0;
     }
 
-    // Only processes of Pear's own exe: the name list also takes in children of a reused parent id.
-    static List<int> PearPids()
+    // Pear's processes to route: those of Pear's own exe (the name list alone also takes in children of a
+    // reused parent id), else those whose exe is named like Pear, plus the processes that own Pear's audio
+    // streams (checked by the same rules the volume uses). Those are what Windows actually routes.
+    List<int> PearPids()
     {
+        List<int> exact = [], named = [], audio = [];
         try
         {
             var exe = PearProcess.ExecutablePath;
-            return Audio.PearProcessIds().Where(pid => string.Equals(Audio.Image(pid), exe, StringComparison.OrdinalIgnoreCase)).Take(16).ToList();
+            var all = Audio.PearProcessIds();
+            foreach (var pid in all)
+            {
+                var image = Audio.Image(pid);
+                if (string.IsNullOrEmpty(image)) continue;
+                if (string.Equals(image, exe, StringComparison.OrdinalIgnoreCase)) exact.Add(pid);
+                else if (Audio.PearNames.Contains(Path.GetFileNameWithoutExtension(image), StringComparer.OrdinalIgnoreCase))
+                {
+                    named.Add(pid);
+                    if (!_pearPathLogged) { _pearPathLogged = true; Log.Write($"output: Pear runs from another folder ({Path.GetFileName(Path.GetDirectoryName(image))}, expected {Path.GetFileName(Path.GetDirectoryName(exe))})"); }
+                }
+            }
         }
-        catch (Exception) { return []; }
+        catch (Exception ex) { Log.Write($"output: Pear processes unreadable: {ex.Message}"); }
+        try
+        {
+            var sessions = Audio.PearSessions();
+            audio = sessions.Select(s => s.Pid).Where(p => p > 0).Distinct().ToList();
+            foreach (var s in sessions) s.Dispose();
+        }
+        catch (Exception) { }
+        var pids = (exact.Count > 0 ? exact : named).Union(audio).Take(24).ToList();
+        Log.Write($"output: Pear processes exe={exact.Count} named={named.Count} audio={audio.Count} -> {pids.Count}");
+        return pids;
     }
+
+    bool _pearPathLogged;
 
     /// <summary>Reads the device list; false when a newer scan started meanwhile (that one decides).</summary>
     async Task<bool> RescanOutputsAsync()
@@ -166,6 +192,14 @@ internal sealed partial class FlowApp
         try
         {
             var pids = PearPids();
+            if (pids.Count == 0)
+            {
+                (S.MusicOutput, S.MusicOutputName, _outputWasMissing, Audio.MusicDevice, _outputConfirmed) = previous;
+                FlowSettings.Save();
+                _outputNote = "음악 앱을 찾지 못했어요. 음악을 튼 상태에서 다시 골라 주세요.";
+                Log.Write("output: no Pear process to route");
+                return;
+            }
             var result = await RouteAsync(pids, id, read: false, timeoutMs: 10000);
             if (_quitting) return;
             if (!RouteOk(result))
@@ -175,7 +209,7 @@ internal sealed partial class FlowApp
                 _outputNote = result == Audio.RouteTimedOut
                     ? "PC가 바빠서 바꾸지 못했어요. 잠시 후 다시 골라 주세요."
                     : "이 PC에서는 Flow가 바꾸지 못했어요. Windows 소리 설정 › 볼륨 믹서에서 바꿀 수 있어요.";
-                Log.Write("output: change refused");
+                Log.Write($"output: change refused ({(result == Audio.RouteTimedOut ? "timed out" : "helper failed")})");
                 return;
             }
             _outputPendingClear = false;

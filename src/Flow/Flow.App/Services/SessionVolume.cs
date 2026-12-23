@@ -15,6 +15,8 @@ internal interface IPearSession : IDisposable
     string Id { get; }
     bool Active { get; }
     string? Device => null;
+    /// <summary>The process that plays this stream (the one Windows routes to a device).</summary>
+    int Pid => 0;
     float Gain { get; }
     bool Muted { get; }
     void SetGain(float value);

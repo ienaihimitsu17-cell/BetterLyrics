@@ -52,10 +52,11 @@ internal static partial class Audio
         void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 
-    sealed class Session(object control, string id, string? device, bool active) : IPearSession
+    sealed class Session(object control, string id, string? device, bool active, int pid) : IPearSession
     {
         readonly ISimpleAudioVolume _volume = (ISimpleAudioVolume)control;
         public string Id => id;
+        public int Pid => pid;
         public string? Device => device;
         public bool Active => active;
         public float Gain { get { _volume.GetMasterVolume(out var gain); return gain; } }
@@ -117,7 +118,7 @@ internal static partial class Audio
                         info.GetState(out var state);
                         if (state == 2) continue; // expired
                         info.GetSessionInstanceIdentifier(out var id);
-                        result.Add(new Session(control, id, output, state == 1));
+                        result.Add(new Session(control, id, output, state == 1, pid));
                         control = null!; // ownership transferred to Session
                     }
                     finally { if (control != null) Marshal.ReleaseComObject(control); }
