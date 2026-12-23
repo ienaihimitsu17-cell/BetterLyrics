@@ -180,7 +180,8 @@ internal static class DesktopPointer
         return CallNextHookEx(0, code, wParam, lParam);
     }
 
-    /// <summary>The pointer is in the controls area but something else is under it: say what (at most every 10 s).</summary>
+    /// <summary>The pointer is in the controls area but something else is under it: say what (at most every 10 s;
+    /// the app's name is looked up on the UI thread, never in the hook).</summary>
     static unsafe void LogMiss(Native.POINT pt)
     {
         var now = Environment.TickCount64;
@@ -188,13 +189,18 @@ internal static class DesktopPointer
         _lastMissLog = now;
         var hwnd = WindowFromPoint(pt);
         var root = GetAncestor(hwnd, 2);
-        var a = stackalloc char[64];
         var b = stackalloc char[64];
-        var na = GetClassName(hwnd, a, 64);
         var nb = GetClassName(root, b, 64);
-        var cls = new string(a, 0, Math.Max(0, na));
         var rootCls = new string(b, 0, Math.Max(0, nb));
-        UiThread.Run(() => Log.Write($"desktop pointer: not the desktop under the pointer ({cls} in {rootCls})"));
+        var ex = GetWindowLongPtr(root, -20);
+        GetWindowThreadProcessId(root, out var pid);
+        UiThread.Run(() =>
+        {
+            string app;
+            try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); app = p.ProcessName; }
+            catch (Exception) { app = "?"; }
+            Log.Write($"desktop pointer: not the desktop under the pointer ({rootCls} of {app}, exstyle 0x{ex:X})");
+        });
     }
 
     static void Throttled(State st, Kind kind, Native.POINT pt, Target t, int ms)
@@ -276,17 +282,44 @@ internal static class DesktopPointer
         return false;
     }
 
-    /// <summary>The desktop (icons and wallpaper) is what the pointer is over, not an app window.</summary>
-    static unsafe bool DesktopUnder(Native.POINT pt, Target t)
+    /// <summary>The desktop (icons and wallpaper) is what the pointer is over, not an app window. Windows that
+    /// let clicks pass through (overlays of games, Discord and the like often cover a whole screen invisibly)
+    /// or that can't be seen don't count: the window below them decides.</summary>
+    static bool DesktopUnder(Native.POINT pt, Target t)
     {
         var hwnd = WindowFromPoint(pt);
         if (hwnd == 0) return false;
         var root = GetAncestor(hwnd, 2 /* GA_ROOT */);
-        if (root == t.Root || root == t.Hwnd) return true;
+        if (IsDesktop(root, t)) return true;
+        if (!PassesClicks(root)) return false;
+        // Look under it, top to bottom, for the first window that would really take the click.
+        for (var w = GetWindow(root, 2 /* GW_HWNDNEXT */); w != 0; w = GetWindow(w, 2))
+        {
+            if (IsDesktop(w, t)) return true;
+            if (!IsWindowVisible(w) || IsIconic(w) || PassesClicks(w)) continue;
+            if (GetWindowRect(w, out var r) && pt.X >= r.Left && pt.X < r.Right && pt.Y >= r.Top && pt.Y < r.Bottom) return false;
+        }
+        return false;
+    }
+
+    static unsafe bool IsDesktop(nint w, Target t)
+    {
+        if (w == t.Root || w == t.Hwnd) return true;
         var name = stackalloc char[16];
-        var n = GetClassName(root, name, 16);
-        var cls = new string(name, 0, Math.Max(0, n));
-        return cls is "Progman" or "WorkerW";
+        var n = GetClassName(w, name, 16);
+        return new ReadOnlySpan<char>(name, Math.Max(0, n)) is "Progman" or "WorkerW";
+    }
+
+    /// <summary>Clicks go through it: click-through (WS_EX_TRANSPARENT), hidden by the system (cloaked), or a
+    /// layered window drawn fully transparent.</summary>
+    static unsafe bool PassesClicks(nint w)
+    {
+        var ex = GetWindowLongPtr(w, -20 /* GWL_EXSTYLE */);
+        if ((ex & 0x20 /* WS_EX_TRANSPARENT */) != 0) return true;
+        int cloaked = 0;
+        if (DwmGetWindowAttribute(w, 14 /* DWMWA_CLOAKED */, &cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+        if ((ex & 0x80000 /* WS_EX_LAYERED */) != 0 && GetLayeredWindowAttributes(w, out _, out var alpha, out var flags) && (flags & 2 /* LWA_ALPHA */) != 0 && alpha == 0) return true;
+        return false;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -306,6 +339,13 @@ internal static class DesktopPointer
     [DllImport("user32.dll", EntryPoint = "PostThreadMessageW", ExactSpelling = true)] static extern bool PostThreadMessage(uint threadId, uint msg, nint wParam, nint lParam);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern nint WindowFromPoint(Native.POINT pt);
+    [DllImport("user32.dll")] static extern nint GetWindow(nint hwnd, uint cmd);
+    [DllImport("user32.dll")] static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(nint hwnd, out Native.RECT rect);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(nint hwnd, out uint key, out byte alpha, out uint flags);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    [DllImport("dwmapi.dll")] static extern unsafe int DwmGetWindowAttribute(nint hwnd, int attr, void* value, int size);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll", EntryPoint = "GetClassNameW", ExactSpelling = true)] static extern unsafe int GetClassName(nint hwnd, char* name, int max);
 }

@@ -129,7 +129,8 @@
 
   // ---- lyrics (same engine as the widget) ----
   // Two lines: the line being sung, then the one coming next (reading ahead, like a karaoke screen).
-  const lyrics = P.addEngine(new flow.Lyrics($('#hlyr'), { size: 25, before: 0, after: 1, dim: .56, above: [], below: [.55], align: 'top', gap: 5, minFit: .7, extra: false, seek: true }));
+  // A long line goes on to a second row (between words) instead of being cut off.
+  const lyrics = P.addEngine(new flow.Lyrics($('#hlyr'), { size: 25, before: 0, after: 1, dim: .62, above: [], below: [.55], align: 'top', gap: 6, minFit: .86, extra: false, wrap: true, seek: true }));
   $('#hlyr').classList.add('lyr-hit');
   $('#hlyr').addEventListener('mouseup', e => { if (e.button === 2) flow.send('openFix', P.fixSelection(e.target)); });
 
