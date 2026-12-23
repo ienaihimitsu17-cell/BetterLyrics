@@ -61,6 +61,36 @@
     mix-blend-mode: screen; }
   body.covered #bg .flowing { animation-play-state: paused; }
   .pulse.active { will-change: opacity, transform; }
+
+  /* ---- 재생 조작: the pointer reaches this page through Flow (DesktopPointer), only over the desktop ---- */
+  .actl { display: flex; align-items: center; gap: 10px; margin-top: 18px; opacity: 0; transform: translateY(6px);
+    transition: opacity .22s ease, transform .34s var(--spring); pointer-events: none; }
+  body.hover .actl { opacity: 1; transform: none; pointer-events: auto; }
+  .actl button { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    color: rgba(255,255,255,.88); transition: background .15s ease, transform .18s var(--spring), color .15s ease; }
+  .actl button.hov { background: rgba(255,255,255,.12); color: #fff; }
+  .actl button.press { transform: scale(.9); }
+  .actl .play { width: 54px; height: 54px; background: #fff; color: #1B1220; box-shadow: 0 8px 20px rgba(0,0,0,.3); }
+  .actl .play.hov { background: #fff; color: #1B1220; transform: scale(1.05); }
+  .actl .play.press { transform: scale(.94); }
+  .actl [data-like].liked { color: #FF7A9A; }
+  .actl .grow { flex: 1; }
+  .actl .volbar { width: 96px; flex: none; }
+  .actl .outbtn { width: 40px; height: 40px; max-width: none; padding: 0; justify-content: center; border-radius: 50%; }
+  .actl .outbtn span, .actl .outbtn .ochev { display: none; }
+  .actl .outbtn.hov { background: rgba(255,255,255,.12); }
+  .progress .bar.seek.hov { height: 6px; }
+  body.hover .progress .bar.seek { cursor: default; }
+  /* cover hidden: no left column, the bar and buttons sit under the lyrics */
+  .dock { display: none; position: absolute; z-index: 2; left: 50%; bottom: 6vh; transform: translateX(-50%); width: min(620px, 56vw); }
+  body[data-cover="hidden"] .dock { display: block; }
+  .dock .actl { justify-content: center; }
+  .dock .actl .grow { flex: 0 0 18px; }
+  @media (aspect-ratio < 1/1) {
+    .actl { justify-content: center; margin-top: 1.6vh; }
+    .actl .grow { flex: 0 0 10px; }
+    .actl .volbar { width: 70px; }
+  }
 </style>
 </head>
 <body data-cover="cover">
@@ -71,14 +101,26 @@
     <div class="art" id="art"></div>
     <div class="clock"><b id="clk">0:00</b><span id="date"></span></div>
     <div class="meta"><b id="title">재생 중인 곡 없음</b><span id="artist">Pear에서 노래를 틀어 보세요</span></div>
-    <div class="progress"><span class="pcur">0:00</span><div class="bar"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
+    <div class="progress" id="prog"><span class="pcur">0:00</span><div class="bar seek" role="slider" aria-label="재생 위치"><div class="pfill"></div></div><span class="pdur">0:00</span></div>
+    <div class="actl" id="actl">
+      <button data-like data-size="19"></button>
+      <button data-prev data-size="21"></button>
+      <button class="play" data-play data-size="22"></button>
+      <button data-next data-size="21"></button>
+      <span class="grow"></span>
+      <button class="volicon" data-mute data-size="18" aria-label="음소거"></button>
+      <div class="bar volbar" role="slider" aria-label="음량"><div class="vfill"></div></div>
+      <button class="outbtn" id="outBtn"></button>
+    </div>
   </div>
   <div class="right"><div class="stack big" id="lyr"></div></div>
 </div>
+<div class="dock" id="dock"></div>
 <script src="flow.js"></script>
 <script src="player.js"></script>
 <script src="lyrics.js"></script>
 <script src="mood.js"></script>
+<script src="output.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -193,6 +235,136 @@
   });
   stage.addEventListener('animationend', e => { if (e.target === stage) stage.classList.remove('intro'); });
   flow.on('intro', () => { stage.classList.add('ready', 'intro'); });
+
+  // ---------- 재생 조작 (앨범 아래) ----------
+  // This page sits behind the desktop icons, so it gets no mouse input of its own. Flow watches the pointer
+  // over the desktop and sends it here ('pointer'): moving over the cover side shows the buttons, a press on
+  // a button or bar is handled as a click or a drag. The page tells Flow where those parts are ('stageHot').
+  const actl = $('actl'), prog = $('prog'), left = document.querySelector('.left'), dock = $('dock');
+  P.bind(actl);
+  P.bind(prog);
+  FlowOutput.mount($('outBtn'), { compact: true });
+  let shown = false, inside = false, hideTimer = 0, downEl = null, hovEl = null, hotFrame = 0;
+
+  // Cover hidden: there is no left column, so the bar and buttons move under the lyrics.
+  const place = () => {
+    const hidden = document.body.dataset.cover === 'hidden';
+    const home = hidden ? dock : left;
+    if (prog.parentNode !== home) { home.appendChild(prog); home.appendChild(actl); }
+    reportHot();
+  };
+
+  const box = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+  const grow = (r, by) => [r[0] - by, r[1] - by, r[2] + by * 2, r[3] + by * 2];
+  function reportHot() {
+    cancelAnimationFrame(hotFrame);
+    hotFrame = requestAnimationFrame(() => {
+      if (!P.visible || P.covered) { flow.send('stageHot', { zones: [], hot: [] }); return; }
+      const area = document.body.dataset.cover === 'hidden' ? dock : left;
+      const zones = area.getClientRects().length ? [grow(box(area), 28)] : [];
+      const hot = [];
+      if (shown) {
+        actl.querySelectorAll('button, .volbar').forEach(el => {
+          // not what can't be seen (the volume bar is hidden while Windows' volume is used)
+          if (el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden') hot.push(grow(box(el), el.matches('.volbar') ? 10 : 2));
+        });
+        const bar = prog.querySelector('.seek');
+        if (bar.getClientRects().length) hot.push(grow(box(bar), 10));
+        const pop = document.querySelector('.opop');
+        if (pop) { hot.push(grow(box(pop), 2)); zones.push(grow(box(pop), 12)); }
+      }
+      flow.send('stageHot', { zones, hot });
+    });
+  }
+
+  function show() {
+    clearTimeout(hideTimer);
+    if (shown) return;
+    shown = true;
+    document.body.classList.add('hover');
+    setTimeout(reportHot, 60); // once the row has its place
+  }
+  function hide() {
+    clearTimeout(hideTimer);
+    if (!shown || downEl) return;
+    shown = false;
+    document.body.classList.remove('hover');
+    setHov(null);
+    FlowOutput.close();
+    reportHot();
+  }
+  const later = ms => { clearTimeout(hideTimer); hideTimer = setTimeout(hide, ms); };
+  function setHov(el) {
+    if (hovEl === el) return;
+    hovEl?.classList.remove('hov');
+    hovEl = el;
+    el?.classList.add('hov');
+  }
+  // The bars are thin: a press a few px above or below still means the bar (Flow counts 10 px around it).
+  const target = (x, y) => document.elementFromPoint(x, y)?.closest('button, .seek, .volbar') ||
+    [prog.querySelector('.seek'), actl.querySelector('.volbar')].find(b => {
+      const r = b.getBoundingClientRect();
+      return r.width && x >= r.left && x <= r.right && y >= r.top - 10 && y <= r.bottom + 10;
+    }) || null;
+  // A press that won't get its release (the wallpaper got covered, the pointer went away): undo it.
+  function cancelPress() {
+    const el = downEl;
+    downEl = null;
+    if (!el) return;
+    if (el.matches('.seek, .volbar')) window.dispatchEvent(new Event('pointercancel'));
+    else el.classList.remove('press');
+  }
+  const mouse = (type, x, y, on = window) => on.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === 'mouseup' ? 0 : 1 }));
+
+  flow.on('pointer', m => {
+    const { kind, x, y } = m;
+    if (kind === 'leave') { inside = false; setHov(null); later(2200); return; }
+    if (kind === 'cancel') { cancelPress(); later(2200); return; }
+    if (kind === 'wheel') {
+      show();
+      const pop = document.elementFromPoint(x, y)?.closest('.opop');
+      if (pop) pop.scrollTop -= m.d; // over the device list: scroll it
+      else P.volumeBy(m.d > 0 ? 5 : -5);
+      if (!inside) later(2200);
+      return;
+    }
+    inside = true;
+    show();
+    if (kind === 'move') { setHov(target(x, y)); return; }
+    if (kind === 'down') {
+      const el = target(x, y);
+      cancelPress(); // one left over (its release never came)
+      document.elementFromPoint(x, y)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y })); // closes the device list when outside it
+      downEl = el;
+      if (!el) return;
+      if (el.matches('.seek, .volbar')) mouse('mousedown', x, y, el);
+      else el.classList.add('press');
+      return;
+    }
+    if (kind === 'drag') { if (downEl?.matches('.seek, .volbar')) mouse('mousemove', x, y); else setHov(target(x, y)); return; }
+    if (kind === 'up') {
+      const el = downEl;
+      downEl = null;
+      if (!el) return;
+      if (el.matches('.seek, .volbar')) mouse('mouseup', x, y);
+      else {
+        el.classList.remove('press');
+        if (target(x, y) === el) el.click();
+      }
+      setTimeout(reportHot, 30); // a click can open or close the device list
+    }
+  });
+  // the device list opening or closing changes what can be pressed
+  new MutationObserver(() => reportHot()).observe(document.body, { childList: true });
+  flow.on('stageActivity', m => { if (m.covered) { cancelPress(); hide(); } reportHot(); });
+  P.on('visible', m => { if (!m.value) { cancelPress(); hide(); } reportHot(); });
+  // measure again once the row (or the device list) has finished moving into place
+  actl.addEventListener('transitionend', e => { if (e.target === actl) reportHot(); });
+  document.addEventListener('animationend', e => { if (e.target.closest?.('.opop')) reportHot(); });
+  P.on('song', () => reportHot());
+  P.on('theme', () => place());
+  window.addEventListener('resize', reportHot);
+  place();
 
   if (flow.demo) {
     const q = new URLSearchParams(location.search);

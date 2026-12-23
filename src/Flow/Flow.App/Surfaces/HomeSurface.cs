@@ -35,6 +35,7 @@ internal sealed class HomeSurface : WebSurface
     {
         EnsurePlacement();
         if (_launching) { SetShape(null); _launching = false; }
+        _app.PushUpdateTo(this);
     }
 
     public void EnsurePlacement()

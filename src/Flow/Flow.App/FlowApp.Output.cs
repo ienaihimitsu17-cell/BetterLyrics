@@ -102,6 +102,7 @@ internal sealed partial class FlowApp
         var state = OutputState();
         if (_panel is { Presented: true }) _panel.Post(state);
         if (_settings is { Presented: true }) _settings.Post(state);
+        if (_stage is { IsShown: true, IsReady: true }) _stage.Post(state);
     }
 
     /// <summary>A screen with the picker became visible: refresh the list. When the picker itself opens

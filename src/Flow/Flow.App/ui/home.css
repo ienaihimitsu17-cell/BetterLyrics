@@ -303,3 +303,40 @@ body.light .playall { background: #24161F; color: #fff; }
 body.light .left::-webkit-scrollbar-thumb, body.light .slist::-webkit-scrollbar-thumb, body.light .shelf .row::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
 body.light .skel { background-image: linear-gradient(100deg, rgba(36,22,31,.05) 30%, rgba(36,22,31,.1) 50%, rgba(36,22,31,.05) 70%); }
 body.light .srow.now b { color: #ac4226; }
+
+/* ---- 업데이트 알림: a speech bubble under the gear when a new version is downloaded ---- */
+.updpop { position: absolute; top: 84px; right: 22px; z-index: 40; width: 320px; padding: 16px; border-radius: 18px; box-sizing: border-box;
+  background: #1E1626; color: var(--text); box-shadow: 0 18px 44px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.12);
+  transform-origin: calc(100% - 108px) 0; animation: updIn .34s var(--spring) both; }
+.updpop.out { animation: updOut .16s ease-in both; }
+@keyframes updIn { from { opacity: 0; transform: translateY(-6px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes updOut { to { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.updpop::before { content: ''; position: absolute; top: -6px; right: 102px; width: 12px; height: 12px; transform: rotate(45deg);
+  background: inherit; box-shadow: -1px -1px 0 rgba(255,255,255,.12); }
+.updtop { display: flex; gap: 12px; align-items: flex-start; padding-right: 18px; }
+.updic { width: 38px; height: 38px; border-radius: 11px; flex: none; display: grid; place-items: center;
+  background: linear-gradient(180deg, #FF8A68, #F2694B); box-shadow: 0 6px 14px rgba(242,105,75,.35); }
+.updtop b { display: block; font-size: 14.5px; }
+.updtop span { display: block; font-size: 12px; color: var(--sub); margin-top: 3px; line-height: 1.45; }
+.updpop ul { margin: 10px 0 0 50px; padding: 0 0 0 14px; font-size: 12px; color: var(--sub); line-height: 1.65; }
+.updpop ul:empty { display: none; }
+.updbtns { display: flex; gap: 8px; margin-top: 14px; }
+.updbtns button { flex: 1; height: 34px; border-radius: 10px; font-size: 12.5px; font-weight: 800; transition: transform .15s var(--spring), filter .15s ease; }
+.updbtns button:active { transform: scale(.97); }
+.updgo { background: #FF7A59; color: #2A1020; }
+.updgo:hover { filter: brightness(1.06); }
+.updgo:disabled { opacity: .7; }
+.updlater { background: rgba(255,255,255,.09); color: var(--text); }
+.updlater:hover { background: rgba(255,255,255,.14); }
+.updx { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); }
+.updx:hover { background: rgba(255,255,255,.08); color: var(--text); }
+.iconbtn.hasupd { position: relative; }
+.iconbtn.hasupd::after { content: ''; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #FF7A59;
+  box-shadow: 0 0 0 2px rgba(30,22,38,1); }
+body.light .updpop { background: #FFFBF8; box-shadow: 0 18px 44px rgba(60,30,50,.22), inset 0 0 0 1px rgba(36,22,31,.10); }
+body.light .updpop::before { box-shadow: -1px -1px 0 rgba(36,22,31,.10); }
+body.light .updlater { background: rgba(36,22,31,.07); }
+body.light .updlater:hover { background: rgba(36,22,31,.11); }
+body.light .updx:hover { background: rgba(36,22,31,.06); }
+body.light .iconbtn.hasupd::after { box-shadow: 0 0 0 2px #fff; }
+@media (prefers-reduced-motion: reduce) { .updpop, .updpop.out { animation: none; } }

@@ -1058,6 +1058,67 @@ internal sealed class StageSurface : WebSurface
 
     public StageSurface(FlowApp app) : base("stage.html", new SurfaceOptions { NoActivate = true }) => _app = app;
 
+    // ---- the controls under the cover (the page can't get mouse input itself: see DesktopPointer) ----
+    double[][] _zones = [], _hot = [];
+    bool _interactive = true;
+
+    /// <summary>Off while the wallpaper is covered (a game, a maximized window): nothing to point at.</summary>
+    public bool Interactive
+    {
+        get => _interactive;
+        set { if (_interactive == value) return; _interactive = value; ApplyPointer(); }
+    }
+
+    void ApplyPointer()
+    {
+        if (!IsShown || !_interactive || _zones.Length == 0) { DesktopPointer.Clear(); return; }
+        DesktopPointer.SetTarget(Hwnd, WindowRect(), CssScale, _zones, _hot, _hot.Length > 0 ? _icons : null);
+        // Buttons just appeared: where are the desktop icons now? (a press on an icon stays the icon's)
+        if (_hot.Length > 0 && System.Environment.TickCount64 - _iconsAt > 3000 && !_readingIcons) _ = ReadIconsAsync();
+    }
+
+    Native.RECT[] _icons = [];
+    long _iconsAt = -10_000;
+    bool _readingIcons;
+
+    async Task ReadIconsAsync()
+    {
+        _readingIcons = true;
+        try
+        {
+            var icons = await Task.Run(DesktopPointer.IconRects);
+            _icons = icons;
+            _iconsAt = System.Environment.TickCount64;
+            if (IsShown && _hot.Length > 0) DesktopPointer.SetTarget(Hwnd, WindowRect(), CssScale, _zones, _hot, _icons);
+        }
+        catch (Exception ex) { Log.Write($"A: desktop icons unreadable: {ex.Message}"); }
+        finally { _readingIcons = false; }
+    }
+
+    /// <summary>Pointer over the desktop (FlowApp forwards DesktopPointer's events to the current stage).</summary>
+    public void OnPointer(DesktopPointer.Kind kind, double x, double y, int delta)
+    {
+        if (!IsShown) return;
+        Post(new { type = "pointer", kind = kind.ToString().ToLowerInvariant(), x = Math.Round(x, 1), y = Math.Round(y, 1), d = delta });
+    }
+
+    static double[][] Rects(JsonElement msg, string name)
+    {
+        if (!msg.TryGetProperty(name, out var list) || list.ValueKind != JsonValueKind.Array) return [];
+        var rects = new List<double[]>();
+        foreach (var r in list.EnumerateArray())
+        {
+            if (r.ValueKind != JsonValueKind.Array || r.GetArrayLength() != 4) continue;
+            var v = r.EnumerateArray().Select(e => e.TryGetDouble(out var d) && double.IsFinite(d) ? d : double.NaN).ToArray();
+            if (v.All(double.IsFinite)) rects.Add(v);
+            if (rects.Count >= 32) break;
+        }
+        return rects.ToArray();
+    }
+
+    protected override void OnBoundsChanged() => ApplyPointer();
+    protected override void OnHidden() => DesktopPointer.Clear();
+
     public void ShowOn(Screen screen)
     {
         if (IsShown && _placed == screen && _generation == Screens.Generation &&
@@ -1077,7 +1138,17 @@ internal sealed class StageSurface : WebSurface
         }
     }
 
-    protected override void OnMessage(string type, JsonElement msg) => _app.HandlePlayback(type, msg);
+    protected override void OnMessage(string type, JsonElement msg)
+    {
+        if (type == "stageHot")
+        {
+            _zones = Rects(msg, "zones");
+            _hot = Rects(msg, "hot");
+            ApplyPointer();
+            return;
+        }
+        _app.HandlePlayback(type, msg);
+    }
 }
 
 // ====================================================================== 모드 메뉴

@@ -41,6 +41,8 @@ internal sealed partial class FlowApp
             case "accountLogin": _ = StartLoginAsync(msg.TryGetProperty("choose", out var ch) && ch.ValueKind == JsonValueKind.True); return true;
             case "accountLogout": _ = SignOutAsync(); return true;
             case "accountCancel": CancelLogin(); return true;
+            case "updateNow": UpdateNow(); return true;
+            case "updateLater": UpdateLater(msg.TryGetProperty("version", out var uv) && uv.ValueKind == JsonValueKind.String ? uv.GetString() : null); return true;
             case "showWidget": ShowWidget(); return true;
         }
         return false;

@@ -69,9 +69,24 @@ internal static class Updater
         catch (Exception) { }
     }
 
-    public sealed record Release(Version Version, string Url, long Size, string? Sha256);
+    public sealed record Release(Version Version, string Url, long Size, string? Sha256, string[]? Notes = null);
 
-    sealed record Pending(string Version, string Path, string Sha256, int Attempts);
+    sealed record Pending(string Version, string Path, string Sha256, int Attempts, string[]? Notes = null);
+
+    /// <summary>What changed, for people: the "- " lines of the release text (release-notes.txt), at most 3.</summary>
+    internal static string[] NotesOf(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return [];
+        return body.Replace("\r", "").Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.StartsWith("- ", StringComparison.Ordinal) && l.Length > 2)
+            .Select(l => l[2..].Trim())
+            .Select(l => l.Length > 60 ? l[..(char.IsHighSurrogate(l[58]) ? 58 : 59)] + "…" : l)
+            .Take(3).ToArray();
+    }
+
+    /// <summary>The change notes of the downloaded update, if any.</summary>
+    public static string[] ReadyNotes() => Ready() != null ? ReadPending()?.Notes ?? [] : [];
 
     internal static Version? ParseTag(string? tag)
     {
@@ -111,7 +126,7 @@ internal static class Updater
                 var size = a.TryGetProperty("size", out var s) && s.TryGetInt64(out var len) ? len : 0;
                 var digest = a.TryGetProperty("digest", out var dg) && dg.ValueKind == JsonValueKind.String ? dg.GetString() : null;
                 var sha = digest != null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest[7..].ToLowerInvariant() : null;
-                best = new Release(version, url, size, sha);
+                best = new Release(version, url, size, sha, NotesOf(r.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String ? body.GetString() : null));
                 break;
             }
         }
@@ -152,7 +167,7 @@ internal static class Updater
             var sha = await HashAsync(tmp, ct);
             if (release.Sha256 != null && sha != release.Sha256) throw new InvalidDataException("SHA-256 mismatch");
             File.Move(tmp, path, overwrite: true);
-            FlowPaths.WriteAtomic(PendingFile, JsonSerializer.Serialize(new Pending(release.Version.ToString(), path, sha, 0)));
+            FlowPaths.WriteAtomic(PendingFile, JsonSerializer.Serialize(new Pending(release.Version.ToString(), path, sha, 0, release.Notes)));
             foreach (var old in Directory.GetFiles(Folder, "FlowSetup-*.exe"))
                 if (!string.Equals(old, path, StringComparison.OrdinalIgnoreCase)) TryDelete(old);
             Log.Write($"update: {release.Version} downloaded ({size / 1048576.0:N1} MB, sha256 {(release.Sha256 != null ? "verified" : "not published")})");

@@ -55,6 +55,8 @@ internal sealed partial class FlowApp
         var covered = _gameActive || _stage?.Display is { } display && Covered(display);
         var reactive = shown && !covered && S.StageReactive;
         if (shown) _stage!.Post(new { type = "stageActivity", covered, reactive });
+        // The controls under the cover only listen while the wallpaper can actually be seen and pointed at.
+        if (_stage != null) _stage.Interactive = shown && !covered;
         if (!reactive) { StopStageBeat(); return; }
         if (_meter != null && _monitor is { Failed: false }) return;
 

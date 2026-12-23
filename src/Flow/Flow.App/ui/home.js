@@ -218,7 +218,62 @@
     }
     if (e.key === 'Enter') playItem(items[Math.max(0, sel)]);
   });
+  // ---- 업데이트 알림 ----
+  // A downloaded update: a bubble under the gear when the menu opens (unless "다음에 켤 때" was chosen for that
+  // version), and a dot on the gear; with the dot, the gear opens the bubble again.
+  const upd = { ready: false, latest: null, dismissed: false, closedThisTime: false };
+  const gear = document.querySelector('[data-cmd="settings"]');
+  $('#updX').innerHTML = flow.icon('close', 12, 2, '닫기');
+  function showUpdate() {
+    const pop = $('#updpop');
+    $('#updTitle').textContent = `새 버전 ${upd.latest}이 준비됐어요`;
+    pop.classList.remove('out');
+    pop.hidden = false;
+    $('#updGo').disabled = false;
+    $('#updGo').textContent = '지금 업데이트';
+  }
+  function hideUpdate() {
+    const pop = $('#updpop');
+    if (pop.hidden || pop.classList.contains('out')) return;
+    const done = () => { if (pop.classList.contains('out')) { pop.hidden = true; pop.classList.remove('out'); } };
+    pop.classList.add('out');
+    // With Windows animations off there is no animation (and no animationend): close at once.
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !pop.getAnimations().length) { done(); return; }
+    pop.addEventListener('animationend', done, { once: true });
+    setTimeout(done, 300);
+  }
+  flow.on('update', m => {
+    const was = upd.ready && upd.latest;
+    upd.ready = m.state === 'ready' && !!m.latest;
+    upd.latest = m.latest;
+    upd.dismissed = !!m.dismissed;
+    gear.classList.toggle('hasupd', upd.ready);
+    gear.setAttribute('aria-label', upd.ready ? `설정 · 새 버전 ${m.latest} 준비됨` : '설정');
+    $('#updNotes').innerHTML = (m.notes || []).map(n => `<li>${flow.esc(n)}</li>`).join('');
+    // an answer from Flow: "지금 업데이트" can be pressed again (e.g. it had to wait for the music app)
+    $('#updGo').disabled = false;
+    $('#updGo').textContent = '지금 업데이트';
+    if (!upd.ready) { $('#updpop').hidden = true; return; }
+    if (was !== upd.latest) upd.closedThisTime = false;
+    if (!upd.dismissed && !upd.closedThisTime && P.visible) showUpdate();
+  });
+  P.on('visible', m => {
+    if (!m.value) { upd.closedThisTime = false; $('#updpop').hidden = true; }
+    else if (upd.ready && !upd.dismissed && !upd.closedThisTime) setTimeout(() => { if (P.visible && upd.ready) showUpdate(); }, 450); // after the window has arrived
+  });
+  $('#updX').addEventListener('click', () => { upd.closedThisTime = true; hideUpdate(); });
+  $('#updLater').addEventListener('click', () => { upd.closedThisTime = true; hideUpdate(); flow.send('updateLater', { version: upd.latest }); });
+  $('#updGo').addEventListener('click', () => {
+    $('#updGo').disabled = true;
+    $('#updGo').textContent = '바꾸는 중…';
+    flow.send('updateNow');
+  });
+  document.addEventListener('pointerdown', e => {
+    if (!$('#updpop').hidden && !e.target.closest('#updpop, [data-cmd="settings"]')) { upd.closedThisTime = true; hideUpdate(); }
+  });
+
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('#updpop').hidden) { e.preventDefault(); upd.closedThisTime = true; hideUpdate(); return; }
     if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); }
     else if (e.key === 'Escape' && document.activeElement !== q) { if (navHistory.current.query) closeResults(); else if (list) closeList(); else flow.send('close'); }
   });
@@ -329,7 +384,7 @@
     const b = e.target.closest('button[data-cmd]');
     if (b) {
       const cmd = b.dataset.cmd;
-      if (cmd === 'settings') flow.send('openSettings', { page: 'general' });
+      if (cmd === 'settings') { if (upd.ready && $('#updpop').hidden) showUpdate(); else flow.send('openSettings', { page: 'general' }); }
       else if (cmd === 'lyricsWindow') flow.send('openLyricsWindow');
       else if (cmd === 'panel') flow.send('openPanel');
       else flow.send(cmd); // close, minimize

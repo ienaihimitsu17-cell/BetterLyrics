@@ -22,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 100 # enough history to tell whether release-notes.txt changed since the last release
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -68,7 +70,16 @@ jobs:
           $setup = (Get-ChildItem out -Filter "FlowSetup-*.exe" | Select-Object -First 1).FullName
           # A stable name too, so https://github.com/<repo>/releases/latest/download/FlowSetup.exe always works.
           Copy-Item $setup out/FlowSetup.exe
-          $notes = "Flow $version`n`n$(git log -1 --pretty=%s)`n`n설치: FlowSetup.exe를 받아 실행하세요. 설치된 Flow는 새 버전을 스스로 받아요."
+          # What changed, for people (shown in Flow's update bubble: the "- " lines of src/Flow/release-notes.txt).
+          # Only when the notes were edited since the previous Flow release (otherwise every build would repeat them).
+          $changes = ""
+          $previous = ""
+          try { $previous = gh release view --repo "${{ github.repository }}" --json publishedAt --jq .publishedAt 2>$null } catch { }
+          $edited = git log -1 --format=%cI -- src/Flow/release-notes.txt
+          if ((Test-Path src/Flow/release-notes.txt) -and $edited -and (-not $previous -or ([datetime]$edited -gt [datetime]$previous))) {
+            $changes = (Get-Content src/Flow/release-notes.txt -Encoding utf8 | Where-Object { $_ -like '- *' } | Select-Object -First 3) -join "`n"
+          }
+          $notes = "Flow $version`n`n$changes`n`n커밋: $(git log -1 --pretty=%s)`n`n설치: FlowSetup.exe를 받아 실행하세요. 설치된 Flow는 새 버전을 스스로 받아요."
           # A re-run of a run that already published: nothing to do.
           $exists = $false
           try { gh release view $tag --repo "${{ github.repository }}" *> $null; $exists = ($LASTEXITCODE -eq 0) } catch { }

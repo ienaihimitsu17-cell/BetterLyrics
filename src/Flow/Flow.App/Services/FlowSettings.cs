@@ -62,6 +62,8 @@ internal sealed class FlowSettings
     /// <summary>"Follow Windows" was chosen while Pear was closed: Windows still has the old per-app device
     /// for Pear and it is cleared when Pear next starts (kept across restarts of Flow).</summary>
     public bool MusicOutputPendingClear { get; set; }
+    /// <summary>The update version whose main-menu popover was answered with "다음에 켤 때".</summary>
+    public string? UpdateDismissed { get; set; }
     /// <summary>Last confirmed user setting. Never sent automatically on startup.</summary>
     public int? LastVolume { get; set; }
     public SessionLimit? PearSessionLimit { get; set; }
