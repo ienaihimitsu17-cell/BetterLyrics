@@ -128,7 +128,8 @@
   });
 
   // ---- lyrics (same engine as the widget) ----
-  const lyrics = P.addEngine(new flow.Lyrics($('#hlyr'), { size: 25, before: 1, after: 0, dim: .56, above: [.55], below: [], align: 'top', gap: 5, minFit: .7, extra: false, seek: true }));
+  // Two lines: the line being sung, then the one coming next (reading ahead, like a karaoke screen).
+  const lyrics = P.addEngine(new flow.Lyrics($('#hlyr'), { size: 25, before: 0, after: 1, dim: .56, above: [], below: [.55], align: 'top', gap: 5, minFit: .7, extra: false, seek: true }));
   $('#hlyr').classList.add('lyr-hit');
   $('#hlyr').addEventListener('mouseup', e => { if (e.button === 2) flow.send('openFix', P.fixSelection(e.target)); });
 
