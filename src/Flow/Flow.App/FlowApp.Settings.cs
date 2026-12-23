@@ -105,6 +105,7 @@ internal sealed partial class FlowApp
         node.Remove("bLook");
         node["workMonitor"] = Screens.ByDevice(S.WorkMonitor)?.Id ?? "";
         node["gameMonitor"] = Screens.ByDevice(S.GameMonitor)?.Id ?? "";
+        node["islandMonitor"] = S.IslandAll ? "all" : Screens.ByDevice(S.IslandMonitor)?.Id ?? "";
         var assignments = S.ModeMonitors.Where(kv => Screens.ByDevice(kv.Value) != null).ToDictionary();
         node["widgetMonitor"] = WidgetScreen.Id;
         node["stripMonitor"] = assignments.GetValueOrDefault("B") ?? work.Id;
@@ -131,7 +132,7 @@ internal sealed partial class FlowApp
         if (withPearStatus)
         {
             _ = PushPearStatusAsync(to);
-            if (to == _settings) { to.Post(UpdateStatus()); to.Post(PearUpdateStatus()); }
+            if (to == _settings) { to.Post(UpdateStatus()); to.Post(PearUpdateStatus()); CheckUpdatesSoon(); }
             _ = RefreshAccountAsync();
         }
     }
@@ -197,6 +198,12 @@ internal sealed partial class FlowApp
             case "hideWhenPaused": S.HideWhenPaused = B(); S.PauseHideChosen = true; break;
             case "songToast": S.SongToast = B(); break;
             case "islandOn": SetIsland(B()); break;
+            case "islandMonitor":
+                var where = Str();
+                S.IslandAll = where == "all";
+                if (!S.IslandAll) S.IslandMonitor = Screens.ByDevice(where)?.Id ?? "";
+                Arrange();
+                break;
             case "stripOn": SetStrip(B()); break;
             case "widgetOn": S.WidgetOn = B(); S.WidgetClosed = false; FlowSettings.Save(); Arrange(); PushModes(); break;
             case "mediaFlyout": S.MediaFlyout = B(); if (S.MediaFlyout) { MediaKeys.Start(); Audio.WatchSpeakerVolume(); } else MediaKeys.Stop(); break;

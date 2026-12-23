@@ -11,7 +11,7 @@ internal sealed partial class FlowApp
     readonly HashSet<Type> _waiting = [];
 
     IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _panel, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow, _island, _ctx, _capEdit }
-        .Concat(_pickers)
+        .Concat(_pickers).Concat(_islandCopies)
         .Where(s => s is { IsClosed: false }).Cast<WebSurface>();
 
     // Prewarm and user commands use the same factories. Keep the instance we
@@ -69,7 +69,7 @@ internal sealed partial class FlowApp
     {
         if (_quitting) return;
         if (!lost.Initialized && lost.WasShown &&
-            lost is WidgetSurface or StripSurface or StageSurface or IslandSurface or CaptionSurface or HomeSurface)
+            lost is WidgetSurface or StripSurface or StageSurface or IslandSurface { Copy: false } or CaptionSurface or HomeSurface)
             _ = RetryStartAsync(lost.GetType(), () => ReplaceLost(lost));
         else ReplaceLost(lost);
     }
@@ -118,6 +118,11 @@ internal sealed partial class FlowApp
                 _panel = null;
                 if (lost.WasShown) TogglePanel(tab);
             }
+            else if (lost is IslandSurface copy && _islandCopies.Remove(copy))
+            {
+                if (!copy.Initialized) _islandCopyFailures++;
+                Arrange();
+            }
             else if (lost is PickerSurface picker && _pickers.Remove(picker) && _picking != null)
                 MonitorPicked(null, false);
 
@@ -156,6 +161,7 @@ internal sealed partial class FlowApp
         Release(ref _ctx, 1);
         Release(ref _capEdit, 1);
         if (!S.IslandOn) Release(ref _island, 1);
+        ReleaseIslandCopies(s => Idle(s, 1));
         if (_picking == null)
         {
             for (var i = _pickers.Count - 1; i >= 0; i--)
@@ -248,6 +254,20 @@ internal sealed partial class FlowApp
             if (lyrics is { Minimized: true }) lyrics.BringToFront();
             if (panel.Minimized) panel.BringToFront();
             panel.Open(tab, lyrics, from);
+            LyricsWindowShown?.PanelShown(panel.IsShown);
+        }
+        catch (Exception ex) { Log.Write($"panel failed: {ex.Message}"); }
+    }
+
+    /// <summary>A's desktop controls: open the panel on that monitor, or close it if it is already there.</summary>
+    public async void TogglePanelOn(Screen screen)
+    {
+        try
+        {
+            if (await ReadyAsync(Panel) is not { } panel) return;
+            if (panel.IsShown && !panel.Minimized && Screens.Of(panel.Hwnd).Id == screen.Id) { panel.Hide(); return; }
+            if (panel.Minimized) panel.BringToFront();
+            panel.OpenOn(screen, "now");
             LyricsWindowShown?.PanelShown(panel.IsShown);
         }
         catch (Exception ex) { Log.Write($"panel failed: {ex.Message}"); }

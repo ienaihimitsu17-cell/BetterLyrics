@@ -13,7 +13,8 @@
 
   // ---------- icons ----------
   $('homeBtn').innerHTML = flow.icon('home', 12, 2.4, '메인 메뉴') + '메인 메뉴';
-  $('panelBtn').innerHTML = flow.icon('layers', 12, 2.4, '음악 패널') + '음악';
+  $('panelBtn').innerHTML = flow.icon('search', 12, 2.4, '음악 패널') + '음악';
+  $('panBtn2').innerHTML = flow.icon('search', 15, 2.2, '음악 패널');
   $('menuBtn').innerHTML = flow.icon('dots', 14, 2.6, '메뉴');
   $('hideBtn').innerHTML = flow.icon('close', 12, 2.4, '숨기기');
   $('modesBtn').innerHTML = flow.icon('layers', 18, 2, '모드');
@@ -167,6 +168,7 @@
 
   $('homeBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('home'); });
   $('panelBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('cover'); });
+  $('panBtn2').addEventListener('click', e => { e.stopPropagation(); flow.send('cover'); });
   $('menuBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('menu'); });
   $('hideBtn').addEventListener('click', e => { e.stopPropagation(); flow.send('hide'); });
   const rectOf = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };

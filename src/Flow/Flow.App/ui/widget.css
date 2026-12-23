@@ -82,6 +82,10 @@
 .controls { display: flex; align-items: center; }
 .controls button:not(.play):hover { opacity: .75; }
 .vol { display: flex; gap: 8px; align-items: center; color: var(--sub); }
+.bottom .right { display: flex; align-items: center; gap: 10px; }
+.panbtn { width: 28px; height: 28px; border-radius: 14px; display: grid; place-items: center; flex: none; color: var(--sub); transition: background .15s ease, color .15s ease; }
+.panbtn:hover { background: rgba(255,255,255,.12); color: var(--text); }
+body.light .panbtn:hover, .card.light .panbtn:hover { background: rgba(36,22,31,.08); }
 .vol .bar { flex: none; }
 .vol.flash .vfill { background: var(--text); }
 

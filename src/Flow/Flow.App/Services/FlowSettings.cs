@@ -87,6 +87,8 @@ internal sealed class FlowSettings
     public double IslandY { get; set; }
     /// <summary>The monitor the island was dragged to ("" = the B monitor).</summary>
     public string IslandMonitor { get; set; } = "";
+    /// <summary>설정 › 섬을 띄울 모니터 › 모든 모니터: one island on every monitor (IslandMonitor holds the main one).</summary>
+    public bool IslandAll { get; set; }
     /// <summary>작업표시줄 가사 (B).</summary>
     public bool StripOn { get; set; } = true;
     /// <summary>미디어 키 · 소리 크기를 바꾸면 Flow의 작은 알림 (위쪽 가운데).</summary>

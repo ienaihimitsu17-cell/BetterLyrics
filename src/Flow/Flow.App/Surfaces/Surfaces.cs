@@ -455,6 +455,25 @@ internal sealed class PanelSurface : WebSurface
 
     static Screen MonitorOf(Native.RECT r) => Screens.At(r.Left + r.Width / 2, r.Top + r.Height / 2);
 
+    /// <summary>From A's desktop controls: the bottom-right corner of that monitor, at the panel's size.</summary>
+    public void OpenOn(Screen screen, string? tab)
+    {
+        Undock();
+        _waitingForRoom = null;
+        if (!IsShown || MonitorOf(WindowRect()).Id != screen.Id)
+        {
+            var sc = screen.Scale;
+            var work = screen.Work;
+            var w = Math.Min((int)Math.Round(_width * sc), work.Width);
+            var h = Math.Max(1, Math.Min((int)Math.Round(_height * sc), work.Height - (int)(24 * sc)));
+            var m = (int)Math.Round(16 * sc);
+            SetBounds(Placement.Fit(work, work.Right - w - m, work.Bottom - h - m, w, h));
+        }
+        if (tab != null) { _restoreTab = false; Tab = tab; Post(new { type = "tab", value = tab }); }
+        if (IsShown) _app.RefreshPanel(this);
+        Show();
+    }
+
     // A deliberate drop or resize fixes the leader. Fit the follower at
     // either edge (possibly on the next display), or float until it fits.
     static (Native.RECT Lyrics, Native.RECT Panel)? DockPlacement(LyricsWindowSurface lyrics,
@@ -894,6 +913,7 @@ internal sealed class PickerSurface : WebSurface
         switch (type)
         {
             case "pick": _app.MonitorPicked(Device, never); break;
+            case "pickDevice": _app.MonitorPicked(msg.TryGetProperty("device", out var d) ? d.GetString() : null, never); break;
             case "cancel": _app.MonitorPicked(null, never); break;
         }
     }
@@ -1007,10 +1027,14 @@ internal sealed class IslandSurface : WebSurface
     double _scale;
     public override double CssScale => _scale > 0 ? _scale : base.CssScale;
 
+    // Hidden: forget the monitor. A renderer reload while shown keeps it (copies and drags rely on it).
     protected override void OnInputReset()
     {
-        _on = null;
+        if (!IsShown) _on = null;
     }
+
+    /// <summary>One of the 모든 모니터 copies (not the main island).</summary>
+    public bool Copy { get; init; }
 
     protected override void OnShowing()
     {
@@ -1088,7 +1112,8 @@ internal sealed class IslandSurface : WebSurface
     {
         var rect = WindowRect();
         var (screen, fx, bottom, offY) = Read(rect, SnapDrop);
-        if (_app.Reserved(screen) && _on is { } home)
+        // 모든 모니터: each island keeps its own monitor; a drop only moves the spot, for all of them.
+        if (_on is { } home && (_app.Reserved(screen) || (S.IslandAll && screen.Id != home.Id)))
         {
             PlaceOn(home);
             return;
@@ -1096,7 +1121,7 @@ internal sealed class IslandSurface : WebSurface
         S.IslandX = fx;
         S.IslandBottom = bottom;
         S.IslandY = offY;
-        S.IslandMonitor = screen.Id;
+        if (!S.IslandAll) S.IslandMonitor = screen.Id;
         FlowSettings.Save();
         _on = screen;
         _scale = ScaleFor(screen);
@@ -1107,6 +1132,13 @@ internal sealed class IslandSurface : WebSurface
         else ResizeBrowser();
         Post(new { type = "anchor", bottom });
         GlideTo(Placement.At(tx, ty, w, h));
+        _app.IslandMoved(this);
+    }
+
+    /// <summary>Another island was moved: the same spot on this one's monitor.</summary>
+    public void Replace()
+    {
+        if (IsShown && _on != null && !MovingWindow) PlaceOn(_on);
     }
 
     /// <summary>The island as B's look (true) or only for flyouts (false).</summary>
@@ -1143,7 +1175,7 @@ internal sealed class IslandSurface : WebSurface
                 return;
             case "pearButton": _repairButton = IsShown && msg.TryGetProperty("on", out var button) && button.ValueKind == JsonValueKind.True; return;
             case "idle": if (!_persistent) HideNow(); return; // the flyout is over
-            case "cover": _app.TogglePanel(); return;
+            case "cover": if (Copy && _on != null) _app.TogglePanelOn(_on); else _app.TogglePanel(); return;
         }
         if (_app.HandlePlayback(type, msg)) return;
         _app.HandleCommon(type, msg);
@@ -1255,6 +1287,7 @@ internal sealed class StageSurface : WebSurface
             ApplyPointer();
             return;
         }
+        if (type == "openPanel") { if (_placed != null) _app.TogglePanelOn(_placed); return; }
         _app.HandlePlayback(type, msg);
     }
 }

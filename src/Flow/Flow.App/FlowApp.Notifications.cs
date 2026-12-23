@@ -17,7 +17,11 @@ internal sealed partial class FlowApp
         if (S.HiddenAll) return;
         if (await ReadyAsync(Island) is not { } isl || _captionOnly || S.HiddenAll || !Screens.Available) return;
         screen = FlyoutScreen();
-        if (!Reserved(screen) && (relevant == null || relevant())) isl.Flash(message, screen);
+        if (!Reserved(screen) && (relevant == null || relevant()))
+        {
+            isl.Flash(message, screen);
+            if (isl.Persistent) FlashCopies(message);
+        }
     }
 
     void OnMediaKey(MediaKeys.Key key)
@@ -100,7 +104,9 @@ internal sealed partial class FlowApp
                 if (island == null || track.QueueRevision != revision || !CanShowNext(track)) return;
                 var screen = FlyoutScreen();
                 if (!Screens.Available || Reserved(screen)) return;
-                island.Flash(new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 }, screen);
+                var next = new { type = "flash", kind = "next", title = n.Title, artist = n.Artist, image = n.Image, ms = 5000 };
+                island.Flash(next, screen);
+                if (island.Persistent) FlashCopies(next);
                 track.UpNextShown |= island.IsShown;
             }
             if (track.UpNextShown) Log.Write($"up next: {n.Title}");

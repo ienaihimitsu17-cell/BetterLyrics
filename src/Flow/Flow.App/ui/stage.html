@@ -14,7 +14,7 @@
   .stage.intro { animation: stIn 1.2s var(--spring) both; }
   @keyframes stIn { from { opacity: 0; transform: scale(1.03); filter: blur(14px); } to { opacity: 1; transform: none; filter: none; } }
 
-  .left { flex: none; width: 30vw; max-width: 520px; display: flex; flex-direction: column; gap: 26px; }
+  .left { position: relative; z-index: 2; flex: none; width: 30vw; max-width: 520px; display: flex; flex-direction: column; gap: 26px; }
   #art { width: 100%; aspect-ratio: 1; border-radius: 22px; background: linear-gradient(135deg, var(--p0), var(--p1) 60%, var(--p2)) center / cover;
     box-shadow: 0 40px 80px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08); transition: border-radius .4s ease; }
   body[data-cover="framed"] #art { border-radius: 4px; box-shadow: 0 0 0 14px #F4F0E8, 0 0 0 15px rgba(0,0,0,.2), 0 40px 80px rgba(0,0,0,.5); width: calc(100% - 28px); margin: 14px; }
@@ -75,7 +75,10 @@
   .actl .play.press { transform: scale(.94); }
   .actl [data-like].liked { color: #FF7A9A; }
   .actl .grow { flex: 1; }
-  .actl .volbar { width: 96px; flex: none; }
+  .actl .volbar { width: clamp(56px, 5vw, 96px); flex: none; }
+  /* a narrow column (small or high-scale monitors): the volume part goes to a second row */
+  .actl { flex-wrap: wrap; row-gap: 10px; }
+  .actl .vgrp { display: flex; align-items: center; gap: 10px; }
   .actl .outbtn { width: 40px; height: 40px; max-width: none; padding: 0; justify-content: center; border-radius: 50%; }
   .actl .outbtn span, .actl .outbtn .ochev { display: none; }
   .actl .outbtn.hov { background: rgba(255,255,255,.12); }
@@ -108,9 +111,12 @@
       <button class="play" data-play data-size="22"></button>
       <button data-next data-size="21"></button>
       <span class="grow"></span>
-      <button class="volicon" data-mute data-size="18" aria-label="음소거"></button>
-      <div class="bar volbar" role="slider" aria-label="음량"><div class="vfill"></div></div>
-      <button class="outbtn" id="outBtn"></button>
+      <div class="vgrp">
+        <button class="volicon" data-mute data-size="18" aria-label="음소거"></button>
+        <div class="bar volbar" role="slider" aria-label="음량"><div class="vfill"></div></div>
+        <button class="outbtn" id="outBtn"></button>
+        <button class="panbtn" id="panBtn" aria-label="음악 패널 (검색 · 대기열 · 내 음악)"></button>
+      </div>
     </div>
   </div>
   <div class="right"><div class="stack big" id="lyr"></div></div>
@@ -244,6 +250,9 @@
   P.bind(actl);
   P.bind(prog);
   FlowOutput.mount($('outBtn'), { compact: true });
+  // The same music panel the widget opens (search, queue, 내 음악), on this monitor.
+  $('panBtn').innerHTML = flow.icon('search', 18, 2.2);
+  $('panBtn').addEventListener('click', () => { FlowOutput.close(); flow.send('openPanel'); });
   let shown = false, inside = false, hideTimer = 0, downEl = null, hovEl = null, hotFrame = 0;
 
   // Cover hidden: there is no left column, so the bar and buttons move under the lyrics.
@@ -262,6 +271,7 @@
       if (!P.visible || P.covered) { flow.send('stageHot', { zones: [], hot: [] }); return; }
       const area = document.body.dataset.cover === 'hidden' ? dock : left;
       const zones = area.getClientRects().length ? [grow(box(area), 28)] : [];
+      if (actl.getClientRects().length) zones.push(grow(box(actl), 12)); // the row can reach past the column
       const hot = [];
       if (shown) {
         actl.querySelectorAll('button, .volbar').forEach(el => {

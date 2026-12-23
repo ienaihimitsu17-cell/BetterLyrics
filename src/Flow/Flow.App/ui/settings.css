@@ -303,3 +303,9 @@ body.light .accav.empty { background: rgba(36,22,31,.07); }
 body.light .cappos { border-top-color: rgba(36,22,31,.07); }
 body.light .cappos .btns button:not(.primary) { background: rgba(36,22,31,.07); }
 @media (prefers-reduced-motion: reduce) { .mon .cb { transition: none; } }
+
+/* 섬을 띄울 모니터: belongs to the 섬 row above it */
+.row.sub { padding-left: 16px; flex-wrap: wrap; }
+.row.sub > span:first-child { flex: 1 0 auto; }
+.row.sub.off { opacity: .45; }
+.row.sub .pills { flex-wrap: wrap; justify-content: flex-end; }

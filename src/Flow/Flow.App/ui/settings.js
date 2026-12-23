@@ -191,7 +191,7 @@
 
   // monitors
   const renderScreens = () => {
-    const key = JSON.stringify([data.monitors, data.work, data.game, S.modeMonitors, S.widgetMonitor, S.stripMonitor, S.workMonitor, S.gameMonitor]);
+    const key = JSON.stringify([data.monitors, data.work, data.game, S.modeMonitors, S.widgetMonitor, S.stripMonitor, S.workMonitor, S.gameMonitor, S.islandMonitor]);
     if (key === screensKey) return;
     screensKey = key;
     const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
@@ -211,6 +211,19 @@
     };
     pick($('#workPick'), 'workMonitor', 'workMonitor');
     pick($('#gamePick'), 'gameMonitor', 'gameMonitor');
+    // 섬: 위젯 따라가기 · one monitor · 모든 모니터
+    $('#islandWhere').hidden = mons.length < 2;
+    $('#islandWhere').classList.toggle('off', !S.islandOn);
+    const isl = S.islandMonitor || '';
+    const opts = [['', '위젯 따라가기'], ...mons.map((m, i) => [m.device, pos(i) + m.name]), ['all', '모든 모니터']];
+    $('#islandPick').innerHTML = opts.map(([v, n]) => `<button class="pill${isl === v ? ' on' : ''}" data-v="${flow.esc(v)}">${flow.esc(n)}</button>`).join('');
+    $('#islandPick').onclick = e => {
+      const b = e.target.closest('.pill');
+      if (!b) return;
+      $('#islandPick').querySelectorAll('.pill').forEach(x => x.classList.toggle('on', x === b));
+      S.islandMonitor = b.dataset.v;
+      send('islandMonitor', b.dataset.v);
+    };
   };
   $$('[data-step]').forEach(b => b.addEventListener('click', () => {
     const v = Math.max(1, Math.min(120, (S.idleMinutes || 5) + +b.dataset.step));

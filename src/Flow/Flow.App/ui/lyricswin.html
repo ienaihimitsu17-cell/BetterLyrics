@@ -116,7 +116,7 @@
   flow.mood($('bg'));
   P.bind(document);
   $('home').innerHTML = flow.icon('home', 16, 2);
-  $('panelBtn').innerHTML = flow.icon('layers', 14, 2.2) + '<span>음악</span>';
+  $('panelBtn').innerHTML = flow.icon('search', 14, 2.2) + '<span>음악</span>';
   $('panelBtn').addEventListener('click', () => flow.send('panel'));
   flow.on('panel', m => { $('panelBtn').classList.toggle('on', !!m.value); $('panelBtn').ariaLabel = m.value ? '음악 패널 닫기' : '음악 패널 (대기열 · 둘러보기 · 내 음악)'; });
   P.followAppearance();

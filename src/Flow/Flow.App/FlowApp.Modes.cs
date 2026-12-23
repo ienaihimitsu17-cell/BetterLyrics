@@ -119,17 +119,28 @@ internal sealed partial class FlowApp
                 "B" => ("B 작업형", "위젯 + 작업표시줄 가사"),
                 _ => ("C 게임형", "게임 화면 아래 자막 가사"),
             };
-            var sorted = screens.OrderBy(x => x.Bounds.Left).ToList();
+            var sorted = screens.OrderBy(x => x.Bounds.Left).ThenBy(x => x.Bounds.Top).ToList();
+            // The same names as 설정 › 모드·배치: side by side 왼쪽 · 가운데 · 오른쪽, else numbers.
+            var sideBySide = sorted.Zip(sorted.Skip(1)).All(p => p.First.Bounds.Right <= p.Second.Bounds.Left);
+            string Where(int i) => sorted.Count == 2 && !sideBySide
+                    ? (sorted[i].Bounds.Top == sorted.Min(s => s.Bounds.Top) ? "위쪽" : "아래쪽")
+                : !sideBySide || sorted.Count > 3 ? $"{i + 1}번째"
+                : i == 0 ? "왼쪽" : i == sorted.Count - 1 ? "오른쪽" : "가운데";
+            // The main monitor's card also lists them all (click one there instead of on its screen).
+            var main = sorted.FirstOrDefault(x => x.Primary) ?? sorted[0];
+            var list = sorted.Select((x, i) => new
+            {
+                device = x.Id, n = i + 1, where = Where(i), name = x.Name, size = $"{x.Bounds.Width}×{x.Bounds.Height}",
+                w = x.Bounds.Width, h = x.Bounds.Height, primary = x.Primary,
+            }).ToArray();
             for (var i = 0; i < sorted.Count; i++)
             {
                 var sc = sorted[i];
-                var where = sorted.Count != 2 ? $"{i + 1}번째 모니터"
-                    : sorted[0].Bounds.Right <= sorted[1].Bounds.Left ? (i == 0 ? "왼쪽 모니터" : "오른쪽 모니터")
-                    : sc.Bounds.Top == sorted.Min(s => s.Bounds.Top) ? "위쪽 모니터" : "아래쪽 모니터";
                 pickers[i].Open(sc, new
                 {
-                    type = "pick", mode, modeName = name, what, screen = sc.Name, where,
+                    type = "pick", mode, modeName = name, what, screen = sc.Name, where = Where(i) + " 모니터",
                     size = $"{sc.Bounds.Width}×{sc.Bounds.Height}", primary = sc.Primary, current = sc.Id == current,
+                    list = sc == main ? list : list[..0],
                 });
             }
             foreach (var p in pickers.Skip(sorted.Count)) p.HideNow();
@@ -198,10 +209,13 @@ internal sealed partial class FlowApp
 
         // 섬: its own switch, in every mode (alone in D); never over a full-screen game
         var islandScreen = FlyoutScreen();
+        // 모든 모니터: a game on the main island's monitor only moves the main one to a free monitor.
+        if (S.IslandAll && Reserved(islandScreen) && Screens.All().FirstOrDefault(m => !Reserved(m)) is { } freeIsland) islandScreen = freeIsland;
         var islandOn = !_captionOnly && S.IslandOn && !S.HiddenAll && !_touring && !Reserved(islandScreen);
         if (islandOn) Surface(ref _island, () => new IslandSurface(this), Arrange)?.SetPersistent(true, islandScreen);
         else if (_island is { Persistent: true } isl) { isl.SetPersistent(false, islandScreen); isl.HideNow(); }
         else if (_island is { IsShown: true } flash && (_captionOnly || flash.Display is { } on && Reserved(on))) flash.HideNow();
+        ArrangeIslandCopies(islandOn ? islandScreen : null);
 
         // Widget (B)
         var widgetOn = !hidden && desktop == "B" && (_touring || (S.WidgetOn && !S.WidgetClosed));

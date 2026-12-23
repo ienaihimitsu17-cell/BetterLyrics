@@ -21,15 +21,38 @@ internal sealed partial class FlowApp
             Updater.Cleanup();
             if (Updater.Ready() is { } ready) { _updateState = "ready"; _updateLatest = ready.ToString(); _updateNotes = Updater.ReadyNotes(); }
         }
-        // First look a little after start (not while Flow and Pear are busy starting), then every 6 hours.
-        // Pear is kept up to date also by a Flow that doesn't update itself (a local build).
-        _updateTimer = new System.Threading.Timer(_ => UiThread.Run(() =>
-        {
-            if (_quitting || !S.CheckUpdates) return;
-            if (Updater.Enabled) _ = CheckUpdateAsync(manual: false);
-            _ = CheckPearUpdateAsync(manual: false);
-        }), null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(6));
+        // First look a little after start (not while Flow and Pear are busy starting), then every hour,
+        // and when the main menu or settings open after a while. Pear is kept up to date also by a Flow
+        // that doesn't update itself (a local build).
+        _updateTimer = new System.Threading.Timer(_ => UiThread.Run(() => CheckUpdatesNow()),
+            null, TimeSpan.FromMinutes(2), TimeSpan.FromHours(1));
     }
+
+    DateTime _lastUpdateCheck = DateTime.MinValue;
+
+    void CheckUpdatesNow()
+    {
+        if (_quitting || !S.CheckUpdates) return;
+        _lastUpdateCheck = DateTime.UtcNow;
+        if (Updater.Enabled) _ = CheckUpdateAsync(manual: false);
+        _ = CheckPearUpdateAsync(manual: false);
+    }
+
+    /// <summary>The main menu or settings opened: look again if the last look is a while ago.</summary>
+    void CheckUpdatesSoon()
+    {
+        // Not while Flow is still starting (the timer's first look comes at 2 minutes).
+        if (DateTime.UtcNow - _lastUpdateCheck >= TimeSpan.FromMinutes(15) && _updatesStarted.Elapsed > TimeSpan.FromMinutes(2)) CheckUpdatesNow();
+    }
+
+    readonly System.Diagnostics.Stopwatch _updatesStarted = System.Diagnostics.Stopwatch.StartNew();
+
+    // A version whose download failed: automatic looks retry it after 6 h, then 24 h (a manual look at once).
+    string? _failedVersion;
+    int _failedTimes;
+    DateTime _failedAt;
+    bool RetryLater(Version v) => _failedVersion == v.ToString() &&
+        DateTime.UtcNow - _failedAt < TimeSpan.FromHours(_failedTimes >= 2 ? 24 : 6);
 
     object UpdateStatus() => new
     {
@@ -45,7 +68,11 @@ internal sealed partial class FlowApp
 
     string[] _updateNotes = [];
 
-    public void PushUpdateTo(WebSurface to) => to.Post(UpdateStatus());
+    public void PushUpdateTo(WebSurface to)
+    {
+        to.Post(UpdateStatus());
+        CheckUpdatesSoon();
+    }
 
     void PushUpdate()
     {
@@ -66,62 +93,104 @@ internal sealed partial class FlowApp
 
     async Task CheckUpdateAsync(bool manual)
     {
-        if (_updateState is "checking" or "downloading") return;
+        if (_updateBusy || _updateState is "checking" or "downloading")
+        {
+            if (manual) PushUpdate(); // already looking: the screen just shows where it is
+            return;
+        }
         if (!Updater.Enabled)
         {
             _updateState = "dev";
             PushUpdate();
             return;
         }
-        if (_updateState == "ready" && !manual) return;
+        // A downloaded update doesn't stop the look: a newer one replaces it. Meanwhile the menu
+        // keeps offering the one that is ready (no flicker of the update bubble).
+        var quiet = !manual && Updater.Ready() != null;
         _updateCts?.Cancel();
         var cts = _updateCts = new CancellationTokenSource();
-        _updateState = "checking";
-        PushUpdate();
+        _updateBusy = true;
+        if (!quiet)
+        {
+            _updateState = "checking";
+            PushUpdate();
+        }
         try
         {
             var release = await Updater.LatestAsync(cts.Token);
             if (_quitting) return;
             if (release == null || release.Version <= Updater.Current)
             {
-                _updateState = Updater.Ready() != null ? "ready" : "latest";
-                _updateLatest = release?.Version.ToString();
+                if (Updater.Ready() is { } waiting) KeepReady(waiting);
+                else { _updateState = "latest"; _updateLatest = release?.Version.ToString(); }
                 return;
             }
-            _updateLatest = release.Version.ToString();
-            _updateNotes = release.Notes ?? [];
-            if (Updater.Ready() == release.Version) { _updateState = "ready"; return; }
+            if (Updater.Ready() == release.Version) { KeepReady(release.Version); return; }
             // A version that failed to install twice waits for a manual check (or a newer version).
-            if (!manual && Updater.Skipped == release.Version) { _updateState = "installFailed"; return; }
+            if (!manual && Updater.Skipped == release.Version) { if (!quiet) _updateState = "installFailed"; return; }
             if (manual) Updater.Unskip();
-            _updateState = "downloading";
+            if (!manual && RetryLater(release.Version))
+            {
+                if (Updater.Ready() is { } waiting) KeepReady(waiting); else _updateState = "downloadFailed";
+                return;
+            }
+            if (!quiet)
+            {
+                _updateLatest = release.Version.ToString();
+                _updateState = "downloading";
+            }
             _updateProgress = 0;
-            PushUpdate();
+            if (!quiet) PushUpdate();
             var lastPush = 0.0;
             var progress = new Progress<double>(p =>
             {
                 _updateProgress = p;
-                if (p - lastPush >= 0.05 || p >= 1) { lastPush = p; PushUpdate(); }
+                if (!quiet && (p - lastPush >= 0.05 || p >= 1)) { lastPush = p; PushUpdate(); }
             });
             var ok = await Updater.DownloadAsync(release, progress, cts.Token);
             if (_quitting) return;
+            if (!ok)
+            {
+                _failedTimes = _failedVersion == release.Version.ToString() ? _failedTimes + 1 : 1;
+                _failedVersion = release.Version.ToString();
+                _failedAt = DateTime.UtcNow;
+            }
+            if (!ok && Updater.Ready() is { } older)
+            {
+                // The newer one didn't come down; the one already downloaded still installs.
+                KeepReady(older);
+                return;
+            }
             _updateState = ok ? "ready" : "downloadFailed";
+            _updateLatest = release.Version.ToString();
+            _updateNotes = ok ? Updater.ReadyNotes() : [];
             if (ok && !_updateToastShown)
             {
                 _updateToastShown = true;
                 Notify($"Flow {release.Version} 업데이트를 받았어요 · 다음에 켤 때 적용돼요 (설정 › 정보에서 바로 적용)");
             }
         }
-        catch (OperationCanceledException) { _updateState = "idle"; }
+        catch (OperationCanceledException) { if (Updater.Ready() is { } waiting) KeepReady(waiting); else _updateState = "idle"; }
         catch (Exception ex)
         {
             Log.Write($"update: check failed: {ex.Message}");
-            _updateState = "failed";
+            if (Updater.Ready() is { } waiting) KeepReady(waiting); else _updateState = "failed";
         }
         finally
         {
+            _updateBusy = false;
             if (!_quitting) PushUpdate();
         }
+    }
+
+    bool _updateBusy;
+
+    /// <summary>The downloaded update stays the one offered (version and notes in the menu's bubble).</summary>
+    void KeepReady(Version ready)
+    {
+        _updateState = "ready";
+        _updateLatest = ready.ToString();
+        _updateNotes = Updater.ReadyNotes();
     }
 
     void UpdateNow()
