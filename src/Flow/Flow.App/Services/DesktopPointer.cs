@@ -47,6 +47,9 @@ internal static class DesktopPointer
         };
         var z = zones.Where(r => r.Length == 4 && r[2] > 0 && r[3] > 0).Select(ToScreen).ToArray();
         var h = hot.Where(r => r.Length == 4 && r[2] > 0 && r[3] > 0).Select(ToScreen).ToArray();
+        // what the hook watches, when it changes (for the log; no pointer positions are logged)
+        var summary = z.Length == 0 ? "off" : $"zone ({z[0].Left},{z[0].Top})-({z[0].Right},{z[0].Bottom}) buttons={h.Length} icons={(icons ?? []).Length} scale={scale:0.##}";
+        if (summary != _lastSummary) { _lastSummary = summary; Log.Write($"desktop pointer: {summary}"); }
         _target = z.Length == 0 ? null : new Target(hwnd, GetAncestor(hwnd, 2 /* GA_ROOT */), bounds, scale, z, h, icons ?? []);
         if (_target != null) Start();
     }
@@ -54,9 +57,13 @@ internal static class DesktopPointer
     /// <summary>The page is gone or must not be used now (hidden, covered by a game): nothing is watched.</summary>
     public static void Clear()
     {
+        if (_target != null) { _lastSummary = "off"; Log.Write("desktop pointer: off"); }
         _target = null;
         Stop();
     }
+
+    static string? _lastSummary;
+    static long _lastMissLog;
 
     static void Start()
     {
@@ -93,6 +100,7 @@ internal static class DesktopPointer
         if (hook == 0) Log.Write($"desktop pointer: hook failed ({Marshal.GetLastWin32Error()})");
         else
         {
+            Log.Write("desktop pointer: hook on");
             while (GetMessage(out _, 0, 0, 0) > 0) { }
             UnhookWindowsHookEx(hook);
             GC.KeepAlive(proc);
@@ -144,7 +152,8 @@ internal static class DesktopPointer
                 var now = Environment.TickCount64;
                 if (inZone && st.Inside && now - st.LastMove < 16) break;
                 st.LastMove = now;
-                if (inZone && DesktopUnder(pt, t)) { st.Inside = true; Raise(Kind.Move, pt, t, 0); }
+                if (inZone && !st.Inside && !DesktopUnder(pt, t)) LogMiss(pt);
+                if (inZone && DesktopUnder(pt, t)) { if (!st.Inside) UiThread.Run(() => Log.Write("desktop pointer: pointer over the controls area")); st.Inside = true; Raise(Kind.Move, pt, t, 0); }
                 else if (st.Inside) { st.Inside = false; Raise(Kind.Leave, pt, t, 0); }
                 break;
             }
@@ -169,6 +178,23 @@ internal static class DesktopPointer
                 break;
         }
         return CallNextHookEx(0, code, wParam, lParam);
+    }
+
+    /// <summary>The pointer is in the controls area but something else is under it: say what (at most every 10 s).</summary>
+    static unsafe void LogMiss(Native.POINT pt)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastMissLog < 10_000) return;
+        _lastMissLog = now;
+        var hwnd = WindowFromPoint(pt);
+        var root = GetAncestor(hwnd, 2);
+        var a = stackalloc char[64];
+        var b = stackalloc char[64];
+        var na = GetClassName(hwnd, a, 64);
+        var nb = GetClassName(root, b, 64);
+        var cls = new string(a, 0, Math.Max(0, na));
+        var rootCls = new string(b, 0, Math.Max(0, nb));
+        UiThread.Run(() => Log.Write($"desktop pointer: not the desktop under the pointer ({cls} in {rootCls})"));
     }
 
     static void Throttled(State st, Kind kind, Native.POINT pt, Target t, int ms)

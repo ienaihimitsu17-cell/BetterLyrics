@@ -1071,13 +1071,16 @@ internal sealed class StageSurface : WebSurface
 
     void ApplyPointer()
     {
-        if (!IsShown || !_interactive || _zones.Length == 0) { DesktopPointer.Clear(); return; }
+        var why = !IsShown ? "hidden" : !_interactive ? "covered" : _zones.Length == 0 ? "no area" : null;
+        if (why != _pointerWhy) { _pointerWhy = why; Log.Write($"A: controls {(why == null ? "on" : $"off ({why})")}"); }
+        if (why != null) { DesktopPointer.Clear(); return; }
         DesktopPointer.SetTarget(Hwnd, WindowRect(), CssScale, _zones, _hot, _hot.Length > 0 ? _icons : null);
         // Buttons just appeared: where are the desktop icons now? (a press on an icon stays the icon's)
         if (_hot.Length > 0 && System.Environment.TickCount64 - _iconsAt > 3000 && !_readingIcons) _ = ReadIconsAsync();
     }
 
     Native.RECT[] _icons = [];
+    string? _pointerWhy = "";
     long _iconsAt = -10_000;
     bool _readingIcons;
 
