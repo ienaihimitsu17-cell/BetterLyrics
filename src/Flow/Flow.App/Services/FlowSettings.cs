@@ -148,6 +148,15 @@ internal sealed class FlowSettings
     public LyricsAlign LyricsAlign { get; set; } = LyricsAlign.Auto;
     public TextSize LyricsTextSize { get; set; } = TextSize.Normal;
 
+    // ---- C 게임 자막: where the current line sits on the game monitor, as fractions of
+    // that monitor (center x, center y of the current line), and its size in CSS px
+    // (null: follows 글자 크기 and the monitor width, as before).
+    public const double CaptionHomeX = .5, CaptionHomeY = .85;
+    public const int CaptionMinSize = 16, CaptionMaxSize = 64;
+    public double CaptionX { get; set; } = CaptionHomeX;
+    public double CaptionY { get; set; } = CaptionHomeY;
+    public int? CaptionSize { get; set; }
+
     // ---- 작업표시줄 가사
     // Relative to the taskbar's left edge in CSS px. Old files saved physical
     // pixels, sometimes without a scale. Migrate once on the selected display.
@@ -367,6 +376,9 @@ internal sealed class FlowSettings
         BlurPercent = Math.Clamp(BlurPercent, 0, 100);
         OpacityPercent = Math.Clamp(OpacityPercent, 0, 80);
         CornerRadius = Math.Clamp(CornerRadius, 0, 40);
+        CaptionX = double.IsFinite(CaptionX) ? Math.Clamp(CaptionX, 0, 1) : CaptionHomeX;
+        CaptionY = double.IsFinite(CaptionY) ? Math.Clamp(CaptionY, 0, 1) : CaptionHomeY;
+        if (CaptionSize is { } cs) CaptionSize = Math.Clamp(cs, CaptionMinSize, CaptionMaxSize);
         StripWidth = Math.Clamp(StripWidth, 160, 900);
         StripLevel = Math.Clamp(StripLevel, 0, 1);
         LyricsGlobalOffset = Math.Clamp(LyricsGlobalOffset, -3000, 3000);

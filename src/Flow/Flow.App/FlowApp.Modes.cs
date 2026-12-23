@@ -43,7 +43,7 @@ internal sealed partial class FlowApp
         // A deliberate reopen from the tray during play must stay usable.
         foreach (var surface in Live.ToArray())
         {
-            if (quiet && surface is ContextMenuSurface or ModeMenuSurface or FixSurface)
+            if (quiet && surface is ContextMenuSurface or ModeMenuSurface or FixSurface or CaptionEditSurface)
             {
                 if (surface.IsShown) surface.HideNow();
             }
@@ -259,7 +259,7 @@ internal sealed partial class FlowApp
             (_lyrics?.Status == "loading" && _caption is { IsShown: true });
         // A manual C or a cold start can precede the first confirmed sample.
         if (Fullscreen == null && Screens.FullscreenState.Notification() == 3) content = false;
-        if (content && !_pauseHidden && !S.HiddenAll && _captionScreen is { } caption)
+        if (content && !_pauseHidden && !S.HiddenAll && !EditingCaption && _captionScreen is { } caption)
             Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(caption);
         else if (_caption is { IsShown: true }) _caption.HideNow();
     }

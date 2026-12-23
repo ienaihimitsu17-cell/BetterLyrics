@@ -10,7 +10,7 @@ internal sealed partial class FlowApp
     ContextMenuSurface? _ctx;
     readonly HashSet<Type> _waiting = [];
 
-    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _panel, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow, _island, _ctx }
+    IEnumerable<WebSurface> Live => new WebSurface?[] { _widget, _strip, _toast, _stage, _caption, _panel, _home, _menu, _fix, _settings, _tour, _firstRun, _lyricsWindow, _island, _ctx, _capEdit }
         .Concat(_pickers)
         .Where(s => s is { IsClosed: false }).Cast<WebSurface>();
 
@@ -92,6 +92,7 @@ internal sealed partial class FlowApp
             else if (lost == _toast) _toast = null;
             else if (lost == _menu) _menu = null;
             else if (lost == _ctx) _ctx = null;
+            else if (lost == _capEdit) { _capEdit = null; ArrangeCaption(); }
             else if (lost == _fix) _fix = null;
             else if (lost == _tour) { _tour = null; TourEnded(); }
             else if (lost == _firstRun) { _firstRun = null; if (lost.WasShown) OpenFirstRun(); }
@@ -153,6 +154,7 @@ internal sealed partial class FlowApp
         Release(ref _widget, light ? 2 : 10);
         Release(ref _strip, light ? 2 : 10);
         Release(ref _ctx, 1);
+        Release(ref _capEdit, 1);
         if (!S.IslandOn) Release(ref _island, 1);
         if (_picking == null)
         {

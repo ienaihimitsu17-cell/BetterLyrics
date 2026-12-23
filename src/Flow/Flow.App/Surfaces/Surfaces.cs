@@ -706,7 +706,7 @@ internal sealed class PanelSurface : WebSurface
 internal sealed class CaptionSurface : WebSurface
 {
     Screen? _screen;
-    int _width, _height, _bottom, _generation;
+    int _width, _height, _generation;
     bool _logged;
 
     public CaptionSurface(FlowApp app) : base("caption.html", new SurfaceOptions { Topmost = true, NoActivate = true }) { }
@@ -716,26 +716,69 @@ internal sealed class CaptionSurface : WebSurface
     protected override void OnPageReady() => SetClickThrough(true);
     protected override void OnShowing() => Layout();
 
-    void Layout() => Post(new
+    static int BoxWidth(Screen screen) => Math.Max(1, (int)Math.Min(screen.Bounds.Width * .86, 1500 * screen.Scale));
+
+    /// <summary>
+    /// The largest caption box on a monitor, in physical px. The page wraps the lyrics in it. It grows with
+    /// the line size so the next line and the translation still fit at large sizes.
+    /// </summary>
+    internal static (int Width, int Height) Box(Screen screen) => (BoxWidth(screen), BoxHeight(screen, Size(screen)));
+
+    // CSS px for text up to 30 px; capgeo.js grows it the same way while the editor resizes.
+    static double BaseHeight(Screen screen) => 230 + Math.Clamp((1100 - BoxWidth(screen) / screen.Scale) * .18, 0, 90);
+    static int BoxHeight(Screen screen, int size) =>
+        Math.Max(1, Math.Min(screen.Bounds.Height, (int)Math.Round(BaseHeight(screen) * Math.Max(1, size / 30.0) * screen.Scale)));
+
+    /// <summary>The caption's line size in CSS px: the user's number, or 글자 크기 scaled to the monitor.</summary>
+    internal static int Size(Screen screen)
     {
-        type = "captionLayout", generation = ++_generation,
-        w = _width / CssScale, h = _height / CssScale
-    });
+        if (FlowSettings.Current.CaptionSize is { } size) return size;
+        var basis = FlowSettings.Current.LyricsTextSize switch { TextSize.Small => 28, TextSize.Large => 42, _ => 34 };
+        var w = BoxWidth(screen) / screen.Scale;
+        return Math.Clamp((int)Math.Round(basis * Math.Clamp(w / 1300, .8, 1.3)), FlowSettings.CaptionMinSize, FlowSettings.CaptionMaxSize);
+    }
+
+    /// <summary>What capgeo.js needs to place the caption on this monitor (CSS px at scale sc).</summary>
+    internal static object LayoutOf(Screen screen, double sc, int generation, string type = "captionLayout")
+    {
+        var (w, h) = Box(screen);
+        var s = FlowSettings.Current;
+        return new
+        {
+            type, generation, sw = screen.Bounds.Width / sc, sh = screen.Bounds.Height / sc,
+            maxW = w / sc, h = h / sc, h0 = BaseHeight(screen) * screen.Scale / sc, x = s.CaptionX, y = s.CaptionY, size = Size(screen),
+            min = FlowSettings.CaptionMinSize, max = FlowSettings.CaptionMaxSize,
+        };
+    }
+
+    void Layout()
+    {
+        if (_screen != null) Post(LayoutOf(_screen, CssScale, ++_generation));
+    }
+
+    /// <summary>The position or size changed in settings: place it again.</summary>
+    public void Refresh()
+    {
+        if (!IsShown || _screen == null) return;
+        (_width, _height) = Box(_screen);
+        Layout();
+    }
 
     protected override void OnMessage(string type, JsonElement msg)
     {
         if (type != "captionBounds" || !IsShown || _screen == null ||
             msg.GetProperty("generation").GetInt32() != _generation) return;
         var sc = CssScale;
-        var w = Math.Clamp((int)Math.Ceiling(msg.GetProperty("w").GetDouble() * sc), 1, _width);
-        var top = Math.Clamp((int)Math.Floor(msg.GetProperty("top").GetDouble() * sc), 0, _height - 1);
-        var h = Math.Clamp((int)Math.Ceiling(msg.GetProperty("h").GetDouble() * sc), 1, _height - top);
         var b = _screen.Bounds;
-        var target = Placement.At(b.Left + (b.Width - w) / 2, _bottom - _height + top, w, h);
+        var w = Math.Clamp((int)Math.Ceiling(msg.GetProperty("w").GetDouble() * sc), 1, Math.Min(_width, b.Width));
+        var h = Math.Clamp((int)Math.Ceiling(msg.GetProperty("h").GetDouble() * sc), 1, Math.Min(_height, b.Height));
+        var x = Math.Clamp(b.Left + (int)Math.Round(msg.GetProperty("left").GetDouble() * sc), b.Left, b.Right - w);
+        var y = Math.Clamp(b.Top + (int)Math.Floor(msg.GetProperty("top").GetDouble() * sc), b.Top, b.Bottom - h);
+        var target = Placement.At(x, y, w, h);
         if (!target.Equals(WindowRect())) SetBounds(target);
         if (!_logged)
         {
-            Log.Write($"caption: {_screen.Device} {w}x{h} max={_width}x{_height} scale={sc:F2}");
+            Log.Write($"caption: {_screen.Device} {w}x{h} at {x - b.Left},{y - b.Top} max={_width}x{_height} scale={sc:F2}");
             _logged = true;
         }
     }
@@ -745,18 +788,80 @@ internal sealed class CaptionSurface : WebSurface
         if (_screen == screen && IsShown) return;
         _logged = false;
         _screen = screen;
-        var sc = screen.Scale;
+        (_width, _height) = Box(screen);
         var b = screen.Bounds;
-        _width = Math.Max(1, (int)Math.Min(b.Width * .86, 1500 * sc));
-        _bottom = b.Bottom - (int)(b.Height * .06);
-        var extra = Math.Clamp((1100 - _width / sc) * .18, 0, 90);
-        _height = Math.Max(1, Math.Min(_bottom - b.Top, (int)Math.Round((230 + extra) * sc)));
         // Establish the DPI with a tiny viewport. Browser layout is independent
         // of this crop, so tightening the host cannot trigger a reflow loop.
-        SetBounds(b.Left + b.Width / 2, _bottom - _height / 2, 1, 1);
+        SetBounds(b.Left + b.Width / 2, Math.Min(b.Bottom - 1, b.Top + (int)(b.Height * FlowSettings.Current.CaptionY)), 1, 1);
         if (IsShown) Layout(); else Show();
     }
 }
+
+/// <summary>
+/// "화면에서 옮기기": the caption drawn on its monitor over a light dim, to drag where it should sit and
+/// resize with the wheel or a corner. Enter / 완료 saves, Esc / 취소 leaves everything as it was.
+/// </summary>
+internal sealed class CaptionEditSurface : WebSurface
+{
+    readonly FlowApp _app;
+    Screen? _screen;
+    bool _done;
+
+    public CaptionEditSurface(FlowApp app) : base("capedit.html", new SurfaceOptions { Topmost = true, NoActivate = false }) => _app = app;
+
+    public void Open(Screen screen)
+    {
+        _screen = screen;
+        _done = false;
+        var b = screen.Bounds;
+        SetBounds(b.Left, b.Top, b.Width, b.Height);
+        if (IsShown) Begin(); else Show();
+    }
+
+    void Begin()
+    {
+        if (_screen == null) return;
+        Post(CaptionSurface.LayoutOf(_screen, CssScale, 0, "captionEdit"));
+    }
+
+    protected override void OnShowing() => Begin();
+    protected override void OnCloseRequested() => HideNow();
+    // Clicking Flow's settings or another monitor keeps it open. Another app taking this
+    // monitor (Alt+Tab into the game) cancels it so the dim never sits over the game.
+    protected override void OnDeactivated() => UiThread.After(TimeSpan.FromMilliseconds(150), () =>
+    {
+        if (!IsShown || _screen == null) return;
+        var fg = GetForegroundWindow();
+        if (fg == 0 || fg == Hwnd) return;
+        GetWindowThreadProcessId(fg, out var pid);
+        if (pid != (uint)System.Environment.ProcessId && Screens.Of(fg).Id == _screen.Id) HideNow();
+    });
+
+    /// <summary>The position or size changed in settings meanwhile: show it here too.</summary>
+    public void Refresh() { if (IsShown) Begin(); }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    protected override void OnHidden() { if (!_done) _app.CaptionEdited(null); }
+
+    protected override void OnMessage(string type, JsonElement msg)
+    {
+        if (!IsShown) return;
+        switch (type)
+        {
+            case "captionDone":
+                var place = new CaptionPlace(msg.GetProperty("x").GetDouble(), msg.GetProperty("y").GetDouble(),
+                    msg.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt32() : null);
+                _done = true;
+                HideNow();
+                _app.CaptionEdited(place);
+                break;
+            case "captionCancel": HideNow(); break;
+        }
+    }
+}
+
+internal readonly record struct CaptionPlace(double X, double Y, int? Size);
 
 // ====================================================================== which monitor?
 /// <summary>One per monitor while picking where a mode goes: "이 화면에 띄우기".</summary>

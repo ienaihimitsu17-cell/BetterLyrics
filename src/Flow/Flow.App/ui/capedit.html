@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Flow 자막 위치 조정</title>
+<link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="caption.css">
+<style>
+  /* "화면에서 옮기기": the game caption over its monitor, to drag where it should sit. */
+  html, body { overflow: hidden; }
+  body { cursor: move; user-select: none; touch-action: none; }
+  .scrim { position: fixed; inset: 0; background: rgba(8, 10, 16, .38); opacity: 0; transition: opacity .25s ease; }
+  body.on .scrim { opacity: 1; }
+  .scrim::after { content: ''; position: absolute; inset: 8px; border-radius: 16px; box-shadow: inset 0 0 0 2px rgba(255, 176, 143, .55); }
+  .guide { position: fixed; top: 0; bottom: 0; left: 50%; width: 0; border-left: 1.5px dashed rgba(255, 176, 143, .55); opacity: 0; transition: opacity .15s ease; pointer-events: none; }
+  body.dragging .guide { opacity: 1; }
+  .guide.snap { border-left-style: solid; border-left-color: #FF7A59; }
+  .cap { left: 0; top: 0; opacity: 0; transition: opacity .25s ease; will-change: transform; pointer-events: none; }
+  body.on .cap { opacity: 1; }
+  .glide .cap, .glide .frame { transition: opacity .25s ease, transform .4s var(--spring); }
+  .frame { position: fixed; left: 0; top: 0; border: 2px dashed rgba(255, 255, 255, .88); border-radius: 14px; opacity: 0; pointer-events: none;
+    transition: opacity .25s ease, width .2s ease, height .2s ease; }
+  body.on .frame.ready { opacity: 1; }
+  body.dragging .frame { transition: none; border-color: #fff; }
+  .frame:not(.ready) i { pointer-events: none; }
+  .frame i { position: absolute; width: 22px; height: 22px; margin: -12px; border-radius: 50%; pointer-events: auto; display: flex; align-items: center; justify-content: center; }
+  .frame i::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .55); transition: transform .15s var(--spring); }
+  .frame i:hover::after, body.sizing .frame i::after { transform: scale(1.25); }
+  .frame .nw { left: 0; top: 0; cursor: nwse-resize; } .frame .ne { right: 0; top: 0; cursor: nesw-resize; }
+  .frame .sw { left: 0; bottom: 0; cursor: nesw-resize; } .frame .se { right: 0; bottom: 0; cursor: nwse-resize; }
+  body.sizing, body.sizing * { cursor: var(--resize) !important; }
+  .tools { position: fixed; left: 50%; top: 28px; display: flex; gap: 12px; align-items: center; padding: 9px 10px 9px 18px; border-radius: 16px;
+    background: rgba(24, 18, 30, .94); color: #fff; font-size: 13px; white-space: nowrap; line-height: 1; cursor: default;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(255, 255, 255, .12);
+    transform: translate(-50%, -8px); opacity: 0; transition: opacity .25s ease, transform .4s var(--spring), top .35s var(--spring); }
+  body.on .tools { transform: translate(-50%, 0); opacity: 1; }
+  .tools.low { top: auto; bottom: 28px; }
+  .tools b { font-weight: 800; }
+  .tools .hint { color: rgba(255, 255, 255, .62); }
+  .tools .sz { min-width: 46px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, .1); text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .tools button { height: 32px; padding: 0 14px; border-radius: 10px; font-weight: 800; font-size: 12.5px; background: rgba(255, 255, 255, .1); color: #fff; }
+  .tools button:hover { background: rgba(255, 255, 255, .16); }
+  .tools .ok { background: #FF7A59; color: #2A1020; }
+  .tools .ok:hover { background: #FF8D70; }
+  @media (max-width: 820px) { .tools .hint { display: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .scrim, .cap, .frame, .tools, .glide .cap, .glide .frame { transition: opacity .15s ease; }
+  }
+</style>
+</head>
+<body>
+<div class="scrim"></div>
+<div class="guide" id="guide"></div>
+<div class="cap" id="cap"><div class="stack sub" id="lyr"></div></div>
+<div class="frame" id="frame"><i class="nw" data-h></i><i class="ne" data-h></i><i class="sw" data-h></i><i class="se" data-h></i></div>
+<div class="tools" id="tools" role="group" aria-label="자막 위치 조정">
+  <b>자막 위치 조정</b>
+  <span class="hint" title="방향키로 옮기기 · + − 키로 크기">끌어서 옮기기 · 휠이나 모서리로 크기</span>
+  <span class="sz" id="sz" aria-live="polite"></span>
+  <button id="home">아래 가운데로</button>
+  <button id="cancel">취소 (Esc)</button>
+  <button class="ok" id="done">완료</button>
+</div>
+<script src="flow.js"></script>
+<script src="player.js"></script>
+<script src="lyrics.js"></script>
+<script src="capgeo.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const P = flow.player;
+  const cap = $('cap'), frame = $('frame'), guide = $('guide');
+  const HOME = { x: .5, y: .85 };
+  let m = null, pos = { ...HOME }, size = 34, sized = false, lineOff = 0, box = null, crop = null, frameKey = '';
+  const lyr = P.addEngine(new flow.Lyrics($('lyr'), flow.captionCfg(size)));
+
+  // Nothing to sing right now: two sample lines of about the usual length.
+  const SAMPLE = { status: 'ok', synced: true, key: 'capedit-sample', lines: [
+    { t: 0, e: 1e12, text: '여기에 가사가 이렇게 표시돼요' }, { t: 1e12, e: 1e12 + 1, text: '끌어서 원하는 곳에 두세요' }] };
+  const sample = () => { if (P.lyrics?.status !== 'ok' || !P.lyrics.lines?.length) lyr.set(SAMPLE); };
+  P.on('lyrics', sample);
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lineCenter = () => ({ cx: box.left + box.w / 2, cy: box.top + lineOff });
+
+  // Place the box for pos; the lines wrap again only when its width changes.
+  function place() {
+    if (!m) return;
+    const width = box?.w;
+    box = flow.captionBox({ ...m, ...pos }, lineOff);
+    if (box.w !== width) { cap.style.width = box.w + 'px'; lyr.relayout(); }
+    cap.style.transform = `translate(${box.left}px, ${box.top}px)`;
+    drawFrame();
+  }
+  function drawFrame() {
+    if (!box) return;
+    crop = flow.captionCrop(lyr, cap) || crop;
+    if (!crop) return;
+    const key = [box.left + crop.left, box.top + crop.top, crop.w, crop.h].join('/');
+    frame.classList.add('ready');
+    // A caption near the top would sit under the toolbar: the toolbar goes to the bottom instead.
+    $('tools').classList.toggle('low', box.top + crop.top < 96);
+    if (key === frameKey) return;
+    frameKey = key;
+    frame.style.transform = `translate(${box.left + crop.left}px, ${box.top + crop.top}px)`;
+    frame.style.width = crop.w + 'px';
+    frame.style.height = crop.h + 'px';
+  }
+  lyr.onPlaced = () => requestAnimationFrame(drawFrame);
+  const showSize = () => $('sz').textContent = size + 'px';
+  function setSize(v) {
+    v = clamp(Math.round(v), m?.min ?? 16, m?.max ?? 64);
+    if (v === size) return;
+    size = v;
+    sized = true;
+    showSize();
+    resizeBox();
+    lyr.configure(flow.captionCfg(size));
+    place();
+  }
+  // A bigger line needs a taller box; the sung line stays where it is.
+  function resizeBox() {
+    m.h = flow.captionHeight(m, size);
+    cap.style.height = m.h + 'px';
+    lineOff = flow.captionLine($('lyr'));
+  }
+  function glide(fn) {
+    document.body.classList.add('glide');
+    fn();
+    clearTimeout(glide.t);
+    glide.t = setTimeout(() => document.body.classList.remove('glide'), 450);
+  }
+
+  flow.on('captionEdit', msg => {
+    m = { min: 16, max: 64, ...msg };
+    pos = { x: msg.x, y: msg.y };
+    size = msg.size;
+    sized = false;
+    box = null;
+    crop = null;
+    frameKey = '';
+    frame.classList.remove('ready');
+    cap.style.width = flow.captionBox({ ...m, ...pos }, 0).w + 'px';
+    resizeBox();
+    lyr.configure(flow.captionCfg(size));
+    showSize();
+    sample();
+    place();
+    $('done').focus({ preventScroll: true });
+  });
+  P.on('visible', v => {
+    document.body.classList.toggle('on', !!v.value);
+    if (v.value) { lyr.relayout(); requestAnimationFrame(drawFrame); }
+    else end();
+  });
+
+  // ---- drag to move, corners to resize ----
+  let drag = null;
+  function end() {
+    if (!drag) return;
+    drag = null;
+    document.body.classList.remove('dragging', 'sizing');
+    guide.classList.remove('snap');
+  }
+  document.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !m || e.target.closest('#tools')) return;
+    e.preventDefault();
+    document.body.classList.remove('glide');
+    const c = box ? lineCenter() : null;
+    if (e.target.closest('[data-h]') && crop && box) {
+      const fx = box.left + crop.left + crop.w / 2, fy = box.top + crop.top + crop.h / 2;
+      drag = { sizing: true, size, fx, fy, d: Math.max(20, Math.hypot(e.clientX - fx, e.clientY - fy)) };
+      document.body.style.setProperty('--resize', getComputedStyle(e.target.closest('[data-h]')).cursor);
+      document.body.classList.add('sizing');
+    } else if (box) {
+      drag = { dx: e.clientX - c.cx, dy: e.clientY - c.cy };
+      document.body.classList.add('dragging');
+    }
+    document.documentElement.setPointerCapture?.(e.pointerId);
+  });
+  let pending = null;
+  document.addEventListener('pointermove', e => {
+    if (!drag) return;
+    pending = e;
+    if (move.frame) return;
+    move.frame = requestAnimationFrame(move);
+  });
+  function move() {
+    move.frame = 0;
+    const e = pending;
+    if (!drag || !e) return;
+    if (drag.sizing) { setSize(drag.size * Math.hypot(e.clientX - drag.fx, e.clientY - drag.fy) / drag.d); return; }
+    let cx = e.clientX - drag.dx;
+    const snap = Math.abs(cx - m.sw / 2) < 14;
+    if (snap) cx = m.sw / 2;
+    guide.classList.toggle('snap', snap);
+    pos = flow.captionAt(m, cx, e.clientY - drag.dy, lineOff);
+    place();
+  }
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+  window.addEventListener('blur', end);
+
+  let wheel = 0;
+  document.addEventListener('wheel', e => {
+    if (!m) return;
+    e.preventDefault();
+    wheel += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    const steps = Math.trunc(wheel / 100); // one notch: 2 px
+    if (steps) { setSize(size - 2 * steps); wheel -= steps * 100; }
+  }, { passive: false });
+
+  // ---- buttons and keys ----
+  const done = () => flow.send('captionDone', { x: pos.x, y: pos.y, size: sized ? size : null });
+  const cancel = () => flow.send('captionCancel', {});
+  $('done').addEventListener('click', done);
+  $('cancel').addEventListener('click', cancel);
+  $('home').addEventListener('click', () => glide(() => { pos = { ...HOME }; place(); }));
+  document.addEventListener('keydown', e => {
+    if (!m || e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); cancel(); return; }
+    if (e.key === 'Enter' && !e.target.closest('button')) { e.preventDefault(); done(); return; }
+    const step = e.shiftKey ? 10 : 1;
+    const arrow = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (arrow) {
+      e.preventDefault();
+      const c = lineCenter();
+      pos = flow.captionAt(m, c.cx + arrow[0], c.cy + arrow[1], lineOff);
+      place();
+    } else if (e.key === '+' || e.key === '=') { e.preventDefault(); setSize(size + 1); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); setSize(size - 1); }
+  });
+  flow.send('regions', { drag: [], nodrag: [] });
+
+  if (flow.demo) {
+    window.__sent = [];
+    flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
+    document.body.style.background = 'radial-gradient(120% 90% at 30% 20%, #4a6b8a, #1d2b3c 55%, #0c121b)';
+    flow.emit({ type: 'theme', translation: true, textSize: 'normal' });
+    flow.emit({ type: 'captionEdit', generation: 0, sw: innerWidth, sh: innerHeight, maxW: Math.min(innerWidth * .86, 1500), h: 257, h0: 230, x: .5, y: .85, size: 38, min: 16, max: 64 });
+    flow.emit({ type: 'visible', value: true });
+  }
+})();
+</script>
+</body>
+</html>

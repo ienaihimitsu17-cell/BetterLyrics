@@ -4,19 +4,10 @@
 <meta charset="utf-8">
 <title>Flow 게임 자막</title>
 <link rel="stylesheet" href="common.css">
+<link rel="stylesheet" href="caption.css">
 <style>
-  /* C 게임형: lyrics like subtitles at the bottom of the game. Clicks pass through to the game. */
+  /* Clicks pass through to the game. */
   body { pointer-events: none; }
-  .cap { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 4px; opacity: 0; }
-  .cap.on { opacity: 1; }
-  .stack.sub { width: 100%; height: calc(100% - 50px);
-    --text: #fff; --sub: rgba(255,255,255,.86); --dim: rgba(255,255,255,.55);
-    --glow: 0 0 2px rgba(0,0,0,.95), 0 2px 6px rgba(0,0,0,.85), 0 0 18px rgba(0,0,0,.5); }
-  /* outline so lines stay readable over bright and dark games alike */
-  .stack.sub .main { color: var(--dim); text-shadow: 0 0 2px rgba(0,0,0,.95), 0 2px 6px rgba(0,0,0,.8); }
-  .stack.sub .on .main, .stack.sub .done .main, .stack.sub .upcoming .main { color: var(--text); text-shadow: var(--glow); }
-  .interlude, .interlude i { transition: none; }
-  .stack.sub .ln .sub { text-shadow: 0 0 2px rgba(0,0,0,.95), 0 1px 4px rgba(0,0,0,.8); }
 </style>
 </head>
 <body>
@@ -26,49 +17,35 @@
 <script src="flow.js"></script>
 <script src="player.js"></script>
 <script src="lyrics.js"></script>
+<script src="capgeo.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
   const P = flow.player;
-  let layout, last;
-  const SIZES = { small: 28, normal: 34, large: 42 };
-  const cfg = () => {
-    const size = Math.round((SIZES[P.theme?.textSize] || 34) * Math.max(.8, Math.min(1.3, (layout?.w ?? innerWidth) / 1300)));
-    return { lineOnly: true, size, before: 0, after: 1, dim: .7, above: [], below: [.62], blur: [0], align: 'center', centerAt: .4, hAlign: 'center', gap: Math.round(size * .3), minFit: .6, extra: true, wrap: true };
-  };
-  const lyr = P.addEngine(new flow.Lyrics($('lyr'), cfg()));
-  P.on('theme', (t, prev) => { if (t.textSize !== prev.textSize) lyr.configure(cfg()); });
-  // Always wrap in the same virtual box. The native window contains only
-  // its painted rows, rounded out for the glyph shadow and fractional DPI.
+  let layout, box, last;
+  const lyr = P.addEngine(new flow.Lyrics($('lyr'), flow.captionCfg(34)));
+  // Always wrap in the same virtual box (placed by capgeo.js). The native window
+  // contains only its painted rows.
   lyr.onPlaced = () => {
-    if (!layout || !P.visible || lyr.status) return;
-    const cap = $('cap'), box = cap.getBoundingClientRect();
-    const rows = lyr.els.slice(lyr.first, lyr.end).filter(el => +el.style.opacity);
-    if (lyr.gap) rows.push(...lyr.indicator.querySelectorAll(lyr.indicator.classList.contains('inline') ? 'i,span' : 'i'));
-    if (!rows.length) return;
-    let half = 0, top = layout.h, bottom = 0;
-    for (const el of rows) {
-      const r = el.getBoundingClientRect(), cx = box.left + box.width / 2;
-      half = Math.max(half, cx - r.left, r.right - cx);
-      top = Math.min(top, r.top - box.top);
-      bottom = Math.max(bottom, r.bottom - box.top);
-    }
-    const w = Math.min(layout.w, Math.ceil((half + 20) / 16) * 32);
-    top = Math.max(0, Math.floor((top - 20) / 8) * 8);
-    const h = Math.min(layout.h, Math.ceil((bottom + 20) / 8) * 8) - top;
-    const key = [w, top, h].join('/');
-    if (last === key || h <= 0) return;
+    if (!layout || !box || !P.visible || lyr.status) return;
+    const crop = flow.captionCrop(lyr, $('cap'));
+    if (!crop) return;
+    const key = [box.left, box.top, crop.left, crop.top, crop.w, crop.h].join('/');
+    if (last === key) return;
     last = key;
-    cap.style.top = -top + 'px';
-    flow.send('captionBounds', { generation: layout.generation, w, h, top });
+    Object.assign($('cap').style, { left: -crop.left + 'px', top: -crop.top + 'px' });
+    flow.send('captionBounds', { generation: layout.generation, left: box.left + crop.left, top: box.top + crop.top, w: crop.w, h: crop.h });
   };
   flow.on('captionLayout', m => {
     layout = m;
     last = null;
-    Object.assign($('cap').style, { width: m.w + 'px', height: m.h + 'px', left: '50%', transform: 'translateX(-50%)' });
-    lyr.configure(cfg());
+    const cap = $('cap');
+    box = flow.captionBox(m, 0);
+    Object.assign(cap.style, { width: box.w + 'px', height: box.h + 'px' });
+    box = flow.captionBox(m, flow.captionLine($('lyr')));
+    lyr.configure(flow.captionCfg(m.size));
   });
-  window.addEventListener('resize', () => { if (!layout) lyr.configure(cfg()); });
+  window.addEventListener('resize', () => { if (!layout) lyr.relayout(); });
   // no lyrics: nothing on the game at all
   P.on('lyrics', m => $('lyr').style.visibility = m.status === 'ok' ? '' : 'hidden');
   P.on('visible', m => { $('cap').classList.toggle('on', !!m.value); if (m.value) lyr.relayout(); });
@@ -77,6 +54,7 @@
   if (flow.demo) {
     document.body.style.background = 'linear-gradient(160deg,#3A5A2A,#14240F)';
     flow.emit({ type: 'theme', translation: true, textSize: 'normal' });
+    flow.emit({ type: 'captionLayout', generation: 1, sw: innerWidth, sh: innerHeight, maxW: Math.min(innerWidth * .86, 1500), h: 230, x: .5, y: .85, size: 38 });
     flow.emit({ type: 'song', title: '밤양갱', artist: '비비 (BIBI)', duration: 146000, position: 24000, at: Date.now(), playing: true, palette: ['#E2553F', '#A83273', '#4A2384'] });
     flow.emit({ type: 'lyrics', status: 'ok', synced: true, lines: [
       { t: 19000, e: 23000, text: '너는 바라는 게 너무나 많아' },

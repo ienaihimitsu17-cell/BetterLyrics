@@ -54,7 +54,7 @@ internal sealed partial class FlowApp
         if (_touring) { _tour?.Close(); _tour = null; TourEnded(); }
         foreach (var s in Live.Where(s => s.IsShown).ToArray())
         {
-            if (s is ContextMenuSurface or ModeMenuSurface or FixSurface or ToastSurface or IslandSurface { Persistent: false })
+            if (s is ContextMenuSurface or ModeMenuSurface or FixSurface or ToastSurface or CaptionEditSurface or IslandSurface { Persistent: false })
                 s.HideNow();
             else if (s is WidgetSurface or StripSurface or IslandSurface) s.CancelDisplayDrag();
             else if (s is HomeSurface or FirstRunSurface or SettingsSurface or LyricsWindowSurface or PanelSurface)

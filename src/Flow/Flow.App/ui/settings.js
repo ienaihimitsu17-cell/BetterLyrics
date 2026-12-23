@@ -79,11 +79,13 @@
   });
 
   // ---------- sliders ----------
-  const SLIDER_FIELD = { blur: 'blurPercent', opacity: 'opacityPercent', radius: 'cornerRadius' };
-  const unit = k => k === 'radius' ? 'px' : '%';
+  const SLIDER_FIELD = { blur: 'blurPercent', opacity: 'opacityPercent', radius: 'cornerRadius', captionSize: 'captionSize' };
+  const unit = k => k === 'radius' || k === 'captionSize' ? 'px' : '%';
+  // 자막 크기 follows 글자 크기 until it is set: show the size it has now.
+  const sliderValue = key => key === 'captionSize' ? S.captionSize ?? data.caption?.size ?? 34 : S[SLIDER_FIELD[key]] ?? 0;
   let draggingSlider = null;
   const setSlider = (el, v) => {
-    const max = +el.dataset.max, f = Math.max(0, Math.min(1, v / max));
+    const min = +el.dataset.min || 0, max = +el.dataset.max, f = Math.max(0, Math.min(1, (v - min) / (max - min)));
     el.setAttribute('aria-valuenow', v);
     el.setAttribute('aria-valuetext', Math.round(v) + unit(el.dataset.key));
     el.querySelector('.val').style.width = (f * 100) + '%';
@@ -91,18 +93,18 @@
     $(`[data-out="${el.dataset.key}"]`).textContent = Math.round(v) + unit(el.dataset.key);
   };
   $$('.slider').forEach(el => {
-    const max = +el.dataset.max, key = el.dataset.key;
+    const min = +el.dataset.min || 0, max = +el.dataset.max, key = el.dataset.key;
     nameControl(el, 'slider', el.previousElementSibling.textContent);
-    el.setAttribute('aria-valuemin', 0);
+    el.setAttribute('aria-valuemin', min);
     el.setAttribute('aria-valuemax', max);
     el.addEventListener('keydown', e => {
       if (e.altKey) return;
       const cur = +el.getAttribute('aria-valuenow');
       const v = { ArrowLeft: cur - 1, ArrowDown: cur - 1, ArrowRight: cur + 1, ArrowUp: cur + 1,
-        Home: 0, End: max, PageUp: cur + 10, PageDown: cur - 10 }[e.key];
+        Home: min, End: max, PageUp: cur + 10, PageDown: cur - 10 }[e.key];
       if (typeof v !== 'number') return;
       e.preventDefault();
-      const value = Math.max(0, Math.min(max, v));
+      const value = Math.max(min, Math.min(max, v));
       setSlider(el, value);
       S[SLIDER_FIELD[key]] = value;
       send(key, value);
@@ -111,8 +113,8 @@
   $$('.slider').forEach(el => el.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const r = el.getBoundingClientRect(), max = +el.dataset.max, key = el.dataset.key;
-    const at = x => Math.round(Math.max(0, Math.min(1, (x - r.left) / r.width)) * max);
+    const r = el.getBoundingClientRect(), min = +el.dataset.min || 0, max = +el.dataset.max, key = el.dataset.key;
+    const at = x => Math.round(min + Math.max(0, Math.min(1, (x - r.left) / r.width)) * (max - min));
     let last = -1, timer = 0;
     draggingSlider = key;
     el.classList.add('dragging');
@@ -141,6 +143,32 @@
     window.addEventListener('mouseup', mu, true);
     window.addEventListener('blur', mu);
   }));
+
+  // ---------- 게임 자막 위치 ----------
+  // The preview is the game monitor in its own shape; the bars are the sung line and the next one.
+  const capWhere = c => {
+    const side = Math.round(Math.abs(c.x - .5) * 100);
+    return `아래에서 ${Math.round((1 - c.y) * 100)}% · ${side < 1 ? '가운데' : `${c.x < .5 ? '왼쪽' : '오른쪽'}으로 ${side}%`}`;
+  };
+  function paintCaption() {
+    const c = data.caption;
+    if (!c) return;
+    const mon = $('#capMon'), portrait = c.h > c.w;
+    const W = portrait ? Math.round(110 * c.w / c.h) : 168, H = portrait ? 110 : Math.round(168 * c.h / c.w);
+    Object.assign(mon.style, { width: W + 'px', height: H + 'px' });
+    const size = draggingSlider === 'captionSize' ? +$('.slider[data-key="captionSize"]').getAttribute('aria-valuenow') : c.size;
+    const k = W / c.w * (c.scale || 1); // CSS px on the monitor to preview px
+    const cx = Math.max(.2, Math.min(.8, c.x)) * W, cy = c.y * H;
+    const [a, b] = mon.querySelectorAll('.cb');
+    const lh = Math.max(4, Math.min(14, size * k * 1.15)), w = Math.min(W * .8, size * k * 14);
+    Object.assign(a.style, { left: cx + 'px', top: cy + 'px', width: w + 'px', height: lh + 'px' });
+    Object.assign(b.style, { left: cx + 'px', top: cy + lh * 1.25 + 'px', width: w * .75 + 'px', height: lh * .7 + 'px' });
+    mon.querySelector('.tag').style.opacity = cy < 24 ? 0 : '';
+    $('#capWhere').textContent = capWhere(c);
+    $('#capAuto').textContent = c.auto ? '· 게임 자막만 · 지금은 글자 크기에 맞춰요' : '· 게임 자막만';
+  }
+  $('#capEdit').addEventListener('click', () => send('captionEdit', true));
+  $('#capHome').addEventListener('click', () => send('captionHome', true));
 
   // ---------- mode cards ----------
   const MODES = [
@@ -512,7 +540,8 @@
       const v = String(S[PILL_FIELD[box.dataset.key]] ?? '');
       box.querySelectorAll('.pill').forEach(p => p.classList.toggle('on', p.dataset.v.toLowerCase() === v.toLowerCase()));
     });
-    $$('.slider').forEach(el => { if (draggingSlider !== el.dataset.key) setSlider(el, S[SLIDER_FIELD[el.dataset.key]] ?? 0); });
+    $$('.slider').forEach(el => { if (draggingSlider !== el.dataset.key) setSlider(el, sliderValue(el.dataset.key)); });
+    paintCaption();
     $$('.st').forEach(x => x.classList.toggle('on', x.dataset.style === String(S.widgetStyle).toLowerCase()));
     showGoff(S.lyricsGlobalOffset);
     $('#idleVal').textContent = S.idleMinutes ?? 5;

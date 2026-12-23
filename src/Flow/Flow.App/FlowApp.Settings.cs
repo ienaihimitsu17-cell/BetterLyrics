@@ -111,6 +111,7 @@ internal sealed partial class FlowApp
         node["modeMonitors"] = JsonSerializer.SerializeToNode(assignments);
         node["pearDiscord"] = PearPlugins.IsEnabled("discord");
         node["pearCrossfade"] = PearPlugins.IsEnabled("crossfade");
+        node["caption"] = JsonSerializer.SerializeToNode(CaptionSettings());
         if (_applying != null) node[_applying] = JsonSerializer.SerializeToNode(_requestedSetting);
         to.Post(new
         {
@@ -210,6 +211,9 @@ internal sealed partial class FlowApp
                 Arrange();
                 break;
             case "autoGame": S.AutoGame = B(); Arrange(); break;
+            case "captionSize": S.CaptionSize = Math.Clamp(I(), FlowSettings.CaptionMinSize, FlowSettings.CaptionMaxSize); CaptionSettingChanged(); break;
+            case "captionHome": S.CaptionX = FlowSettings.CaptionHomeX; S.CaptionY = FlowSettings.CaptionHomeY; CaptionSettingChanged(); break;
+            case "captionEdit": EditCaption(); return;
             case "autoIdle": S.AutoIdle = B(); break;
             case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;
             case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;
@@ -231,7 +235,7 @@ internal sealed partial class FlowApp
             case "appearance": S.Appearance = E<Appearance>(); break;
             case "coverSlot": S.CoverSlot = E<CoverSlot>(); break;
             case "lyricsAlign": S.LyricsAlign = E<LyricsAlign>(); break;
-            case "lyricsTextSize": S.LyricsTextSize = E<TextSize>(); break;
+            case "lyricsTextSize": S.LyricsTextSize = E<TextSize>(); CaptionSettingChanged(); break;
             // 가사
             case "lyricsOrder":
                 var order = v.EnumerateArray().Select(x => Enum.TryParse<LyricsSource>(x.GetString(), out var s) ? s : (LyricsSource?)null).OfType<LyricsSource>().Where(LyricsSourceInfo.DefaultOrder.Contains).Distinct().ToList();

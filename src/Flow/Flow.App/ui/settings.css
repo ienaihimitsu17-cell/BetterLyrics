@@ -281,3 +281,25 @@ body.light .gbtn.primary { background: #E5604A; color: #fff; }
 .accbtns { display: flex; gap: 8px; padding: 4px 0 6px; }
 .accbtns .tbtn { margin-left: auto; }
 body.light .accav.empty { background: rgba(36,22,31,.07); }
+
+/* 게임할 때: caption size and where it sits */
+.row .slider.capsl { flex: 0 1 260px; }
+.row > b.slout { width: 44px; text-align: right; font-size: 12.5px; font-weight: 500; color: var(--sub); font-variant-numeric: tabular-nums; }
+.cappos { display: flex; gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid rgba(255,255,255,.07); }
+.mon { position: relative; width: 168px; height: 94px; border-radius: 9px; flex: none; overflow: hidden;
+  background: linear-gradient(160deg, #2b3a55, #141c2c 60%, #0d1320); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.18); }
+.mon .tag { position: absolute; left: 7px; top: 6px; font-size: 10px; color: rgba(255,255,255,.55); transition: opacity .2s ease; }
+.mon .cb { position: absolute; left: 0; top: 0; height: 8px; border-radius: 3px; background: rgba(255,255,255,.92); transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.3), 0 0 10px rgba(255,255,255,.25); transition: left .35s var(--spring), top .35s var(--spring), width .25s ease, height .25s ease; }
+.mon .cb.next { background: rgba(255,255,255,.5); box-shadow: none; }
+.cappos .txt { flex: 1; min-width: 0; }
+.cappos .txt b { display: block; font-size: 13px; font-weight: 600; }
+.cappos .txt em { display: block; font-style: normal; font-size: 12px; color: var(--sub); margin-top: 3px; }
+.cappos .btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.cappos .btns button { height: 30px; padding: 0 13px; border-radius: 9px; font-size: 12px; font-weight: 700; background: rgba(255,255,255,.09); color: var(--text); }
+.cappos .btns button:hover { background: rgba(255,255,255,.14); }
+.cappos .btns .primary { background: #FF7A59; color: #2A1020; }
+.cappos .btns .primary:hover { background: #FF8D70; }
+body.light .cappos { border-top-color: rgba(36,22,31,.07); }
+body.light .cappos .btns button:not(.primary) { background: rgba(36,22,31,.07); }
+@media (prefers-reduced-motion: reduce) { .mon .cb { transition: none; } }

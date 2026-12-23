@@ -13,7 +13,7 @@ internal sealed partial class FlowApp
 
     // Only the pages with a lyrics engine need the (potentially large) word timings.
     static bool UsesLyrics(WebSurface s) => s is WidgetSurface or StripSurface or IslandSurface or CaptionSurface
-        or PanelSurface or HomeSurface or StageSurface or LyricsWindowSurface;
+        or PanelSurface or HomeSurface or StageSurface or LyricsWindowSurface or CaptionEditSurface;
 
     void Replay(WebSurface surface)
     {
