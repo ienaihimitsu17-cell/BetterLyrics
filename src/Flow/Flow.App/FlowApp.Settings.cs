@@ -221,6 +221,10 @@ internal sealed partial class FlowApp
             case "captionSize": S.CaptionSize = Math.Clamp(I(), FlowSettings.CaptionMinSize, FlowSettings.CaptionMaxSize); CaptionSettingChanged(); break;
             case "captionHome": S.CaptionX = FlowSettings.CaptionHomeX; S.CaptionY = FlowSettings.CaptionHomeY; CaptionSettingChanged(); break;
             case "captionEdit": EditCaption(); return;
+            case "captionHidePaused":
+                S.CaptionHidePaused = B();
+                if (!S.CaptionHidePaused && _captionSilent) { _captionSilent = false; ArrangeCaption(); }
+                break;
             case "autoIdle": S.AutoIdle = B(); break;
             case "idleMinutes": S.IdleMinutes = Math.Clamp(I(), 1, 120); break;
             case "workMonitor": S.WorkMonitor = Str(); if (S.GameMonitor == S.WorkMonitor) S.GameMonitor = ""; Arrange(); break;

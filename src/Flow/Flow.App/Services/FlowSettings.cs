@@ -161,6 +161,8 @@ internal sealed class FlowSettings
     public double CaptionX { get; set; } = CaptionHomeX;
     public double CaptionY { get; set; } = CaptionHomeY;
     public int? CaptionSize { get; set; }
+    /// <summary>C: the caption fades away when no song has played for a few seconds.</summary>
+    public bool CaptionHidePaused { get; set; } = true;
 
     // ---- 작업표시줄 가사
     // Relative to the taskbar's left edge in CSS px. Old files saved physical

@@ -8,6 +8,7 @@ internal sealed partial class FlowApp
 {
     string _lastDesired = "B";
     bool _pauseHidden;
+    bool _captionSilent; // C: no song for 5 s, the caption is faded away
     bool _gameActive, _captionOnly;
     bool _exclusiveNotice, _deferredNotice;
 
@@ -273,9 +274,13 @@ internal sealed partial class FlowApp
             (_lyrics?.Status == "loading" && _caption is { IsShown: true });
         // A manual C or a cold start can precede the first confirmed sample.
         if (Fullscreen == null && Screens.FullscreenState.Notification() == 3) content = false;
-        if (content && !_pauseHidden && !S.HiddenAll && !EditingCaption && _captionScreen is { } caption)
+        if (content && !_pauseHidden && !_captionSilent && !S.HiddenAll && !EditingCaption && _captionScreen is { } caption)
             Surface(ref _caption, () => new CaptionSurface(this), Arrange)?.ShowOn(caption);
-        else if (_caption is { IsShown: true }) _caption.HideNow();
+        else if (_caption is { IsShown: true })
+        {
+            if (_captionSilent) _caption.Hide(); // the song stopped: a soft fade over the game
+            else _caption.HideNow();
+        }
     }
 
     Screen WidgetScreen => WidgetSurface.SavedAnchor().Screen;
@@ -322,6 +327,8 @@ internal sealed partial class FlowApp
         var pauseHide = S.HideWhenPaused && _pausedSince is { } since && DateTime.UtcNow - since > TimeSpan.FromSeconds(5);
         var pauseChanged = pauseHide != _pauseHidden;
         _pauseHidden = pauseHide;
+        var silent = S.CaptionHidePaused && _silentSince is { } quiet && DateTime.UtcNow - quiet > TimeSpan.FromSeconds(5);
+        if (silent != _captionSilent) { _captionSilent = silent; ArrangeCaption(); }
 
         // Fullscreen entry/exit has already settled. Only idle still needs its own debounce.
         var settled = _stableTicks >= 2 || _desired == "C" || (_applied == "C" && fsChanged);

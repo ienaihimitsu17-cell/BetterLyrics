@@ -8,6 +8,9 @@
 <style>
   /* Clicks pass through to the game. */
   body { pointer-events: none; }
+  /* Fades out when the song stops, and back in when it plays. */
+  .cap { transition: opacity .22s ease; }
+  @media (prefers-reduced-motion: reduce) { .cap { transition: none; } }
 </style>
 </head>
 <body>

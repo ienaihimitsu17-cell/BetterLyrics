@@ -78,6 +78,7 @@ internal sealed partial class FlowApp
     NowPlaying _previous = NowPlaying.Empty;
     DateTime _songStarted = DateTime.UtcNow;
     DateTime? _pausedSince;
+    DateTime? _silentSince; // nothing playing (paused, stopped or no song) since
 
     string _applied = "";
     string _desired = "B";

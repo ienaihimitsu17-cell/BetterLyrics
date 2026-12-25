@@ -88,6 +88,9 @@ internal sealed partial class FlowApp
         if (resumed || changed || previous.Rate != now.Rate) ScheduleDrift();
         _wasPlaying = now.Playing;
         _pausedSince = now.Playing || string.IsNullOrEmpty(now.Title) ? null : _pausedSince ?? DateTime.UtcNow;
+        _silentSince = now.Playing ? null : _silentSince ?? DateTime.UtcNow;
+        // Playing again: the game caption comes back at once, not at the next tick.
+        if (now.Playing && _captionSilent) { _captionSilent = false; ArrangeCaption(); }
         UpdateTooltip(Meter.Last);
     }
 
