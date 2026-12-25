@@ -79,7 +79,8 @@ internal sealed partial class FlowApp
                     _ = LoadSharpArtAsync(track, identified);
                 }
             }
-            if (_panel is { IsShown: true }) { _ = SendQueueAsync(_panel); _ = SendRelatedAsync(_panel); }
+            RefreshQueues();
+            if (_panel is { IsShown: true }) _ = SendRelatedAsync(_panel);
             if (!refining && !replay && !string.IsNullOrEmpty(now.Title)) PopToast();
         }
         // Check the lyrics clock against Pear right after the moments drift can start: new song, resume, seek.

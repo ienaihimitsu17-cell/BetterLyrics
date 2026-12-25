@@ -112,6 +112,7 @@ internal sealed partial class FlowApp
         StartOutputs();
         StartUpdates();
         StartPearUpdates();
+        StartRemote();
         DesktopPointer.Pointer += (kind, x, y, d) => _stage?.OnPointer(kind, x, y, d);
         _continueFrom = S.LastSong;
         var (lead, fade) = PearPlugins.CrossfadeWindow();
@@ -269,7 +270,7 @@ internal sealed partial class FlowApp
         WebSurface.DisplayScaleChanged -= CheckDisplayScale;
         WebSurface.EnvironmentFailed -= EnvironmentFailed;
         WebSurface.LostSurface -= OnSurfaceLost;
-        try { MediaKeys.Stop(); StopStageBeat(); } catch (Exception) { }
+        try { MediaKeys.Stop(); StopStageBeat(); StopRemote(); } catch (Exception) { }
         Log.Write(relaunch ? "quit: launcher rebuild, keeping Pear running" : "quit");
         // Whatever happens below, the process ends within a few seconds.
         _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => { Log.Write("quit: forced exit"); Log.Flush(); Environment.Exit(0); });

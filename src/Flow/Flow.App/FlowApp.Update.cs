@@ -64,6 +64,8 @@ internal sealed partial class FlowApp
         notes = _updateState == "ready" ? _updateNotes : [],
         // "다음에 켤 때" was chosen for this version in the main menu: no popover, only the dot on the gear.
         dismissed = _updateLatest != null && S.UpdateDismissed == _updateLatest,
+        // minutes since the last look (settings shows "3분 전 확인")
+        checkedAt = _lastUpdateCheck == DateTime.MinValue ? (long?)null : new DateTimeOffset(_lastUpdateCheck).ToUnixTimeMilliseconds(),
     };
 
     string[] _updateNotes = [];
@@ -167,7 +169,7 @@ internal sealed partial class FlowApp
             if (ok && !_updateToastShown)
             {
                 _updateToastShown = true;
-                Notify($"Flow {release.Version} 업데이트를 받았어요 · 다음에 켤 때 적용돼요 (설정 › 정보에서 바로 적용)");
+                Notify($"Flow {release.Version} 업데이트를 받았어요 · 다음에 켤 때 적용돼요 (설정 › 일반에서 바로 적용)");
             }
         }
         catch (OperationCanceledException) { if (Updater.Ready() is { } waiting) KeepReady(waiting); else _updateState = "idle"; }

@@ -32,7 +32,7 @@ internal sealed partial class FlowApp
         if (_panel is { IsShown: true }) _panel.Post(message);
     }
 
-    public async Task LoadFeedAsync(WebSurface? requester = null)
+    public async Task LoadFeedAsync(IPageSink? requester = null)
     {
         var refresh = requester != null;
         if (_quitting || (_home is not { IsShown: true } && _panel is not { IsShown: true })) return;
@@ -108,7 +108,7 @@ internal sealed partial class FlowApp
 
     int _playRequest;
 
-    public async Task PlayItemAsync(WebSurface sender, JsonElement msg)
+    public async Task PlayItemAsync(IPageSink sender, JsonElement msg)
     {
         string? Id(string key) => msg.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         var request = ++_playRequest;
@@ -173,14 +173,14 @@ internal sealed partial class FlowApp
         if (_panel is { IsShown: true }) SendShelves(_panel, page);
     }
 
-    public void SendShelves(WebSurface to)
+    public void SendShelves(IPageSink to)
     {
         if (_homePage != null) SendShelves(to, _homePage);
         else if (_feedLoad == null) _ = LoadFeedAsync();
         to.Post(new { type = "feedBusy", value = _refreshingFeed });
     }
 
-    void SendShelves(WebSurface to, MusicPage? page)
+    void SendShelves(IPageSink to, MusicPage? page)
     {
         var shelves = (page?.Shelves ?? [])
             .Select(sh => new
@@ -196,7 +196,7 @@ internal sealed partial class FlowApp
     const int MaxRecent = 50;
 
     /// <summary>최근 들은 곡 for the music panel's 내 음악.</summary>
-    public void SendRecent(WebSurface to) =>
+    public void SendRecent(IPageSink to) =>
         to.Post(new { type = "recent", items = S.RecentSongs.Select(r => new { title = r.Title, sub = r.Artist, image = r.Image, videoId = r.VideoId }).ToArray() });
 
     async Task RememberSongAsync(TrackContext track, PearClient.SongRef song)
@@ -284,13 +284,30 @@ internal sealed partial class FlowApp
         catch (Exception) { Log.Write("queue: radio unavailable"); return []; }
     }
 
-    public async Task SendQueueAsync(WebSurface to)
+    /// <summary>Everyone showing the queue: the panel, the main menu's 이어서 재생, the phones.</summary>
+    IEnumerable<IPageSink> QueueTargets()
+    {
+        if (_panel is { IsShown: true }) yield return _panel;
+        if (_home is { IsShown: true }) yield return _home;
+        if (RemoteSink.IsShown) yield return RemoteSink;
+    }
+
+    /// <summary>The song or the queue changed: one read for everyone showing it.</summary>
+    void RefreshQueues()
+    {
+        if (QueueTargets().FirstOrDefault() is { } any) _ = SendQueueAsync(any);
+    }
+
+    // One read goes to every page showing the queue (they share the request number that
+    // guards queue edits), so a second page asking never starves the first.
+    public async Task SendQueueAsync(IPageSink requester)
     {
         if (_editingQueue) return;
         var track = _track;
         var request = ++track.QueueRequest;
         var now = Media.Current;
-        bool Live() => to.IsShown && Current(track) && request == track.QueueRequest;
+        IPageSink[] Targets() => QueueTargets().Append(requester).Distinct().Where(t => t.IsShown && !t.IsClosed).ToArray();
+        bool Live() => Targets().Length > 0 && Current(track) && request == track.QueueRequest;
         var info = await Pear.QueueInfoAsync(now.VideoId);
         if (!Live()) return;
         var q = info?.Items ?? [];
@@ -305,7 +322,7 @@ internal sealed partial class FlowApp
             radio = info.Automix != null ? Task.FromResult(info.Automix)
                 : track.Radio ??= LoadRadioAsync(track, id, info.Preview);
         }
-        to.Post(new
+        var queue = new
         {
             type = "queue", playback = track.Playback, request,
             error = info == null, loading = radio is { IsCompleted: false },
@@ -314,7 +331,8 @@ internal sealed partial class FlowApp
                 title = i.Title, sub = i.Artist, image = i.ThumbnailUrl, videoId = i.VideoId, duration = i.Duration,
                 index = i.QueueIndex, current = i.IsCurrent,
             }).ToArray(),
-        });
+        };
+        foreach (var to in Targets()) to.Post(queue);
         if (radio == null) return;
         var rows = await radio;
         if (!Live()) return;
@@ -323,11 +341,12 @@ internal sealed partial class FlowApp
                 !string.IsNullOrWhiteSpace(i.Title) && seen.Add(i.VideoId))
             .Take(12).Select(i => new { title = i.Title, sub = i.Artist, image = i.ThumbnailUrl,
                 videoId = i.VideoId, duration = i.Duration }).ToArray();
-        to.Post(new { type = "automix", playback = track.Playback, request, suggested = info!.Automix == null, items });
+        var automix = new { type = "automix", playback = track.Playback, request, suggested = info!.Automix == null, items };
+        foreach (var to in Targets()) to.Post(automix);
     }
 
     // A new playback or a refresh while the dialog was open invalidates its indices.
-    public bool QueueStillCurrent(WebSurface to, long playback, int request)
+    public bool QueueStillCurrent(IPageSink to, long playback, int request)
     {
         if (Current(_track) && _track.Playback == playback && _track.QueueRequest == request) return true;
         to.Post(new { type = "toast", text = "대기열이 바뀌었어요. 다시 확인해 주세요." });
@@ -335,7 +354,7 @@ internal sealed partial class FlowApp
         return false;
     }
 
-    public async Task QueueActionAsync(WebSurface to, Func<Task<bool>> action, string? success = null)
+    public async Task QueueActionAsync(IPageSink to, Func<Task<bool>> action, string? success = null)
     {
         // Replaying a pending index after a shuffle could remove a different song.
         if (_editingQueue)
@@ -367,11 +386,12 @@ internal sealed partial class FlowApp
             await Task.Delay(350);
         }
         finally { _editingQueue = false; }
-        if (_panel is { IsShown: true }) await SendQueueAsync(_panel);
+        if (to.IsShown) await SendQueueAsync(to);
+        else RefreshQueues();
     }
 
     /// <summary>"이 곡에서 이어지는": a radio from this song, the artist's songs, related music.</summary>
-    public async Task SendRelatedAsync(WebSurface to)
+    public async Task SendRelatedAsync(IPageSink to)
     {
         var track = _track;
         var request = ++track.RelatedRequest;
@@ -395,30 +415,33 @@ internal sealed partial class FlowApp
         if (to.IsShown && Current(track) && request == track.RelatedRequest) to.Post(new { type = "related", chips });
     }
 
-    /// <summary>내 음악: liked songs, saved playlists and albums.</summary>
+    /// <summary>내 음악: liked songs, saved playlists and albums. One read answers every page that asked meanwhile.</summary>
     Task? _library;
-    WebSurface? _libraryTarget;
-    public Task SendLibraryAsync(WebSurface to)
+    readonly HashSet<IPageSink> _libraryWaiting = [];
+    public Task SendLibraryAsync(IPageSink to)
     {
-        if (_libraryTarget == to && _library is { IsCompleted: false }) return _library;
-        _libraryTarget = to;
-        return _library = LoadLibraryAsync(to);
+        _libraryWaiting.Add(to);
+        if (_library is { IsCompleted: false }) return _library;
+        return _library = LoadLibraryAsync();
     }
 
-    async Task LoadLibraryAsync(WebSurface to)
+    async Task LoadLibraryAsync()
     {
         var pl = Pear.BrowseAsync("FEmusic_liked_playlists");
         var al = Pear.BrowseAsync("FEmusic_liked_albums");
         MusicPage? p = null, a = null;
         try { p = await pl; } catch (Exception) { }
         try { a = await al; } catch (Exception) { }
-        if (_libraryTarget != to) return;
-        _libraryTarget = null;
-        if (to.IsClosed) return;
+        var waiting = _libraryWaiting.ToArray();
+        _libraryWaiting.Clear();
         object[] Items(MusicPage? page) => page?.Shelves.SelectMany(sh => sh.Items)
             .Where(i => i.BrowseId != null && i.BrowseId != "VLLM" && i.PlaylistId != "LM").Take(60).Select(ItemJson).ToArray() ?? [];
-        to.Post(new { type = "library", playlists = Items(p), albums = Items(a), error = p == null && a == null });
-        SendRecent(to);
+        var library = new { type = "library", playlists = Items(p), albums = Items(a), error = p == null && a == null };
+        foreach (var to in waiting.Where(t => !t.IsClosed))
+        {
+            to.Post(library);
+            SendRecent(to);
+        }
     }
 
     static object ItemJson(MusicItem i) => new
@@ -434,7 +457,7 @@ internal sealed partial class FlowApp
     };
 
     /// <summary>Songs of a playlist/album (좋아요 표시한 곡, a mix …) so one can be picked.</summary>
-    public async Task OpenListAsync(WebSurface to, string browseId, string? title, string? playlistId, string? continuation, string? requestId)
+    public async Task OpenListAsync(IPageSink to, string browseId, string? title, string? playlistId, string? continuation, string? requestId)
     {
         var page = await Pear.BrowseAsync(browseId, continuation: continuation);
         var items = page?.Shelves.SelectMany(sh => sh.Items).Where(i => i.VideoId != null).Select(ItemJson).ToArray() ?? [];
@@ -452,28 +475,28 @@ internal sealed partial class FlowApp
         });
     }
 
-    // Each search box has one pending query. Neither box supersedes the other
+    // Each search box (home, panel, the phones) has one pending query. None supersedes another
     // or the independent home recommendation request.
-    readonly Dictionary<bool, CancellationTokenSource> _searches = new();
+    readonly Dictionary<string, CancellationTokenSource> _searches = new();
 
-    void CancelSearch(bool panel)
+    void CancelSearch(string page)
     {
-        if (_searches.Remove(panel, out var previous)) previous.Cancel();
+        if (_searches.Remove(page, out var previous)) previous.Cancel();
     }
 
-    public async Task SearchAsync(string query, string? requestId = null, bool panel = false)
+    public async Task SearchAsync(string query, string? requestId = null, string page = "home")
     {
-        CancelSearch(panel);
+        CancelSearch(page);
         if (string.IsNullOrWhiteSpace(query)) return;
-        using var search = _searches[panel] = new CancellationTokenSource();
-        MusicPage? page;
-        try { page = await Pear.SearchAsync(query, ct: search.Token); }
+        using var search = _searches[page] = new CancellationTokenSource();
+        MusicPage? found;
+        try { found = await Pear.SearchAsync(query, ct: search.Token); }
         catch (OperationCanceledException) when (search.IsCancellationRequested) { return; }
-        finally { if (!search.IsCancellationRequested) _searches.Remove(panel); }
+        finally { if (!search.IsCancellationRequested) _searches.Remove(page); }
         if (search.IsCancellationRequested) return;
-        var items = page?.Shelves.SelectMany(s => s.Items)
+        var items = found?.Shelves.SelectMany(s => s.Items)
             .Where(i => i.CanPlay)
-            .Take(12)
+            .Take(page == "remote" ? 30 : 12)
             .Select(i => new
             {
                 title = i.Title,
@@ -486,8 +509,47 @@ internal sealed partial class FlowApp
             })
             .ToArray() ?? [];
         // Home and panel can search for the same text concurrently. Only the requesting page accepts the reply.
-        var reply = new { type = "results", requestId, query, items, error = page == null };
-        _home?.Post(reply);
-        _panel?.Post(reply);
+        var reply = new { type = "results", requestId, query, items, error = found == null };
+        if (page == "remote") RemoteSink.Post(reply);
+        else
+        {
+            _home?.Post(reply);
+            _panel?.Post(reply);
+        }
+    }
+}
+
+internal sealed partial class FlowApp
+{
+    /// <summary>The music panel's requests (play, lists, queue, 내 음악 …), also from the main menu and the phones.</summary>
+    public bool HandleMusic(IPageSink to, string type, JsonElement msg)
+    {
+        string? Str(string k) => msg.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        int Int(string k) => msg.TryGetProperty(k, out var v) && v.TryGetInt32(out var i) ? i : -1;
+        switch (type)
+        {
+            case "play": _ = PlayItemAsync(to, msg); return true;
+            case "openList" when Str("browseId") is { Length: > 0 } bid:
+                _ = OpenListAsync(to, bid, Str("title"), Str("playlistId"), Str("continuation"), Str("requestId"));
+                return true;
+            case "queue": _ = SendQueueAsync(to); return true;
+            case "queueAdd" when Str("videoId") is { Length: > 0 } id:
+                _ = QueueActionAsync(to, () => Pear.AddToQueueAsync(id), "대기열에 추가 요청을 보냈어요");
+                return true;
+            case "queuePlay": _ = QueueActionAsync(to, () => Pear.PlayQueueIndexAsync(Int("index"))); return true;
+            case "queueMove": _ = QueueActionAsync(to, () => Pear.MoveInQueueAsync(Int("from"), Int("to"))); return true;
+            case "queueRemove" or "queueClear" or "shuffle":
+                var playback = msg.TryGetProperty("playback", out var play) && play.TryGetInt64(out var n) ? n : -1;
+                if (!QueueStillCurrent(to, playback, Int("request"))) return true;
+                if (type == "queueClear") _ = QueueActionAsync(to, Pear.ClearQueueAsync);
+                else if (type == "shuffle") _ = QueueActionAsync(to, Pear.ShuffleAsync, "대기열을 섞었어요");
+                else _ = QueueActionAsync(to, () => Pear.RemoveFromQueueAsync(Int("index")));
+                return true;
+            case "related": _ = SendRelatedAsync(to); return true;
+            case "library": _ = SendLibraryAsync(to); return true;
+            case "home": SendShelves(to); return true;
+            case "refreshFeed": _ = LoadFeedAsync(to); return true;
+        }
+        return false;
     }
 }

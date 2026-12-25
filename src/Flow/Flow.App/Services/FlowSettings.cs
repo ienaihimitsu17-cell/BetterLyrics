@@ -46,6 +46,9 @@ internal static class FlowPaths
 
 internal sealed record RecentSong(string VideoId, string Title, string Artist, string? Image);
 
+/// <summary>A phone paired for 폰으로 조작. Only a hash of its key is kept.</summary>
+internal sealed record RemoteDevice(string Id, string Name, string KeyHash, DateTime Added, DateTime LastSeen);
+
 /// <summary>Everything the user can change. Saved as JSON shortly after every change.</summary>
 internal sealed class FlowSettings
 {
@@ -236,6 +239,11 @@ internal sealed class FlowSettings
     public RecentSong? LastSong { get; set; }
     /// <summary>최근 들은 곡: newest first, each song once.</summary>
     public List<RecentSong> RecentSongs { get; set; } = [];
+
+    // ---- 폰으로 조작: a remote page for phones on the same Wi-Fi (off until turned on in the main menu)
+    public bool RemoteOn { get; set; }
+    public int RemotePort { get; set; } = 47213;
+    public List<RemoteDevice> RemoteDevices { get; set; } = [];
     public bool RecentTextDecoded { get; set; }
 
     [JsonIgnore] public static FlowSettings Current { get; private set; } = new();
@@ -378,6 +386,8 @@ internal sealed class FlowSettings
         BlurPercent = Math.Clamp(BlurPercent, 0, 100);
         OpacityPercent = Math.Clamp(OpacityPercent, 0, 80);
         CornerRadius = Math.Clamp(CornerRadius, 0, 40);
+        if (RemotePort is < 1024 or > 65535) RemotePort = 47213;
+        RemoteDevices ??= [];
         CaptionX = double.IsFinite(CaptionX) ? Math.Clamp(CaptionX, 0, 1) : CaptionHomeX;
         CaptionY = double.IsFinite(CaptionY) ? Math.Clamp(CaptionY, 0, 1) : CaptionHomeY;
         if (CaptionSize is { } cs) CaptionSize = Math.Clamp(cs, CaptionMinSize, CaptionMaxSize);
@@ -403,6 +413,7 @@ internal sealed class FlowSettings
         copy.LyricsEnabled = new(LyricsEnabled);
         copy.LyricsOrder = [.. LyricsOrder];
         copy.RecentSongs = [.. RecentSongs];
+        copy.RemoteDevices = [.. RemoteDevices];
         return copy;
     }
 

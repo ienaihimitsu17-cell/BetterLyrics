@@ -36,6 +36,7 @@ internal sealed class HomeSurface : WebSurface
         EnsurePlacement();
         if (_launching) { SetShape(null); _launching = false; }
         _app.PushUpdateTo(this);
+        _app.PushRemoteTo(this);
     }
 
     public void EnsurePlacement()
@@ -56,17 +57,16 @@ internal sealed class HomeSurface : WebSurface
 
     protected override void OnMessage(string type, JsonElement msg)
     {
-        if (type == "play") { _ = _app.PlayItemAsync(this, msg); return; }
         if (type == "openPanel") { _app.TogglePanel("now", from: this); return; }
+        // play, lists, 이어서 재생 and 내 음악 (the card beside the modes), the same as the music panel
+        if (_app.HandleMusic(this, type, msg)) return;
+        if (type.StartsWith("remote", StringComparison.Ordinal)) { _app.HandleRemoteSetup(type, msg); return; }
         if (_app.HandlePlayback(type, msg) || _app.HandleCommon(type, msg)) return;
         switch (type)
         {
             case "close":
             case "minimize":
                 Hide();
-                break;
-            case "refreshFeed":
-                _ = _app.LoadFeedAsync(this);
                 break;
         }
     }

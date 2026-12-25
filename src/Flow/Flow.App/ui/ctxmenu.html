@@ -141,7 +141,7 @@
     window.__sent = [];
     flow.demoCommand = (type, d) => window.__sent.push({ type, ...d });
     flow.emit({ type: 'menu', x: 20, y: 20, items: [
-      { id: 1, text: '메인 메뉴 열기' }, { id: 25, text: '음악 패널 (대기열 · 내 음악)' }, { sep: true },
+      { id: 1, text: '메인 메뉴 열기' }, { id: 25, text: '음악 창 (대기열 · 내 음악)' }, { sep: true },
       { id: 0, text: '모드', children: [{ id: 6, text: '자동', checked: true }, { sep: true }, { id: 2, text: 'A 감상형', key: 'Ctrl+Alt+1' }, { id: 3, text: 'B 작업형', key: 'Ctrl+Alt+2', checked: true }] },
       { id: 0, text: '잠자기 타이머', children: [{ id: 27, text: '15분 뒤' }, { id: 33, text: '끄기', checked: true, enabled: false }] },
       { sep: true }, { id: 19, text: '설정' }, { id: 24, text: '위젯 숨기기' }] });

@@ -34,10 +34,10 @@
       <div class="results" id="results" hidden></div>
     </div>
     <div class="status" id="pearStatus"><i></i><span>Pear 연결 중</span></div>
-    <button class="iconbtn" data-cmd="panel" aria-label="음악 패널 (대기열 · 내 음악)"><span class="ic" data-icon="search"></span></button>
+    <button class="iconbtn" data-cmd="phone" id="phoneBtn" aria-label="폰으로 조작" aria-expanded="false" aria-controls="phonepop"><span class="ic" data-icon="phone"></span><i class="pdot" hidden></i></button>
     <button class="iconbtn" data-cmd="settings" aria-label="설정"><span class="ic" data-icon="gear"></span></button>
     <button class="iconbtn" data-cmd="minimize" aria-label="트레이로 숨기기"><span class="ic" data-icon="min"></span></button>
-    <button class="iconbtn close close-btn" data-cmd="close" aria-label="닫기 (Flow는 트레이에서 계속 돌아가요)"><span class="ic" data-icon="close"></span></button>
+    <button class="iconbtn close close-btn" data-cmd="close" aria-label="닫기 (Flow는 트레이에서 계속 돌아가요)" title="닫아도 Flow는 트레이(오른쪽 아래 해 아이콘)에서 계속 돌아가요"><span class="ic" data-icon="close"></span></button>
   </header>
   <div class="updpop" id="updpop" role="dialog" aria-labelledby="updTitle" hidden>
     <button class="updx" id="updX" aria-label="닫기"></button>
@@ -47,6 +47,19 @@
     </div>
     <ul id="updNotes"></ul>
     <div class="updbtns"><button class="updgo" id="updGo">지금 업데이트</button><button class="updlater" id="updLater">다음에 켤 때</button></div>
+  </div>
+
+  <!-- 폰으로 조작: a phone on the same Wi-Fi as a remote (QR to pair, the paired phones) -->
+  <div class="phonepop" id="phonepop" role="dialog" aria-labelledby="phTitle" hidden>
+    <div class="phd"><b id="phTitle">폰으로 조작</b><button class="phsw" id="phOn" role="switch" aria-checked="false" aria-label="폰으로 조작 켜기"><i></i></button></div>
+    <p class="phoff" id="phOff">같은 와이파이에 있는 폰으로 이 PC의 음악을 검색하고 틀 수 있어요. 앱은 깔지 않아도 돼요.<br><span>켜면 Windows가 방화벽 허용을 한 번 물어볼 수 있어요.</span></p>
+    <div class="phon" id="phOnBox" hidden>
+      <div class="phqr"><div class="qr" id="phQr"></div>
+        <p><b>폰 카메라로 QR 코드를 찍으면</b> 리모컨이 열려요. 검색해서 틀면 이 PC 스피커로 나와요.<br><span id="phUrl"></span><span class="phcode" id="phCode"></span></p></div>
+      <div class="pherr" id="phErr" hidden></div>
+      <div class="phlist" id="phList"></div>
+      <p class="phhint">폰에서 안 열리면: 폰과 PC가 같은 와이파이인지, Windows 방화벽에서 Flow가 허용됐는지 확인해 주세요.</p>
+    </div>
   </div>
 
   <main>
@@ -76,16 +89,17 @@
         </div>
       </article>
 
-      <section class="shelves rise" style="--i:2">
+      <section class="quick rise" style="--i:2">
+        <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="lyricsWindow">가사 창 크게 열기 ›</button></div>
+        <div class="cards" id="cards"></div>
+      </section>
+
+      <section class="shelves rise" style="--i:3">
         <div class="shead shelfbar"><span class="sbtitle">YouTube Music 추천</span>
           <button class="link refresh" id="refreshFeed" aria-label="YouTube Music 추천을 새로 받기"></button></div>
         <div class="shelves" id="shelves"></div>
       </section>
 
-      <section class="quick rise" style="--i:3">
-        <div class="shead"><h2><i class="dot" style="--c:#B48CFF"></i>바로 듣기</h2><button class="link" data-cmd="lyricsWindow">가사 창 크게 열기 ›</button></div>
-        <div class="cards" id="cards"></div>
-      </section>
 
     </section>
 
@@ -97,18 +111,18 @@
         <p class="hint" id="modeHint">자동이 켜져 있으면 게임을 켜면 C, 한동안 쉬면 A로 알아서 바뀌어요.</p>
       </section>
 
-      <section class="deco rise" style="--i:4">
-        <div class="shead"><h2><i class="dot" style="--c:#FF6FB1"></i>위젯 꾸미기</h2></div>
-        <div class="swatches" id="swatches"></div>
-        <div class="seg" id="sizes"></div>
+
+      <!-- 이어서 재생 · 내 음악: what the music panel shows, live with Pear -->
+      <section class="queuecard rise" style="--i:4" id="queuecard">
+        <div class="qtabs" role="tablist"><button class="on" data-qt="queue" role="tab" aria-selected="true">이어서 재생</button><button data-qt="mine" role="tab" aria-selected="false">내 음악</button>
+          <span class="live" id="qlive"><i></i>Pear와 실시간</span></div>
+        <div class="qbody" id="qqueue"><div class="msg">대기열을 불러오는 중…</div></div>
+        <div class="qbody" id="qmine" hidden><div class="msg">불러오는 중…</div></div>
+        <button class="qmore" id="qmore">음악 창에서 전체 보기</button>
       </section>
     </aside>
   </main>
 
-  <footer class="rise" style="--i:5">
-    <div class="tiles" id="tiles"></div>
-    <p class="foot">창을 닫아도 Flow는 트레이(오른쪽 아래 해 아이콘)에서 계속 돌아가요 · 트레이 아이콘을 누르면 이 화면이 다시 열려요</p>
-  </footer>
 
   <!-- song list of a playlist (좋아요 표시한 곡, a mix, an album …) -->
   <section class="sheet" id="sheet" hidden>
@@ -129,6 +143,7 @@
 <script src="lyrics.js"></script>
 <script src="mood.js"></script>
 <script src="art.js"></script>
+<script src="qrcode.js"></script>
 <script src="home.js"></script>
 </body>
 </html>

@@ -107,6 +107,8 @@ internal sealed partial class FlowApp
             else s.Post(_lastLyricsMessage ??= LyricsMessage(_lyrics!));
             s.LyricsVersion = _lyricsVersion;
         }
+        // Phones get the whole lyrics each time (a delta needs a version they may have missed).
+        if (_remote is { HasClients: true } phones && _lyrics != null) phones.Broadcast(_lastLyricsMessage ??= LyricsMessage(_lyrics));
     }
 
     double LyricsOffset(string key) => Lyrics.OffsetFor(key) + S.LyricsGlobalOffset;

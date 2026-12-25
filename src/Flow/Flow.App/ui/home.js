@@ -48,41 +48,6 @@
       <div class="mrow"><span class="mletter">${k}</span><span class="mname"><b>${name}</b><span>${desc}</span></span><span class="mnow">지금</span></div>
     </button>`).join('');
 
-  const STYLES = [['cover', '앨범 배경'], ['album', '앨범 색'], ['minimal', '미니멀'], ['glass', '글래스']];
-  const SIZES = [['small', '작게'], ['normal', '보통'], ['large', '크게']];
-  $('#sizes').innerHTML = '<span class="segpill"></span>' + SIZES.map(([k, n]) => `<button data-size="${k}">${n}</button>`).join('');
-
-  const TILES = [
-    ['#E39A1C', 'pen', '가사 고치기', '싱크 맞추기 · 다른 가사', 'fix'],
-    ['#C2407A', 'brush', '배경 무드', '앨범 · 그라데이션 · 시간대', 'mood'],
-    ['#2F9E5B', 'key', '단축키', '모드 전환 · 재생 제어', 'keys'],
-    ['#9B4DCA', 'compass', '둘러보기', '1분 사용법', 'tour'],
-    ['#5B7BD9', 'gear', '설정', '모든 설정', 'settings'],
-  ];
-  $('#tiles').innerHTML = TILES.map(([c, i, a, b, id]) => `
-    <button class="tile" data-tile="${id}" style="--c:${c}"><span class="tchip">${flow.icon(i, 17, 2)}</span>
-      <span class="tt"><b>${a}</b><span>${b}</span></span><span class="chev">${flow.icon('chev', 14, 2)}</span></button>`).join('');
-
-  // ---- widget look swatches (follow the song's colours) ----
-  const renderSwatches = () => {
-    const s = P.song;
-    const [p0, p1, p2] = s?.palette?.length === 3 ? s.palette : ['#E2553F', '#A83273', '#4A2384'];
-    const art = s?.art ? `url('${s.art.replace(/'/g, '%27')}') center / cover` : ART;
-    const bg = { cover: `linear-gradient(rgba(16,8,20,.25), rgba(16,8,20,.45)), ${art}`, album: `linear-gradient(150deg, ${p0}, ${p1} 55%, ${p2})`, minimal: '#F4F2EE', glass: 'linear-gradient(135deg, rgba(255,255,255,.32), rgba(255,255,255,.08))' };
-    $('#swatches').innerHTML = STYLES.map(([k, n]) => `<button class="sw${state.look.style === k ? ' on' : ''}" data-style="${k}"><span class="chip" style="background:${flow.esc(bg[k])}"></span>${n}</button>`).join('');
-  };
-  const renderSizes = () => {
-    const btns = $$('#sizes button');
-    btns.forEach(b => b.classList.toggle('on', b.dataset.size === state.look.size));
-    const i = btns.findIndex(b => b.classList.contains('on'));
-    if (i >= 0) $('#sizes .segpill').style.setProperty('--index', i);
-  };
-  P.on('theme', m => {
-    state.look = { size: m.size || state.look.size, style: m.style || state.look.style };
-    renderSwatches();
-    renderSizes();
-  });
-
   // ---- modes ----
   P.on('modes', m => {
     state.mode = m.mode; state.auto = !!m.auto;
@@ -90,11 +55,11 @@
       c.classList.toggle('on', c.dataset.mode === m.mode);
       c.querySelector('.key').textContent = P.modeKey(c.dataset.mode).replaceAll('+', ' ');
     });
-    $('[data-tile="keys"] .tt span').textContent = P.modeHint().replaceAll('+', ' ') || '모드 전환 · 재생 제어';
     $('#auto').classList.toggle('on', state.auto);
-    $('#modeHint').textContent = state.auto
-      ? '자동: 게임을 켜면 C, 한동안 쉬면 A로 알아서 바뀌어요. 직접 고르면 자동이 꺼져요.'
-      : '자동이 꺼져 있어요. 직접 고른 모드가 그대로 유지돼요.';
+    // One line under the four cards: what the current mode shows, its key, and what 자동 does.
+    const now = MODES.find(([k]) => k === m.mode);
+    const key = P.modeKey(m.mode);
+    $('#modeHint').textContent = [now ? `${now[0]} ${now[1]} · ${now[2]}` : '', key, state.auto ? '자동: 게임하면 C, 쉬면 A' : '자동 꺼짐'].filter(Boolean).join(' · ');
   });
 
   // ---- motion ----
@@ -117,7 +82,6 @@
     st.classList.toggle('ok', !!m.isPear);
     st.querySelector('span').textContent = m.isPear ? 'Pear 연결됨' : (m.title ? '다른 앱 재생 중' : 'Pear 대기 중');
     if (changed) $('#upnext').hidden = true;
-    if (changed || m.art !== prev?.art || m.palette?.join() !== prev?.palette?.join()) renderSwatches();
   });
   P.on('next', m => {
     const box = $('#upnext');
@@ -219,6 +183,115 @@
     }
     if (e.key === 'Enter') playItem(items[Math.max(0, sel)]);
   });
+  // ---- 폰으로 조작 ----
+  // The bubble shows a fresh pairing QR each time it opens (Flow keeps a code for 10 minutes).
+  const ph = { state: null, open: false, renew: 0 };
+  const phonePop = $('#phonepop');
+  function togglePhone(force) {
+    const open = force ?? phonePop.hidden;
+    if (open === !phonePop.hidden && !phonePop.classList.contains('out')) return;
+    $('#phoneBtn').setAttribute('aria-expanded', String(open));
+    clearInterval(ph.renew);
+    if (open) {
+      hideUpdate();
+      const btn = $('#phoneBtn').getBoundingClientRect(), wr = win.getBoundingClientRect();
+      const zoom = parseFloat(win.style.zoom) || 1;
+      phonePop.style.setProperty('--arrow', Math.round((wr.right - (btn.left + btn.width / 2)) / zoom - 22) + 'px');
+      phonePop.classList.remove('out');
+      phonePop.hidden = false;
+      flow.send('remoteOpen');
+      ph.renew = setInterval(() => flow.send('remoteNewCode'), 9 * 60 * 1000);
+    } else {
+      flow.send('remoteClose');
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) phonePop.hidden = true;
+      else {
+        phonePop.classList.add('out');
+        phonePop.addEventListener('animationend', () => { if (phonePop.classList.contains('out')) { phonePop.hidden = true; phonePop.classList.remove('out'); } }, { once: true });
+      }
+    }
+    regions();
+  }
+  let qrFor = null;
+  flow.on('remote', m => {
+    ph.state = m;
+    const connected = (m.devices || []).some(d => d.connected);
+    $('#phoneBtn .pdot').hidden = !(m.on && connected);
+    $('#phOn').setAttribute('aria-checked', String(!!m.on));
+    $('#phOff').hidden = !!m.on;
+    $('#phOnBox').hidden = !m.on;
+    $('#phErr').hidden = !m.error;
+    $('#phErr').textContent = m.error || '';
+    $('#phUrl').textContent = m.url ? m.url.replace(/^http:\/\//, '').replace(/\/$/, '') : '';
+    const code = (m.pair || '').split('#p=')[1];
+    $('#phCode').textContent = code ? `코드 ${code.slice(0, 5)}-${code.slice(5)}` : '';
+    const qr = $('#phQr');
+    if (m.pair && m.pair !== qrFor && typeof qrcode === 'function') {
+      const code = qrcode(0, 'M');
+      code.addData(m.pair);
+      code.make();
+      qr.innerHTML = code.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      qr.classList.remove('wait');
+      qrFor = m.pair;
+    } else if (!m.pair) { qr.innerHTML = ''; qr.classList.add('wait'); qrFor = null; }
+    $('#phList').innerHTML = (m.devices || []).map(d => `<div class="ph"><i class="${d.connected ? 'on' : ''}"></i>${flow.esc(d.name)}<em>· ${d.connected ? '지금 연결됨' : flow.esc(d.seen)}</em><button data-forget="${flow.esc(d.id)}" aria-label="${flow.esc(d.name)} 등록 지우기">지우기</button></div>`).join('');
+  });
+  $('#phOn').addEventListener('click', () => flow.send('remoteOn', { value: !(ph.state?.on) }));
+  $('#phList').addEventListener('click', e => { const b = e.target.closest('[data-forget]'); if (b) flow.send('remoteForget', { id: b.dataset.forget }); });
+  document.addEventListener('mousedown', e => {
+    if (!phonePop.hidden && !e.target.closest('#phonepop, #phoneBtn')) togglePhone(false);
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !phonePop.hidden) { e.stopImmediatePropagation(); togglePhone(false); } }, true);
+
+  // ---- 이어서 재생 · 내 음악 (the card beside the modes) ----
+  // The same requests as the music panel; Flow sends a new queue whenever the song or the queue changes.
+  let qtab = 'queue', queue = { items: [] }, qmix = [], qlib = null, qrecent = [];
+  const cssUrl = u => flow.esc(String(u || '').replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29'));
+  const qrow = (it, attrs) => `<div class="qr${it.current ? ' now' : ''}" ${attrs}><i class="th" style="background-image:url('${cssUrl(it.image)}')"></i><div><b>${flow.esc(it.title)}</b><small>${flow.esc(it.current ? '지금 재생 중 · ' + (it.sub || '') : it.sub || '')}</small></div><em>${flow.esc(it.duration || '')}</em><span class="pl" aria-hidden="true">${flow.iconFilled ? flow.iconFilled('play', 11) : flow.icon('play', 11, 2.4)}</span></div>`;
+  function drawQueue() {
+    const items = queue.items || [];
+    const cur = Math.max(0, items.findIndex(i => i.current));
+    const shown = items.slice(cur, cur + 6);
+    $('#qqueue').innerHTML = shown.length ? shown.map(it => qrow(it, `data-q="${it.index}"`)).join('') +
+        (qmix.length && shown.length < 6 ? '<h4>이어서 나올 추천</h4>' + qmix.slice(0, 6 - shown.length).map((it, i) => qrow(it, `data-m="${i}"`)).join('') : '')
+      : `<div class="msg">${queue.error ? 'Pear에 연결되면 대기열이 보여요' : '대기열이 비어 있어요'}</div>`;
+    if (qtab === 'queue') $('#qmore').textContent = items.length > shown.length ? `음악 창에서 전체 보기 (${items.length}곡)` : '음악 창에서 전체 보기';
+  }
+  flow.on('queue', m => { queue = m; qmix = []; drawQueue(); $('#qlive').classList.toggle('off', !!m.error); });
+  flow.on('automix', m => { if (m.request !== queue.request) return; qmix = m.items || []; drawQueue(); });
+  function drawMine() {
+    if (!qlib) { $('#qmine').innerHTML = '<div class="msg">불러오는 중…</div>'; return; }
+    const lists = [{ title: '좋아요 표시한 곡', sub: '내 보관함', browseId: 'VLLM', playlistId: 'LM', liked: true }, ...(qlib.playlists || []), ...(qlib.albums || [])];
+    $('#qmine').innerHTML = lists.slice(0, 5).map((it, i) => it.liked
+      ? qrow(it, `data-l="${i}"`).replace(/<i class="th"[^>]*><\/i>/, `<i class="th liked">${flow.icon('heart', 18, 2.4)}</i>`)
+      : qrow(it, `data-l="${i}"`)).join('') +
+      (qrecent.length ? '<h4>최근 들은 곡</h4>' + qrecent.slice(0, 3).map((it, i) => qrow(it, `data-r="${i}"`)).join('') : '');
+    qlib.lists = lists;
+  }
+  flow.on('library', m => { qlib = m; drawMine(); });
+  flow.on('recent', m => { qrecent = m.items || []; if (qlib) drawMine(); });
+  $('#queuecard').addEventListener('click', e => {
+    const t = e.target.closest('[data-qt]');
+    if (t) {
+      qtab = t.dataset.qt;
+      $$('.qtabs [data-qt]').forEach(b => { b.classList.toggle('on', b === t); b.setAttribute('aria-selected', String(b === t)); });
+      $('#qqueue').hidden = qtab !== 'queue';
+      $('#qmine').hidden = qtab !== 'mine';
+      if (qtab === 'mine') { drawMine(); flow.send('library'); } else flow.send('queue');
+      $('#qmore').textContent = qtab === 'mine' ? '음악 창에서 내 음악 보기' : '음악 창에서 전체 보기';
+      return;
+    }
+    if (e.target.closest('#qmore')) { flow.send('openPanel'); return; }
+    const q = e.target.closest('[data-q]');
+    if (q) { if (!q.classList.contains('now')) flow.send('queuePlay', { index: +q.dataset.q }); return; }
+    const mx = e.target.closest('[data-m]');
+    if (mx) { flow.send('play', { videoId: qmix[+mx.dataset.m].videoId }); return; }
+    const l = e.target.closest('[data-l]');
+    if (l) { const it = qlib.lists[+l.dataset.l]; openList(it.browseId, it.title, it.playlistId); return; }
+    const r = e.target.closest('[data-r]');
+    if (r) flow.send('play', { videoId: qrecent[+r.dataset.r].videoId });
+  });
+  P.on('visible', m => { if (m.value) flow.send(qtab === 'mine' ? 'library' : 'queue'); else if (!phonePop.hidden) togglePhone(false); });
+
   // ---- 업데이트 알림 ----
   // A downloaded update: a bubble under the gear when the menu opens (unless "다음에 켤 때" was chosen for that
   // version), and a dot on the gear; with the dot, the gear opens the bubble again.
@@ -226,6 +299,7 @@
   const gear = document.querySelector('[data-cmd="settings"]');
   $('#updX').innerHTML = flow.icon('close', 12, 2, '닫기');
   function showUpdate() {
+    if (!phonePop.hidden) togglePhone(false);
     const pop = $('#updpop');
     $('#updTitle').textContent = `새 버전 ${upd.latest}이 준비됐어요`;
     pop.classList.remove('out');
@@ -387,16 +461,12 @@
       const cmd = b.dataset.cmd;
       if (cmd === 'settings') { if (upd.ready && $('#updpop').hidden) showUpdate(); else flow.send('openSettings', { page: 'general' }); }
       else if (cmd === 'lyricsWindow') flow.send('openLyricsWindow');
-      else if (cmd === 'panel') flow.send('openPanel');
+      else if (cmd === 'phone') togglePhone();
       else flow.send(cmd); // close, minimize
       return;
     }
     const mode = e.target.closest('.mcard');
     if (mode) { flow.send('mode', { mode: mode.dataset.mode }); return; }
-    const sw = e.target.closest('.sw');
-    if (sw) { state.look.style = sw.dataset.style; renderSwatches(); flow.send('widgetStyle', { value: sw.dataset.style }); return; }
-    const sz = e.target.closest('#sizes button');
-    if (sz) { state.look.size = sz.dataset.size; renderSizes(); flow.send('widgetSize', { value: sz.dataset.size }); return; }
     if (e.target.closest('#auto')) { flow.send('auto', { value: !state.auto }); return; }
     const tile = e.target.closest('.tile');
     if (tile) { TILE_ACTION[tile.dataset.tile]?.(); return; }
@@ -421,7 +491,7 @@
   // ---- grab area: the header, except the search box and buttons ----
   function regions() {
     if (win.classList.contains('intro') || win.classList.contains('showing')) return; // wait for animationend
-    P.regions([$('#top')], $$('.top button, .top .search, #results'));
+    P.regions([$('#top')], $$('.top button, .top .search, #results, #phonepop:not([hidden]), #updpop:not([hidden])'));
   }
   const headerSize = new ResizeObserver(regions);
   headerSize.observe(win);
@@ -429,8 +499,6 @@
   // A proportional resize can change zoom without changing the layout box.
   window.addEventListener('resize', regions);
 
-  renderSwatches();
-  renderSizes();
 
   // ---- demo (opened outside Flow, for checking the design) ----
   if (flow.demo) {
@@ -455,6 +523,14 @@
       if (type === 'widgetStyle') flow.emit({ type: 'theme', ...P.theme, style: data.value });
       if (type === 'widgetSize') flow.emit({ type: 'theme', ...P.theme, size: data.value });
       if (type === 'refreshFeed') flow.demoRefresh();
+      if (type === 'queue') flow.emit({ type: 'queue', playback: 1, request: 1, items: [['Golden Hour Static', 'Paper Moons', '3:21'], ['Neon Tide', 'Lumen', '3:04'], ['Supernova', 'aespa', '2:58'], ['밤양갱', 'BIBI', '2:26'], ['Hype Boy', 'NewJeans', '2:59'], ['Ditto', 'Lumen', '3:05'], ['Revolution', 'Paper Moons', '3:40']].map(([title, sub, duration], i) => ({ title, sub, duration, index: i, current: i === 0, videoId: 'v' + i })) });
+      if (type === 'library') { flow.emit({ type: 'library', playlists: [{ title: '드라이브 플레이리스트', sub: '재생목록 · 32곡', browseId: 'VLPL1', playlistId: 'PL1' }, { title: '집중 모드', sub: '재생목록', browseId: 'VLPL2', playlistId: 'PL2' }], albums: [{ title: 'Afterglow', sub: '앨범 · Paper Moons', browseId: 'MPRE1' }] }); flow.emit({ type: 'recent', items: [{ title: 'Ditto', sub: 'Lumen', videoId: 'v9' }] }); }
+      if (type.startsWith('remote')) {
+        const on = type === 'remoteOn' ? data.value : (flow.demoRemoteOn ?? false);
+        flow.demoRemoteOn = on;
+        flow.emit({ type: 'remote', on, running: on, url: on ? 'http://192.168.0.12:47213/' : null, pair: on ? 'http://192.168.0.12:47213/#p=K7QM2XRH9C' : null,
+          devices: on ? [{ id: 'a', name: 'iPhone', connected: true, seen: '방금' }, { id: 'b', name: 'Galaxy S24', connected: false, seen: '어제' }] : [] });
+      }
       if (type === 'openList') setTimeout(() => flow.emit({ type: 'list', requestId: data.requestId, browseId: data.browseId, title: data.title, sub: '내 보관함', playlistId: data.playlistId || 'LM',
         items: Array.from({ length: 14 }, (_, i) => ({ title: ['Neon Tide', 'Golden Hour Static', 'Supernova', '밤양갱', 'Revolution'][i % 5] + (i > 4 ? ` ${i}` : ''), sub: ['Lumen', 'Paper Moons', 'aespa', 'BIBI', 'The Score'][i % 5], image: i % 2 ? art : cover2, videoId: 'v' + i, duration: `3:${String(10 + i).padStart(2, '0')}` })) }), 300);
     };
@@ -479,5 +555,6 @@
     ] }), 500);
     if (qs.get('light')) flow.emit({ type: 'theme', ...P.theme, appearance: qs.get('light') === '1' ? 'light' : 'dark' });
     if (qs.get('intro') === '0') flow.emit({ type: 'visible', value: true }); else flow.emit({ type: 'intro' });
+    flow.send('queue');
   }
 })();

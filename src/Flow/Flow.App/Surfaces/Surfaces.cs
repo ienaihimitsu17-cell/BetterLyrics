@@ -686,32 +686,13 @@ internal sealed class PanelSurface : WebSurface
     protected override void OnMessage(string type, JsonElement msg)
     {
         string? Str(string k) => msg.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        int Int(string k) => msg.TryGetProperty(k, out var v) && v.TryGetInt32(out var i) ? i : -1;
         switch (type)
         {
-            case "play": _ = _app.PlayItemAsync(this, msg); return;
             case "dismissFound": _app.DismissFound(); return;
             case "panelTab": Tab = Str("value"); return;
             case "close": Hide(); return;
-            case "openList" when Str("browseId") is { Length: > 0 } bid: _ = _app.OpenListAsync(this, bid, Str("title"), Str("playlistId"), Str("continuation"), Str("requestId")); return;
-            case "queue": _ = _app.SendQueueAsync(this); return;
-            case "queueAdd" when Str("videoId") is { Length: > 0 } id:
-                _ = _app.QueueActionAsync(this, () => _app.Pear.AddToQueueAsync(id), "대기열에 추가 요청을 보냈어요");
-                return;
-            case "queuePlay": _ = _app.QueueActionAsync(this, () => _app.Pear.PlayQueueIndexAsync(Int("index"))); return;
-            case "queueMove": _ = _app.QueueActionAsync(this, () => _app.Pear.MoveInQueueAsync(Int("from"), Int("to"))); return;
-            case "queueRemove" or "queueClear" or "shuffle":
-                var playback = msg.TryGetProperty("playback", out var play) && play.TryGetInt64(out var n) ? n : -1;
-                if (!_app.QueueStillCurrent(this, playback, Int("request"))) return;
-                if (type == "queueClear") _ = _app.QueueActionAsync(this, _app.Pear.ClearQueueAsync);
-                else if (type == "shuffle") _ = _app.QueueActionAsync(this, _app.Pear.ShuffleAsync, "대기열을 섞었어요");
-                else _ = _app.QueueActionAsync(this, () => _app.Pear.RemoveFromQueueAsync(Int("index")));
-                return;
-            case "related": _ = _app.SendRelatedAsync(this); return;
-            case "library": _ = _app.SendLibraryAsync(this); return;
-            case "home": _app.SendShelves(this); return;
-            case "refreshFeed": _ = _app.LoadFeedAsync(this); return;
         }
+        if (_app.HandleMusic(this, type, msg)) return;
         if (_app.HandlePlayback(type, msg)) return;
         _app.HandleCommon(type, msg);
     }

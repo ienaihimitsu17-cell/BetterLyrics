@@ -81,7 +81,7 @@
     <span class="sep"></span>
     <div class="seg" id="seg"><button data-mode="A" aria-label="A 감상형">A</button><button data-mode="B" aria-label="B 작업형">B</button><button data-mode="C" aria-label="C 게임형">C</button><button data-mode="D" aria-label="D 숨김">D</button></div>
     <div class="grow" id="grab"></div>
-    <button class="b pb" id="panelBtn" aria-label="음악 패널 (대기열 · 둘러보기 · 내 음악)"></button>
+    <button class="b pb" id="panelBtn" aria-label="음악 창 (대기열 · 둘러보기 · 내 음악)"></button>
     <span class="sep"></span>
     <button class="b" id="lock" aria-label="위치 잠금"></button>
     <button class="b" id="pin" aria-label="항상 위에"></button>
@@ -118,7 +118,7 @@
   $('home').innerHTML = flow.icon('home', 16, 2);
   $('panelBtn').innerHTML = flow.icon('search', 14, 2.2) + '<span>음악</span>';
   $('panelBtn').addEventListener('click', () => flow.send('panel'));
-  flow.on('panel', m => { $('panelBtn').classList.toggle('on', !!m.value); $('panelBtn').ariaLabel = m.value ? '음악 패널 닫기' : '음악 패널 (대기열 · 둘러보기 · 내 음악)'; });
+  flow.on('panel', m => { $('panelBtn').classList.toggle('on', !!m.value); $('panelBtn').ariaLabel = m.value ? '음악 창 닫기' : '음악 창 (대기열 · 둘러보기 · 내 음악)'; });
   P.followAppearance();
   $('gear').innerHTML = flow.icon('gear', 16, 2);
   $('pin').innerHTML = flow.icon('pin', 16, 2);
@@ -148,7 +148,7 @@
 
   $('home').addEventListener('click', () => flow.send('openHome'));
   $('cv').addEventListener('click', () => flow.send('openHome'));
-  $('gear').addEventListener('click', () => flow.send('openSettings', { page: 'screen' }));
+  $('gear').addEventListener('click', () => flow.send('openSettings', { page: 'lyrics' }));
   $('seg').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) flow.send('mode', { mode: b.dataset.mode }); });
   $('lock').addEventListener('click', () => flow.send('lock'));
   $('pin').addEventListener('click', () => flow.send('pin'));

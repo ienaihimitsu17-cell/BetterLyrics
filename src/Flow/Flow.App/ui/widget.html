@@ -10,7 +10,7 @@
 <!-- hover bar above the card: main menu, music panel, more, hide -->
 <div class="bar-top" id="bartop">
   <button class="tb wide" id="homeBtn" aria-label="메인 메뉴 열기"></button>
-  <button class="tb wide" id="panelBtn" aria-label="음악 패널 (대기열 · 둘러보기 · 내 음악)"></button>
+  <button class="tb wide" id="panelBtn" aria-label="음악 창 (대기열 · 둘러보기 · 내 음악)"></button>
   <button class="tb" id="menuBtn" aria-label="메뉴 (모드 · 크기 · 스타일 · 잠금)"></button>
   <button class="tb close-btn" id="hideBtn" aria-label="위젯 숨기기"></button>
 </div>
@@ -37,7 +37,7 @@
 
   <!-- 작게: one row, hover opens it to 보통 -->
   <div class="layer small">
-    <div class="cover rise" style="--i:0" id="coverSmall" aria-label="음악 패널 열기"></div>
+    <div class="cover rise" style="--i:0" id="coverSmall" aria-label="음악 창 열기"></div>
     <div class="meta rise" style="--i:1">
       <div class="sub" id="subSmall"></div>
       <div id="lyrSmall"></div>
@@ -48,7 +48,7 @@
   <!-- 보통 / 크게 -->
   <div class="layer full">
     <div class="head">
-      <div class="cover rise" style="--i:0" id="cover" aria-label="음악 패널 열기"></div>
+      <div class="cover rise" style="--i:0" id="cover" aria-label="음악 창 열기"></div>
       <div class="meta rise" style="--i:1"><div class="title" id="title"></div><div class="artist" id="artist"></div></div>
       <div class="tools rise" style="--i:2">
         <button class="heart" data-like data-size="18"></button>
@@ -65,7 +65,7 @@
       </div>
       <div class="right">
         <div class="vol" id="vol"><button class="volicon" data-mute data-size="14"></button><div class="bar volbar"><div class="vfill"></div></div></div>
-        <button class="panbtn" id="panBtn2" aria-label="음악 패널 (검색 · 대기열 · 내 음악)"></button>
+        <button class="panbtn" id="panBtn2" aria-label="음악 창 (검색 · 대기열 · 내 음악)"></button>
       </div>
     </div>
   </div>

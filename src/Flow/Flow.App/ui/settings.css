@@ -33,7 +33,7 @@
 /* ---------- main ---------- */
 .main { flex: 1; min-width: 0; position: relative; }
 .topbar { position: absolute; left: 0; right: 0; top: 0; height: 56px; z-index: 5; display: flex; justify-content: flex-end; align-items: center; padding-right: 14px; pointer-events: none; }
-.topbar .x { pointer-events: auto; width: 30px; height: 30px; border-radius: 9px; color: var(--sub); background: rgba(255,255,255,.06); }
+.topbar .x { pointer-events: auto; width: 30px; height: 30px; border-radius: 9px; color: var(--sub); background: rgba(40,30,48,.82); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: 0 2px 10px rgba(0,0,0,.25); }
 .page { position: absolute; inset: 0; padding: 26px 30px 24px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .25s ease, transform .4s var(--spring), visibility 0s linear .25s; }
 .page.on { opacity: 1; visibility: visible; transform: none; transition: opacity .25s ease, transform .4s var(--spring), visibility 0s; }
 .page::-webkit-scrollbar { width: 8px; } .page::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 4px; }
@@ -57,7 +57,8 @@ h3.label { padding: 0; }
 .group { padding: 4px 16px; border-radius: 14px; background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); flex: none; }
 .group.pad { padding-bottom: 6px; }
 .row { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.07); font-size: 13px; }
-.group > h3 + .row, .group > .row:first-child { border-top-color: rgba(255,255,255,.07); }
+.group > h3 + .row { border-top-color: rgba(255,255,255,.07); }
+.group > .row:first-child, .group > details:first-child > summary { border-top-color: transparent !important; }
 .row > span:first-child { flex: 1; min-width: 0; }
 .row.dis { opacity: .55; }
 .row .right { display: flex; align-items: center; gap: 12px; }
@@ -130,6 +131,7 @@ h3.inline { padding: 14px 0 12px; }
 .krow { display: flex; align-items: center; gap: 12px; min-height: 48px; border-top: 1px solid rgba(255,255,255,.07); font-size: 13px; }
 .krow:first-child { border-top: none; }
 .krow > span { flex: 1; }
+.krow > span.keybtn { flex: none; }
 .krow .fail { font-size: 11px; color: #FF9A8A; margin-left: 8px; font-weight: 700; }
 .keybtn { display: flex; gap: 4px; padding: 3px; border-radius: 9px; }
 .keybtn:hover { background: rgba(255,255,255,.08); }
@@ -193,7 +195,7 @@ body.light .wbtn { background: #24161F; color: #fff; }
 body.light .gbtn { background: rgba(36,22,31,.07); color: var(--text); }
 body.light .gbtn:hover { background: rgba(36,22,31,.12); }
 body.light .tbtn { color: #D0532F; }
-body.light .topbar .x:not(:hover) { background: rgba(36,22,31,.06); }
+body.light .topbar .x:not(:hover) { background: rgba(255,250,247,.9); box-shadow: 0 2px 10px rgba(60,30,50,.12); }
 body.light .group, body.light .mc, body.light .st, body.light .src, body.light .pear, body.light .hc { background: rgba(255,255,255,.66); box-shadow: inset 0 0 0 1px rgba(36,22,31,.07); }
 body.light .row, body.light .krow { border-top-color: rgba(36,22,31,.07); }
 body.light .static, body.light .stepper { background: rgba(36,22,31,.06); }
@@ -263,9 +265,8 @@ body.light .page::-webkit-scrollbar-thumb { background: rgba(36,22,31,.18); }
 .outbtn.sel { max-width: 55%; padding: 7px 12px; border-radius: 10px; font-size: 12.5px; }
 .note.warn { color: #FFB08F; padding-top: 0; }
 body.light .note.warn { color: #C2482C; }
-.about > span.upd { margin-top: -6px; font-size: 12px; min-height: 16px; }
-.about > span.upd.ready { color: #FFB08F; font-weight: 700; }
-body.light .about > span.upd.ready { color: #C2482C; }
+em.upd.ready { color: #FFB08F !important; font-weight: 700; }
+body.light em.upd.ready { color: #C2482C !important; }
 .gbtn.primary { background: #FF7A59; color: #fff; }
 .gbtn.primary:hover { background: #ff8b6e; }
 .gbtn:disabled { opacity: .5; pointer-events: none; }
@@ -309,3 +310,30 @@ body.light .cappos .btns button:not(.primary) { background: rgba(36,22,31,.07); 
 .row.sub > span:first-child { flex: 1 0 auto; }
 .row.sub.off { opacity: .45; }
 .row.sub .pills { flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---- one structure for every row: the title, and only if needed a short grey line under it ---- */
+.row > span:first-child > em, .krow > span:first-child > em { display: block; font-style: normal; font-size: 11.5px; line-height: 1.45; color: rgba(255,255,255,.5); margin-top: 2px; font-weight: 400; }
+body.light .row > span:first-child > em, body.light .krow > span:first-child > em { color: rgba(36,22,31,.5); }
+.row > span:first-child > em .fail { display: inline; }
+.page > .note { padding: 8px 4px 0; }
+.cappos.top { border-top: none; }
+.row.sub.off { pointer-events: none; }
+.row.sub.off .tog, .row.sub.off button { visibility: visible; }
+/* ---- 고급 ▸: rarely needed rows, folded ---- */
+details.adv > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 40px; border-top: 1px solid rgba(255,255,255,.07); font-size: 12.5px; font-weight: 700; color: var(--sub); cursor: pointer; user-select: none; }
+details.adv > summary::-webkit-details-marker { display: none; }
+details.adv > summary::after { content: ''; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .25s var(--spring); margin-left: 2px; }
+details.adv[open] > summary::after { transform: rotate(45deg); }
+details.adv > summary:hover { color: var(--text); }
+details.adv.big { margin-top: 14px; }
+details.adv.big > summary { border-top: none; padding: 0 16px; border-radius: 14px; background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); }
+details.adv.big[open] > summary { margin-bottom: 10px; }
+details.adv.big > .group + .group, details.adv.big > .sources + .group { margin-top: 12px; }
+details.adv .sliders { padding: 4px 0 8px; }
+.pear details.adv > summary { border-top: none; color: var(--text); font-weight: 600; font-size: 13px; }
+.pear details.adv > summary .sumstat { display: flex; align-items: center; gap: 8px; flex: 1; }
+.pear details.adv > summary .sumhint { color: var(--sub); font-size: 12px; font-weight: 700; }
+.pear details.adv[open] > summary { margin-bottom: 4px; }
+body.light details.adv > summary { border-top-color: rgba(36,22,31,.07); }
+body.light details.adv.big > summary { background: rgba(255,255,255,.7); box-shadow: inset 0 0 0 1px rgba(36,22,31,.08); }
+@media (prefers-reduced-motion: reduce) { details.adv > summary::after { transition: none; } }

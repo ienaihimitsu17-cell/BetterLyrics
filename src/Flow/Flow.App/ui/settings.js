@@ -8,10 +8,11 @@
   let S = {}, data = {}, page = 'general', mode = 'B';
 
   const PAGES = [
-    ['general', '일반', 'sliders', '#5B7BD9'], ['modes', '모드 · 배치', 'layers', '#E2553F'], ['screen', '화면', 'monitor', '#C2407A'],
-    ['lyrics', '가사', 'text', '#E39A1C'], ['keys', '단축키', 'key', '#2F9E5B'], ['connect', '연결', 'link', '#1C7ED6'],
-    ['help', '도움말', 'help', '#9B4DCA'], ['about', '정보', 'info', '#6A7A8C'],
+    ['general', '일반', 'sliders', '#5B7BD9'], ['modes', '화면 모드', 'layers', '#E2553F'], ['screen', '모양', 'brush', '#C2407A'],
+    ['lyrics', '가사', 'text', '#E39A1C'], ['connect', '음악 앱', 'music', '#1C7ED6'], ['keys', '단축키', 'key', '#2F9E5B'],
+    ['about', '정보', 'info', '#6A7A8C'],
   ];
+  const MOVED = { help: 'about' }; // pages that were merged into another
   $('#nav').innerHTML = PAGES.map(([id, name, icon, c]) => `<button class="nav" data-go="${id}" aria-label="${name}" style="--c:${c}"><span class="ni">${flow.icon(icon, 15, 2)}</span><span class="nav-label">${name}</span></button>`).join('');
   $('#close').innerHTML = flow.icon('close', 14, 2.4, '닫기');
 
@@ -21,6 +22,7 @@
     flow.send('settingsPage', { value: page });
   });
   const go = id => {
+    id = MOVED[id] || id;
     if (!PAGES.some(p => p[0] === id)) id = 'general';
     navHistory.record(id);
     if (id !== 'keys') stopRecording();
@@ -165,14 +167,14 @@
     Object.assign(b.style, { left: cx + 'px', top: cy + lh * 1.25 + 'px', width: w * .75 + 'px', height: lh * .7 + 'px' });
     mon.querySelector('.tag').style.opacity = cy < 24 ? 0 : '';
     $('#capWhere').textContent = capWhere(c);
-    $('#capAuto').textContent = c.auto ? '· 게임 자막만 · 지금은 글자 크기에 맞춰요' : '· 게임 자막만';
+    $('#capAuto').textContent = c.auto ? '게임 자막만 · 지금은 글자 크기에 맞춰요' : '게임 자막만';
   }
   $('#capEdit').addEventListener('click', () => send('captionEdit', true));
   $('#capHome').addEventListener('click', () => send('captionHome', true));
 
   // ---------- mode cards ----------
   const MODES = [
-    ['A', '감상형', () => `자리 비움 ${S.idleMinutes || 5}분이면 자동`, ['배경화면 가사']],
+    ['A', '감상형', () => `자리 비움 ${S.idleMinutes || 5}분이면 자동`, ['바탕화면 가사']],
     ['B', '작업형', () => '평소 · 기본', ['위젯', '작업표시줄 가사']],
     ['C', '게임형', () => '게임 전체화면이면 자동', ['게임 화면 아래 자막', '클릭은 게임으로']],
     ['D', '숨김', () => ['modeD', 'hideAll'].map(id => hotkeys.find(h => h.id === id && !h.failed)?.keys).filter(Boolean).join(' · ') || '단축키 없음', ['섬은 설정에 따라 표시']],
@@ -191,7 +193,7 @@
 
   // monitors
   const renderScreens = () => {
-    const key = JSON.stringify([data.monitors, data.work, data.game, S.modeMonitors, S.widgetMonitor, S.stripMonitor, S.workMonitor, S.gameMonitor, S.islandMonitor]);
+    const key = JSON.stringify([data.monitors, data.work, data.game, S.modeMonitors, S.widgetMonitor, S.stripMonitor, S.workMonitor, S.gameMonitor, S.islandMonitor, S.islandOn]);
     if (key === screensKey) return;
     screensKey = key;
     const mons = [...(data.monitors || [])].sort((a, b) => a.x - b.x);
@@ -212,8 +214,7 @@
     pick($('#workPick'), 'workMonitor', 'workMonitor');
     pick($('#gamePick'), 'gameMonitor', 'gameMonitor');
     // 섬: 위젯 따라가기 · one monitor · 모든 모니터
-    $('#islandWhere').hidden = mons.length < 2;
-    $('#islandWhere').classList.toggle('off', !S.islandOn);
+    $('#islandWhere').hidden = mons.length < 2 || !S.islandOn;
     const isl = S.islandMonitor || '';
     const opts = [['', '위젯 따라가기'], ...mons.map((m, i) => [m.device, pos(i) + m.name]), ['all', '모든 모니터']];
     $('#islandPick').innerHTML = opts.map(([v, n]) => `<button class="pill${isl === v ? ' on' : ''}" data-v="${flow.esc(v)}">${flow.esc(n)}</button>`).join('');
@@ -324,9 +325,10 @@
   const caps = text => text ? text.split('+').map(k => `<kbd>${flow.esc(CAP[k] || k)}</kbd>`).join('') : '<span class="none">없음</span>';
   const renderKeys = () => {
     const inApp = [['음악 검색', 'Ctrl+K', '메인 메뉴'], ['재생 · 일시정지', 'Space'], ['5초 뒤로 · 앞으로', 'Left+Right'], ['이전 곡 · 다음 곡', 'Ctrl+Left+Right'], ['볼륨', 'Up+Down'], ['음소거', 'M'], ['좋아요', 'L'], ['가사 0.1초 늦게 · 빠르게', '[+]', '플레이어']];
-    const fixed = inApp.map(([n, k, where]) => `<div class="krow"><span>${n} <em>· ${where || '메인 메뉴 · 가사 창'} 안에서</em></span><span class="keybtn fixed">${caps(k)}</span></div>`).join('');
+    const fixed = inApp.map(([n, k, where]) => `<div class="krow"><span>${n}<em>${where || '메인 메뉴 · 가사 창'} 안에서</em></span><span class="keybtn fixed">${caps(k)}</span></div>`).join('');
     $('#keys').innerHTML = hotkeys.map(h => `<div class="krow"><span>${flow.esc(h.label)}${/Shift\+.*Numpad/i.test(h.keys) ? '<span class="fail">Shift 없이 다시 지정해 주세요</span>' : h.failed ? '<span class="fail">다른 앱이 쓰는 중</span>' : ''}</span>
-      <button class="keybtn${recording === h.id ? ' rec' : ''}" data-hk="${h.id}">${recording === h.id ? '<span class="wait">새 키를 누르세요…</span>' : caps(h.keys)}</button></div>`).join('') + fixed;
+      <button class="keybtn${recording === h.id ? ' rec' : ''}" data-hk="${h.id}">${recording === h.id ? '<span class="wait">새 키를 누르세요…</span>' : caps(h.keys)}</button></div>`).join('');
+    $('#keysFixed').innerHTML = fixed;
     setTimeout(regions, 0);
   };
   const stopRecording = () => { if (!recording) return; recording = null; flow.send('capture', { on: false }); renderKeys(); };
@@ -431,6 +433,11 @@
     field('#pearApi', reply + ' · 127.0.0.1', m.busy ? 'wait' : info.tone);
     field('#pearMode', m.mixer ? 'Windows 믹서' : 'Pear', m.mixer || m.ok ? 'good' : 'warn');
     $('#pearIssue').textContent = issueText(m);
+    // The one-line summary; the details open by themselves when something needs doing.
+    const fine = m.ok && m.running && !m.busy;
+    $('#pearSum').textContent = m.busy ? '연결 중…' : fine ? `연결됨${m.version ? ' · Pear ' + m.version : ''}` : issues[state] || (m.running ? '연결 확인 중…' : 'Pear가 꺼져 있어요');
+    $('#pearSum').previousElementSibling.dataset.tone = m.busy ? 'wait' : fine ? 'good' : info.tone;
+    if (changed && !fine && !m.busy && state !== 'Checking') $('#pearMore').open = true;
     const reconnect = $('[data-act=pearReconnect]');
     reconnect.disabled = !!m.busy;
     reconnect.textContent = m.busy ? '연결 중…' : '다시 연결';
@@ -499,15 +506,6 @@
   port.addEventListener('input', () => { port.value = port.value.replace(/\D/g, '').slice(0, 5); port.classList.remove('bad'); });
 
   // ---------- help ----------
-  const HELPS = [
-    ['#5B7BD9', 'mouse', '가사를 누르면 그 부분으로', '보고 싶은 줄을 누르면 노래가 거기로 이동해요.'],
-    ['#C2407A', 'home', '커버 · 메인 메뉴 버튼', '위젯 위에 마우스를 올리면 나와요. 노래 찾기는 Ctrl+K.'],
-    ['#E2553F', 'layers', '겹친 사각형 = 모드', '누르면 A B C D 모드 메뉴가 열려요.'],
-    ['#2F9E5B', 'sliders', '위쪽 막대: 누르면 메뉴, 끌면 크기', '비율 그대로 원하는 만큼 커져요. 메뉴의 "제자리로"로 원래 크기.'],
-    ['#E39A1C', 'text', '가사가 안 맞으면 오른쪽 클릭', '싱크를 맞추거나 다른 가사를 골라요.'],
-    ['#9B4DCA', 'auto', '모드는 알아서 바뀌어요', '게임 → C, 자리 비움 → A. 직접 고르면 그게 우선.'],
-  ];
-  $('#helps').innerHTML = HELPS.map(([c, i, t, d]) => `<div class="hc"><span class="hi" style="--c:${c}">${flow.icon(i, 17, 2)}</span><div><b>${t}</b><span>${d}</span></div></div>`).join('');
 
   // ---------- buttons ----------
   const SET_ACTIONS = ['resetLayout', 'saveLayoutB', 'clearCache', 'hotkeysDefault', 'pearReconnect', 'zipLogs', 'checkUpdate', 'updateNow', 'openLogs'];
@@ -555,6 +553,7 @@
     });
     $$('.slider').forEach(el => { if (draggingSlider !== el.dataset.key) setSlider(el, sliderValue(el.dataset.key)); });
     paintCaption();
+    $$('[data-needs]').forEach(r => r.classList.toggle('off', !S[r.dataset.needs]));
     $$('.st').forEach(x => x.classList.toggle('on', x.dataset.style === String(S.widgetStyle).toLowerCase()));
     showGoff(S.lyricsGlobalOffset);
     $('#idleVal').textContent = S.idleMinutes ?? 5;
@@ -615,18 +614,30 @@
       ready: `새 버전 ${m.latest} 준비됨 · 다음에 켤 때 적용돼요`,
       failed: '업데이트를 확인하지 못했어요 · 인터넷 연결을 확인해 주세요',
       downloadFailed: `새 버전 ${m.latest || ''}을 받지 못했어요 · 나중에 다시 받아요`,
-      installFailed: `새 버전 ${m.latest || ''} 설치가 끝나지 않았어요 · "업데이트 확인"으로 다시 받아 주세요`,
+      installFailed: `새 버전 ${m.latest || ''} 설치가 끝나지 않았어요 · "지금 확인"으로 다시 받아 주세요`,
     }[m.state] || '';
     const upd = $('#upd');
-    upd.textContent = text;
+    lastUpdate = { m, text };
+    paintUpd();
     upd.classList.toggle('ready', m.state === 'ready');
     const btn = $('#updBtn');
     const ready = m.state === 'ready';
     btn.dataset.act = ready ? 'updateNow' : 'checkUpdate';
-    btn.textContent = ready ? '지금 업데이트' : '업데이트 확인';
+    btn.textContent = ready ? '지금 업데이트' : '지금 확인';
     btn.classList.toggle('primary', ready);
     btn.disabled = m.state === 'checking' || m.state === 'downloading';
   });
+
+  // "3분 전 확인" counts on while the window stays open.
+  let lastUpdate = null;
+  function paintUpd() {
+    if (!lastUpdate) return;
+    const { m, text } = lastUpdate;
+    const min = m.checkedAt ? Math.max(0, Math.floor((Date.now() - m.checkedAt) / 60000)) : null;
+    const ago = min == null ? '' : min < 2 ? '방금 확인' : min < 60 ? `${min}분 전 확인` : `${Math.floor(min / 60)}시간 전 확인`;
+    $('#upd').textContent = [`버전 ${m.current || ''}`.trim(), text, ['latest', 'idle'].includes(m.state) && ago ? ago : ''].filter(Boolean).join(' · ');
+  }
+  setInterval(paintUpd, 30000);
 
   flow.on('pearUpdate', m => {
     const now = m.installed ? `${m.installed}` : '';
@@ -638,9 +649,9 @@
       waiting: `${now} · 새 버전 ${m.latest} 준비됨 · 음악을 쉬는 동안 바꿔요`,
       installing: `새 버전 ${m.latest}으로 바꾸는 중…`,
       failed: `${now} · 업데이트하지 못했어요 · 나중에 다시 해요`,
-      installFailed: `${now} · 새 버전 ${m.latest || ''} 설치가 끝나지 않았어요 · "업데이트 확인"으로 다시 받아 주세요`,
+      installFailed: `${now} · 새 버전 ${m.latest || ''} 설치가 끝나지 않았어요 · "지금 확인"으로 다시 받아 주세요`,
     }[m.state] || (now || '버전 확인 중…');
-    $('#pearUpd').textContent = '· ' + text;
+    $('#pearUpd').textContent = text;
   });
 
   // ---------- toast ----------

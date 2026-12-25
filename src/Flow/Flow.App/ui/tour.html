@@ -54,17 +54,20 @@
   const $ = id => document.getElementById(id);
   const STEPS = [
     { target: 'lyrics', icon: 'text', title: '가사를 누르면 그 부분으로', text: '보고 싶은 줄을 누르면 노래가 거기로 이동해요. 오른쪽 클릭은 가사 고치기예요.' },
-    { target: 'cover', icon: 'music', title: '커버를 누르면 음악 패널이 열려요', text: '노래를 검색하고 다음에 들을 곡을 골라 보세요. 위젯에 마우스를 올리면 메인 메뉴 버튼도 보여요.' },
+    { target: 'search', fallback: 'cover', icon: 'search', title: '돋보기를 누르면 음악 창이 열려요', text: '노래를 검색하고 다음에 들을 곡을 골라 보세요. 커버를 눌러도 열려요. 위젯에 마우스를 올리면 메인 메뉴 버튼도 보여요.' },
     { target: 'modes', icon: 'layers', title: '겹친 사각형을 눌러 모드 전환', text: 'A 감상형 · B 작업형 · C 게임형 · D 숨김 중에서 골라요.' },
     { target: 'edge', icon: 'sliders', title: '위쪽 막대를 누르면 메뉴가 열려요', text: '위쪽을 끌면 높이가, 왼쪽을 끌면 너비가 바뀌어요. 왼쪽 위 모서리를 끌면 둘 다 바뀌어요.' },
     { target: 'strip', icon: 'text', title: '작업표시줄에도 가사', text: '양옆을 끌면 길이가, 위쪽을 끌어 올리면 세 줄로 커져요. 끌어서 옮길 수도 있어요.' },
+    { target: null, icon: 'phone', title: '메인 메뉴에서 더 많이', text: '위쪽 폰 버튼으로 폰에서 검색하고 틀 수 있어요. 오른쪽에서는 이어서 나올 곡과 내 음악을 바로 골라요. 게임 자막의 크기와 위치는 설정 › 화면 모드 › 게임할 때에서 맞춰요.' },
   ];
   $('dots').innerHTML = STEPS.map(() => '<i></i>').join('');
   let T = {}, scale = 1, i = 0;
 
   // Targets: widgetWindow / strip in physical px relative to the monitor; widget.* in CSS px inside the widget window.
-  const rectFor = key => {
+  const rectFor = (key, fallback) => {
+    if (!key) return null; // a closing note in the middle of the screen
     const px = r => r && r.length === 4 ? r.map(v => v / scale) : null;
+    if (fallback && !(T.widget && T.widget[key])) key = fallback;
     if (key === 'strip') return px(T.strip);
     const win = px(T.widgetWindow), z = T.widgetZoom || 1;
     const inner = r => r ? r.map(v => v * z) : null; // widget rects are in its own (zoomed) CSS px
@@ -89,7 +92,7 @@
     $('next').textContent = i === STEPS.length - 1 ? '끝' : '다음';
     [...$('dots').children].forEach((d, k) => d.classList.toggle('on', k === i));
     const b = $('bubble'), hole = $('hole');
-    let r = rectFor(s.target);
+    let r = rectFor(s.target, s.fallback);
     const pad = s.target === 'strip' ? 6 : 10;
     const W = innerWidth, H = innerHeight;
     if (r) {
@@ -105,7 +108,8 @@
       b.style.top = top + 'px';
       b.style.setProperty('--ax', Math.max(18, Math.min(bw - 32, x + w / 2 - left - 7)) + 'px');
     } else {
-      hole.style.display = 'none';
+      // a closing note: the hole shrinks to a point in the middle, its shadow still dims the screen
+      Object.assign(hole.style, { left: W / 2 + 'px', top: H / 2 + 'px', width: '0px', height: '0px', borderRadius: '0px', display: '' });
       b.className = 'bubble on center';
       const bw = b.offsetWidth || 366, bh = b.offsetHeight || 170;
       b.style.left = (W - bw) / 2 + 'px';

@@ -13,8 +13,8 @@ internal sealed partial class FlowApp
         string? Str(string k) => msg.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         switch (type)
         {
-            case "cancelSearch": CancelSearch(Str("page") == "panel"); return true;
-            case "search": _ = SearchAsync(Str("q") ?? "", Str("requestId"), Str("page") == "panel"); return true;
+            case "cancelSearch": CancelSearch(Str("page") == "panel" ? "panel" : "home"); return true;
+            case "search": _ = SearchAsync(Str("q") ?? "", Str("requestId"), Str("page") == "panel" ? "panel" : "home"); return true;
             case "openList" when Str("browseId") is { Length: > 0 } bid && _home != null:
                 _ = OpenListAsync(_home, bid, Str("title"), Str("playlistId"), Str("continuation"), Str("requestId"));
                 return true;
@@ -161,7 +161,7 @@ internal sealed partial class FlowApp
         var items = new List<Services.MenuItem>
         {
             new((int)Cmd.Home, "메인 메뉴 열기"),
-            new((int)Cmd.WidgetPanel, "음악 패널 (대기열 · 내 음악)"),
+            new((int)Cmd.WidgetPanel, "음악 창 (검색 · 대기열 · 내 음악)"),
             new((int)Cmd.LyricsWindow, "가사 창 열기"),
             new((int)Cmd.Fix, "가사 고치기 (싱크 · 다른 가사)"),
             SleepMenu(),
@@ -211,7 +211,7 @@ internal sealed partial class FlowApp
         var items = new List<Services.MenuItem>
         {
             new((int)Cmd.Home, "메인 메뉴 열기"),
-            new((int)Cmd.Panel, "음악 패널"),
+            new((int)Cmd.Panel, "음악 창"),
             SleepMenu(),
             new((int)Cmd.Recognize, "지금 나오는 곡 찾기", Enabled: !_gameActive),
             PlayerMenu(),
@@ -231,7 +231,7 @@ internal sealed partial class FlowApp
             new((int)Cmd.LyricsWindow, "가사 창 열기"),
             new((int)Cmd.Fix, "가사 고치기"),
             new((int)Cmd.Settings, "설정"),
-            new((int)Cmd.Tour, "1분 둘러보기"),
+            new((int)Cmd.Tour, "사용법 보기"),
             Services.MenuItem.Separator,
             new((int)Cmd.Usage, $"사용량 · {Meter.Last.Short}"),
             new((int)Cmd.VolumeTest, "음량 진단 (15초)", Enabled: !_gameActive),

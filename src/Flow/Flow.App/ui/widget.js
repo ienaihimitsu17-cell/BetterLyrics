@@ -13,8 +13,8 @@
 
   // ---------- icons ----------
   $('homeBtn').innerHTML = flow.icon('home', 12, 2.4, '메인 메뉴') + '메인 메뉴';
-  $('panelBtn').innerHTML = flow.icon('search', 12, 2.4, '음악 패널') + '음악';
-  $('panBtn2').innerHTML = flow.icon('search', 15, 2.2, '음악 패널');
+  $('panelBtn').innerHTML = flow.icon('search', 12, 2.4, '음악 창') + '음악';
+  $('panBtn2').innerHTML = flow.icon('search', 15, 2.2, '음악 창');
   $('menuBtn').innerHTML = flow.icon('dots', 14, 2.6, '메뉴');
   $('hideBtn').innerHTML = flow.icon('close', 12, 2.4, '숨기기');
   $('modesBtn').innerHTML = flow.icon('layers', 18, 2, '모드');
@@ -361,7 +361,7 @@
       request: m.request, card: rectOf(card),
       cover: rectOf(card.querySelector(card.dataset.size === 'small' && !expanded ? '#coverSmall' : '#cover')),
       modes: rectOf($('modesBtn')), edge: rectOf($('edgeTop')), volume: rectOf($('vol')),
-      lyrics: rectOf(stack),
+      lyrics: rectOf(stack), search: card.dataset.size === 'small' && !expanded ? null : rectOf($('panBtn2')),
     });
   });
 

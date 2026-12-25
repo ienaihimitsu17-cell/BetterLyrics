@@ -35,7 +35,7 @@ internal sealed record SurfaceOptions
 /// The page tells the window which parts can be grabbed to move it ("drag" areas) and which can't (buttons).
 /// Grab areas are reported to Windows as the title bar, so moving is Windows' own drag: instant, no waiting.
 /// </summary>
-internal abstract partial class WebSurface
+internal abstract partial class WebSurface : IPageSink
 {
     // ---------------------------------------------------------------- shared browser engine
     static Task<CoreWebView2Environment>? _environment;
